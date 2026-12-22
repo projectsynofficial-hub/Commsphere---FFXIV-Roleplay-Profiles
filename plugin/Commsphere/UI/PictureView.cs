@@ -245,8 +245,8 @@ public sealed partial class MainWindow
             var (_, _, w2, h2) = CropRect(tex.Width, tex.Height);
             var hx = 50f * w2 / tex.Width;
             var hy = 50f * h2 / tex.Height;
-            picLeft = (int)Math.Clamp(picLeft, (float)Math.Ceiling(hx), (float)Math.Floor(100 - hx));
-            picTop = (int)Math.Clamp(picTop, (float)Math.Ceiling(hy), (float)Math.Floor(100 - hy));
+            picLeft = hx >= 49.5f ? 50 : (int)Math.Clamp(picLeft, (float)Math.Ceiling(hx), (float)Math.Floor(100 - hx));   // full width or height: nowhere to go
+            picTop = hy >= 49.5f ? 50 : (int)Math.Clamp(picTop, (float)Math.Ceiling(hy), (float)Math.Floor(100 - hy));
         }
         using (Use(Small))
             TextWrapped(new Vector2(bp.X, bp.Y + boxH + 4 * S), "Drag the gold box to move it. Scroll over the picture to zoom.", Soft, rx + boxW + 20 * S);
@@ -409,8 +409,9 @@ public sealed partial class MainWindow
         float cw, ch;
         if ((float)iw / ih > aspect) { ch = ih; cw = ih * aspect; }
         else { cw = iw; ch = iw / aspect; }
-        cw /= zoom;
-        ch /= zoom;
+        // never a hair over the picture: with its own shape, rounding could make it so
+        cw = Math.Min(cw / Math.Max(1f, zoom), iw);
+        ch = Math.Min(ch / Math.Max(1f, zoom), ih);
         var cx = Math.Clamp(left / 100f * iw, cw / 2, iw - cw / 2);
         var cy = Math.Clamp(top / 100f * ih, ch / 2, ih - ch / 2);
         var x = Math.Clamp((int)(cx - cw / 2), 0, iw - 1);
