@@ -330,3 +330,15 @@ NEW IN 1.1.0
   BONDS       Profiles > Bonds. Ask from someone's profile. Nothing shows until both say yes.
   MATCHES     A Blitzball team's page > + Match. Owner and captains keep the score. When both teams are on
               Commsphere the other side confirms the final score before it counts.
+
+NEW IN 1.1.1
+  UPDATE THE SERVER: in the server folder, run  npx wrangler deploy
+  The Party Finder feed was using up the database's daily writes, so nothing could be saved until midnight UTC.
+  Profile pages are now About, Stats, Abilities, Equipment, Inventory, Pets, Preferences, Notes.
+  On your own profile, click a row to change it right there. Weapon and Armor drop down what's in your bag.
+  Items say where they're worn, have up to four abilities (always on while worn), and Equip swaps them in.
+  Abilities lists their skills, spells and blitzball techniques with what each costs, laid out like the game.
+  LIMIT has its Mode back (what pushes them to it). Disposition is on About.
+  The HELP line sits in the glyph band at the top.
+  Free Companies pick a type (Mercenaries, Tavern, Crime...) and what else they are. Emblem colours save now.
+  The Home column is gone from every page; Back does that. The water moves: Config, Moving water, turns it off.

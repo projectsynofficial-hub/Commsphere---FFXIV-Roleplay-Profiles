@@ -31,9 +31,8 @@ public sealed partial class MainWindow
         var prof = Plugin.Cache.Get(name, world);
         var x0 = min.X + 40 * S;
         var x1 = max.X - 40 * S;
-        // section tabs across the top; the help strip sits at the bottom, above the commands
-        var helpY = max.Y - 94 * S;
-        var tabsY = helpY;   // content stops above here
+        // section tabs across the top; help sits in the glyph band above them
+        var tabsY = max.Y - 60 * S;   // content stops above here, clear of the commands
 
         // left and right arrows step through the sections (taken from the game in TakeKeys, so the camera stays put)
         if (pageStep != 0 && !Confirm.IsOpen)
@@ -55,7 +54,7 @@ public sealed partial class MainWindow
         TabBar(x0, x1, top - 14 * S);
 
         var y = top - 14 * S + 34 * S + 10 * S;
-        HelpStrip(x0, x1, helpY, show == Show.Profile ? "View character info." : $"View character info: {CardPanel.ShowNames[(int)show]}.");
+        HelpStrip(x0, x1, y, show == Show.Abilities && abilityHelp != "" ? abilityHelp : show == Show.Equipment && prof != null && MyChar(prof) ? "Change equipment." : show == Show.About ? "View character info." : $"View character info: {CardPanel.ShowNames[(int)show]}.");
 
         // states where there's nothing to show yet
         string? message = null;
@@ -63,7 +62,7 @@ public sealed partial class MainWindow
         else if (prof == null) message = "Loading...";
         else if (!prof.Found) message = $"{name} isn't on the Commsphere network any more.";
         else if (prof.Card == null) message = $"{name} isn't using a profile.";
-        else if (IsMatureHidden(key, prof.Card)) message = "This profile was flagged as mature, or contains words on your mature filter list.";
+        else if (IsMatureHidden(key, prof.Card)) message = Cfg.FlaggedMature.Contains(key) ? "You flagged this profile as mature." : "This profile has words on your mature filter list.";
         if (message != null)
         {
             NameBar(x0, x1, y, null, null, name, world);
@@ -71,6 +70,8 @@ public sealed partial class MainWindow
                 Text(new Vector2(x0 + 10 * S, y + 80 * S), message, Soft);
             if (Cfg.Ignored.Contains(key))
                 Hints(new Vector2(x0, 0), max, ("I", "Stop ignoring", () => { Cfg.Ignored.Remove(key); Cfg.Save(); }));
+            else if (prof?.Card != null && Cfg.FlaggedMature.Contains(key))
+                Hints(new Vector2(x0, 0), max, ("M", "Unflag mature", () => { Cfg.FlaggedMature.Remove(key); Cfg.Save(); }), ("S", "Show anyway", () => { Cfg.MatureAllowed.Add(key); Cfg.Save(); }));
             else if (prof?.Card != null && IsMatureHidden(key, prof.Card))
                 Hints(new Vector2(x0, 0), max, ("S", "Show anyway", () => { Cfg.MatureAllowed.Add(key); Cfg.Save(); }));
             return;
@@ -86,8 +87,12 @@ public sealed partial class MainWindow
             y = NameBar(x0, x1, y, card, status, prof.Name, prof.World) + 10 * S;
 
         if (openPet != null) { }
-        else if (show == Show.Profile)
-            ProfileBody(x0, x1, y, tabsY - 14 * S, card, status, prof);
+        else if (show == Show.About)
+            AboutBody(x0, x1, y, tabsY - 14 * S, card, status, prof);
+        else if (show == Show.Stats)
+            StatsBody(x0, x1, y, tabsY - 14 * S, card, status, prof);
+        else if (show == Show.Abilities)
+            AbilitiesBody(x0, x1, y, tabsY - 14 * S, card, prof);
         else if (show == Show.Pets)
             PetList(x0, x1, SectionBar(x0, x1, y, "Pets"), prof);
         else if (show == Show.Equipment)
@@ -115,31 +120,54 @@ public sealed partial class MainWindow
 
         ChannelPopup(key);
         ReportPopup(prof);
-        Hints(new Vector2(x0, 0), max,
-            ("C", "Relationship", () => ImGui.OpenPopup("chanpop")),
-            ("I", "Ignore", () => { Cfg.Ignored.Add(key); Cfg.Save(); }),
-            ("M", Cfg.FlaggedMature.Contains(key) ? "Unflag mature" : "Flag mature", () =>
-            {
-                if (!Cfg.FlaggedMature.Remove(key)) { Cfg.FlaggedMature.Add(key); Cfg.MatureAllowed.Remove(key); }
-                Cfg.Save();
-            }),
-            ("B", "Bond", () => { bondAsk = ""; ImGui.OpenPopup("bondpop"); }),
-            ("T", "Thank", () => { thankText = ""; ImGui.OpenPopup("thankpop"); }),
-            ("W", "Web link", () =>
-            {
-                ImGui.SetClipboardText(Plugin.Api.WebLink(prof.Name, prof.World));
-                Ses.Note("Web link copied. Paste it in Discord or anywhere to share this profile.");
-            }),
-            ("L", "Link in chat", () =>
-            {
-                ImGui.SetClipboardText(ChatLinks.ProfileTag(card.DisplayName(prof.Name), prof.Name, prof.World));
-                Ses.Note("Copied. Paste it into any chat line: Commsphere players can click it to open this profile.");
-            }),
-            ("R", "Report", () => ImGui.OpenPopup("reportpop")),
-            ("F", "Refresh", () => Plugin.Cache.Forget()));
+        if (MyChar(prof))
+            Hints(new Vector2(x0, 0), max,
+                ("E", "Edit profile", () => EditMine(card)),
+                ("M", card.Misc.Adult ? "Unmark 18+" : "Mark 18+", () => { var on = !card.Misc.Adult; EditCard(card, c => c.Misc.Adult = on); }),
+                ("W", "Web link", () =>
+                {
+                    ImGui.SetClipboardText(Plugin.Api.WebLink(prof.Name, prof.World));
+                    Ses.Note("Web link copied. Paste it in Discord or anywhere to share this profile.");
+                }),
+                ("L", "Link in chat", () =>
+                {
+                    ImGui.SetClipboardText(ChatLinks.ProfileTag(card.DisplayName(prof.Name), prof.Name, prof.World));
+                    Ses.Note("Copied. Paste it into any chat line: Commsphere players can click it to open this profile.");
+                }),
+                ("F", "Refresh", () => { Plugin.Cache.Forget(); Workshop.Load(); }));
+        else
+            Hints(new Vector2(x0, 0), max,
+                ("C", "Relationship", () => ImGui.OpenPopup("chanpop")),
+                ("I", "Ignore", () => { Cfg.Ignored.Add(key); Cfg.Save(); }),
+                ("M", Cfg.FlaggedMature.Contains(key) ? "Unflag mature" : "Flag mature", () =>
+                {
+                    if (!Cfg.FlaggedMature.Remove(key)) { Cfg.FlaggedMature.Add(key); Cfg.MatureAllowed.Remove(key); }
+                    Cfg.Save();
+                }),
+                ("B", "Bond", () => { bondAsk = ""; ImGui.OpenPopup("bondpop"); }),
+                ("T", "Thank", () => { thankText = ""; ImGui.OpenPopup("thankpop"); }),
+                ("W", "Web link", () =>
+                {
+                    ImGui.SetClipboardText(Plugin.Api.WebLink(prof.Name, prof.World));
+                    Ses.Note("Web link copied. Paste it in Discord or anywhere to share this profile.");
+                }),
+                ("L", "Link in chat", () =>
+                {
+                    ImGui.SetClipboardText(ChatLinks.ProfileTag(card.DisplayName(prof.Name), prof.Name, prof.World));
+                    Ses.Note("Copied. Paste it into any chat line: Commsphere players can click it to open this profile.");
+                }),
+                ("R", "Report", () => ImGui.OpenPopup("reportpop")),
+                ("F", "Refresh", () => Plugin.Cache.Forget()));
         ThankPopup(prof);
         BondPopup(prof);
+        QuickPopup();
         BigPortrait(min, max);
+    }
+
+    /// <summary>The full editor, on the tab for this part of the page.</summary>
+    private void EditMine(Card card, int tab = 0)
+    {
+        if (Ses.Me?.Cards.FirstOrDefault(c => c.Id == card.Id) is { } mine) edit.Open(mine, tab);
     }
 
     private string? bigPortrait;
@@ -213,27 +241,34 @@ public sealed partial class MainWindow
         rightHeld = r;
     }
 
-    /// <summary>The navy help strip across the top: a small HELP tag, what this screen is, and the keys.</summary>
-    private static float HelpStrip(float x0, float x1, float y, string text, string keys = "Left / Right  change page")
+    /// <summary>The glyph band under the header, set each frame before any page draws. Help is written in it.</summary>
+    private static Vector2 bandMin, bandMax;
+
+    /// <summary>
+    /// The help line, in the glyph band on every page: the band goes dark on the left with HELP and the text in it,
+    /// then fades back into the glyphs. Takes no room on the page, so it gives back the y it was handed.
+    /// </summary>
+    private static float HelpStrip(float x0, float x1, float y, string text, string keys = "")
     {
-        var h = 30 * S;
-        DL.AddRectFilled(new Vector2(x0, y), new Vector2(x1, y + h), U(0.02f, 0.07f, 0.2f, 0.92f));
-        DL.AddRect(new Vector2(x0, y), new Vector2(x1, y + h), U(BarEdge with { W = 0.6f }), 0, ImDrawFlags.None, 1.2f * S);
-        // like the game: a small HELP tag sitting on the strip's top edge, the text inside it
+        var w = bandMax.X - bandMin.X;
+        var solid = bandMin.X + w * 0.72f;
+        var end = bandMin.X + w * 0.86f;
+        var navy = new Vector4(0.02f, 0.07f, 0.2f, 0.94f);
+        DL.AddRectFilled(bandMin, new Vector2(solid, bandMax.Y), U(navy));
+        DL.AddRectFilledMultiColor(new Vector2(solid, bandMin.Y), new Vector2(end, bandMax.Y), U(navy), U(navy with { W = 0 }), U(navy with { W = 0 }), U(navy));
+        var tx = bandMin.X + 40 * S;
         using (Use(Small))
         {
-            var hs = Measure("HELP");
-            DL.AddRectFilled(new Vector2(x0 + 8 * S, y - hs.Y * 0.55f), new Vector2(x0 + 16 * S + hs.X, y + hs.Y * 0.45f), U(0.02f, 0.07f, 0.2f, 1f));
-            Text(new Vector2(x0 + 12 * S, y - hs.Y * 0.55f), "HELP", Gold);
+            Text(new Vector2(tx, bandMin.Y + 3 * S), "HELP", Gold);
             var kw = keys != "" ? Measure(keys).X + 24 * S : 0;
-            if (keys != "") Text(new Vector2(x1 - 12 * S - Measure(keys).X, y + (h - Measure(keys).Y) / 2), keys, Soft);
+            if (keys != "") TextRight(new Vector2(solid, bandMin.Y + 24 * S), keys, Soft);
             using (Use(Menu))
             {
-                var t = Fit(text, x1 - x0 - 30 * S - kw);
-                Text(new Vector2(x0 + 18 * S, y + (h - Measure(t).Y) / 2 + 2 * S), t, White);
+                var t = Fit(text, solid - tx - kw);
+                Text(new Vector2(tx + 6 * S, bandMax.Y - Measure(t).Y - 4 * S), t, White);
             }
         }
-        return y + h + 8 * S;
+        return y;
     }
 
     /// <summary>A blue menu bar with a bright edge, the building block of this screen.</summary>
@@ -262,7 +297,7 @@ public sealed partial class MainWindow
     /// Character, grey not online), the name, HP and MP, the level in the round badge, and Next (experience to the
     /// next level). The numbers are the real in-game ones when they're known, unless the profile sets its own.
     /// </summary>
-    private static float NameBar(float x0, float x1, float y, Card? card, Status? status, string name, string world)
+    private float NameBar(float x0, float x1, float y, Card? card, Status? status, string name, string world)
     {
         var h = 50 * S;
         var a = new Vector2(x0, y);
@@ -359,6 +394,8 @@ public sealed partial class MainWindow
         DL.AddCircleFilled(bc, r, U(0.02f, 0.02f, 0.04f, 1f), 32);
         DL.AddCircle(bc, r - 2 * S, U(1, 1, 1, 0.15f), 32, 1f);
         using (Use(Menu)) { var ls = Measure(lv); Text(bc - ls / 2, lv, White); }
+        var (na, nb) = (new Vector2(clearX - 8 * S, y), new Vector2(x1, y + h));
+        if (card != null && QuickRow("##qbar", na, nb, Mine(card))) QuickNumbers(na, nb, card);
         return y + h;
     }
 
@@ -426,8 +463,8 @@ public sealed partial class MainWindow
         DL.AddRectFilledMultiColor(new Vector2(tx, ry + h + 1 * S), new Vector2(x1, ry + h + 2.5f * S), U(Gold with { W = 0.8f }), U(Gold with { W = 0f }), U(Gold with { W = 0f }), U(Gold with { W = 0.8f }));
     }
 
-    /// <summary>LIMIT (where the game shows Overdrive): three cells, lit up to the limit level; Disposition beside it.</summary>
-    private static void LimitRow(float rx, float x1, float ry, float bh, Card card)
+    /// <summary>LIMIT (where the game shows Overdrive): three cells, lit up to the limit level; Mode beside it, as in the game.</summary>
+    private void LimitRow(float rx, float x1, float ry, float bh, Card card)
     {
         var c = card.Characteristics;
         var half = (x1 - rx - 12 * S) / 2;
@@ -450,19 +487,27 @@ public sealed partial class MainWindow
         }
         var mx = rx + half + 12 * S;
         BlueBar(new Vector2(mx, ry), new Vector2(x1, ry + bh));
-        using (Use(Small)) Text(new Vector2(mx + 12 * S, ry + 4 * S), "Disposition", Gold);
+        using (Use(Small)) Text(new Vector2(mx + 12 * S, ry + 4 * S), "Mode", Gold);
         using (Use(Menu))
         {
-            var d = c.Disposition.Trim() != "" ? c.Disposition.Trim() : "\u2014";
+            var d = c.Mode.Trim() != "" ? c.Mode.Trim() : "\u2014";
             d = Fit(d, x1 - mx - 130 * S);
-            Text(new Vector2(x1 - 14 * S - Measure(d).X, ry + (bh - Measure(d).Y) / 2), d, c.Disposition.Trim() != "" ? White : Soft);
+            Text(new Vector2(x1 - 14 * S - Measure(d).X, ry + (bh - Measure(d).Y) / 2), d, c.Mode.Trim() != "" ? White : Soft);
         }
+        var (la, lb, ma, mb) = (new Vector2(rx, ry), new Vector2(rx + half, ry + bh), new Vector2(mx, ry), new Vector2(x1, ry + bh));
+        var mine = Mine(card);
+        if (QuickRow("##qlimit", la, lb, mine)) QuickChoice(la, lb, card, "Limit", lvl, ["None", "Level 1", "Level 2", "Level 3"], (k, v) => k.Characteristics.Limit = v);
+        if (QuickRow("##qmode", ma, mb, mine)) QuickMode(ma, mb, card);
+        var what = Modes.FirstOrDefault(m => m.Name.Equals(c.Mode.Trim(), StringComparison.OrdinalIgnoreCase)).What;
+        if (what != null && ImGui.IsWindowHovered() && ImGui.IsMouseHoveringRect(ma, mb)) ImGui.SetTooltip($"What builds their Limit: {what}.");
     }
+
+    private const float PlateLabelW = 126;
 
     /// <summary>A label on blue and a value on a gold-washed plate (Race, Job, Currently).</summary>
     private static void PlateRow(float rx, float x1, float ry, float bh, string label, string value, Vector4 col)
     {
-        var lw = 110 * S;
+        var lw = PlateLabelW * S;
         BlueBar(new Vector2(rx, ry), new Vector2(rx + lw, ry + bh));
         DL.AddRectFilledMultiColor(new Vector2(rx + lw + 6 * S, ry), new Vector2(x1, ry + bh),
             U(0.62f, 0.48f, 0.22f, 0.9f), U(0.62f, 0.48f, 0.22f, 0.35f), U(0.38f, 0.28f, 0.1f, 0.35f), U(0.38f, 0.28f, 0.1f, 0.9f));
@@ -475,7 +520,7 @@ public sealed partial class MainWindow
         }
     }
 
-    /// <summary>The section title strip used on every page but Profile, with dots for which page this is.</summary>
+    /// <summary>The section title strip used on every page but About and Stats, with dots for which page this is.</summary>
     private float SectionBar(float x0, float x1, float y, string title)
     {
         var h = 34 * S;
@@ -497,40 +542,182 @@ public sealed partial class MainWindow
         return y + h + 12 * S;
     }
 
-    /// <summary>The Profile page: portrait, the In Character bar and mode, race and job, then the stat pills.</summary>
-    private void ProfileBody(float x0, float x1, float y, float bottom, Card card, Status status, PublicProfile prof)
+    /// <summary>The portrait with its frame. Click it to see it bigger.</summary>
+    private void BigFace(Vector2 pp, Vector2 size, Card card, Status status)
+    {
+        var url = ImageCache.PortraitUrl(status, card);
+        CardPanel.Portrait(pp, size, url);
+        var (bigClick, bigHov) = Hit("##bigpic", pp, size);
+        if (bigHov) DL.AddRect(pp - new Vector2(6 * S), pp + size + new Vector2(6 * S), U(Gold), 0, ImDrawFlags.None, 2f * S);
+        if (bigClick && url != "") { bigPortrait = url; Sfx.Request(Sfx.Kind.Open); }
+    }
+
+    /// <summary>
+    /// Stats, laid out like the game's character info: LIMIT and Mode, Weapon and Armor beside the face, then
+    /// the stats in two columns, each on a purple bar with its number in a round badge. On your own, a click rolls it.
+    /// </summary>
+    private void StatsBody(float x0, float x1, float y, float bottom, Card card, Status status, PublicProfile prof)
     {
         var c = card.Characteristics;
-        // like the game's info screen: a big face box, with the three rows beside it centred against it
+        var worn = Worn(prof) ?? new Dictionary<string, BagEntry>();
         var bh = 34 * S;
         var gap = 12 * S;
-        var ph = Math.Clamp((bottom - y) * 0.44f, 190 * S, 230 * S);
+        var ph = Math.Clamp((bottom - y) * 0.36f, 130 * S, 190 * S);
         var pw = ph * 0.8f;
-        var pp = new Vector2(x0 + 6 * S, y + 4 * S);
-        var url = ImageCache.PortraitUrl(status, card);
-        CardPanel.Portrait(pp, new Vector2(pw, ph), url);
-        // click the picture to see it bigger
-        var (bigClick, bigHov) = Hit("##bigpic", pp, new Vector2(pw, ph));
-        if (bigHov) { DL.AddRect(pp - new Vector2(6 * S), pp + new Vector2(pw, ph) + new Vector2(6 * S), U(Gold), 0, ImDrawFlags.None, 2f * S); ImGui.SetTooltip("Click to see it bigger"); }
-        if (bigClick && url != "") { bigPortrait = url; Sfx.Request(Sfx.Kind.Open); }
+        BigFace(new Vector2(x0 + 6 * S, y + 4 * S), new Vector2(pw, ph), card, status);
+        var rx = x0 + pw + 30 * S;
+        var ry = y + 4 * S + (ph - (bh * 3 + gap * 2)) / 2;
+        LimitRow(rx, x1, ry, bh, card);
+        ry += bh + gap;
+        EquipRow(rx, x1, ry, bh, 110 * S, "weapon", "Weapon", worn, prof, false);
+        ry += bh + gap;
+        EquipRow(rx, x1, ry, bh, 110 * S, "body", "Armor", worn, prof, false);
 
-        // beside the portrait, facing it: the title, then LIMIT and Disposition, Race, Job and Currently
+        var divY = y + ph + 18 * S;
+        DividerBand(x0, x1, divY);
+        var top = divY + 24 * S;
+        var stats = c.LiveStats;
+        var set = c.ShownStats.Count > 0;
+        if (stats.Count == 0) { using (Use(Small)) Text(new Vector2(x0 + 10 * S, top), "No stats.", Soft); return; }
+        var own = Ses.Current is { } mc && mc.Name == prof.Name && mc.World == prof.World && mc.ActiveCard == card.Id;
+        var mine = Mine(card);
+        var down = (stats.Count + 1) / 2;
+        var room = bottom - top;
+        var pitch = Math.Clamp(room / Math.Max(4, down), 44 * S, 66 * S);
+        ImGui.SetCursorScreenPos(new Vector2(x0, top));
+        if (ImGui.BeginChild("##ffxstats", new Vector2(x1 - x0 + 10 * S, Math.Max(60 * S, room))))
+        {
+            ImGui.SetWindowFontScale(Blitz.Fs);
+            var o = ImGui.GetCursorScreenPos();
+            var side = (x1 - x0) * 0.02f;
+            var between = (x1 - x0) * 0.05f;
+            var colW = (x1 - x0 - side * 2 - between) / 2;
+            for (var i = 0; i < stats.Count; i++)
+            {
+                var st = stats[i];
+                var p = new Vector2(o.X + side + i / down * (colW + between), o.Y + 8 * S + i % down * pitch);
+                var size = new Vector2(colW, Math.Min(38 * S, pitch - 8 * S));
+                var hov = false;
+                if (mine)
+                {
+                    var (click, over) = Hit($"##stat{i}", p, size);
+                    hov = over;
+                    if (click) QuickStat(p, p + size, card, st, own);
+                }
+                StatBar(p, size, st.Name.Trim(), set ? st.Shown : "\u2014", hov);
+            }
+            ImGui.SetCursorScreenPos(new Vector2(o.X, o.Y + 12 * S + down * pitch));
+            ImGui.Dummy(new Vector2(1, 1));
+        }
+        ImGui.EndChild();
+    }
+
+    /// <summary>One stat as the game draws it: a purple bar that fades out at both ends, the name in the middle, the number in a round dark badge near the right.</summary>
+    private static void StatBar(Vector2 p, Vector2 size, string label, string value, bool hov, int kind = -1, float k = 1f)
+    {
+        var (x0, x1, y0, y1) = (p.X, p.X + size.X, p.Y, p.Y + size.Y);
+        var a = x0 + size.X * 0.16f;
+        var b = x1 - size.X * 0.12f;
+        void Band(float ya, float yb, Vector4 t, Vector4 m)
+        {
+            t.W *= k; m.W *= k;
+            var (t0, m0) = (t with { W = 0 }, m with { W = 0 });
+            DL.AddRectFilledMultiColor(new Vector2(x0, ya), new Vector2(a, yb), U(t0), U(t), U(m), U(m0));
+            DL.AddRectFilledMultiColor(new Vector2(a, ya), new Vector2(b, yb), U(t), U(t), U(m), U(m));
+            DL.AddRectFilledMultiColor(new Vector2(b, ya), new Vector2(x1, yb), U(t), U(t0), U(m0), U(m));
+        }
+        Band(y0, y1, new Vector4(0.44f, 0.30f, 0.86f, 0.85f), new Vector4(0.22f, 0.13f, 0.52f, 0.85f));
+        var line = hov ? Gold : new Vector4(0.80f, 0.76f, 1f, 0.85f);
+        Band(y0, y0 + 1.5f * S, line, line);
+        Band(y1 - 1.5f * S, y1, line with { W = line.W * 0.6f }, line with { W = line.W * 0.6f });
+
+        // the badge: a little taller than the bar, wider only when the text needs it
+        var r = size.Y * 0.62f;
+        Vector2 vs;
+        using (Use(Menu)) vs = Measure(value);
+        var half = Math.Max(r, vs.X / 2 + 10 * S);
+        var c = new Vector2(b - half + r * 0.6f, (y0 + y1) / 2);
+        var c0 = c - new Vector2(half, r);
+        var c1 = c + new Vector2(half, r);
+        DL.AddRectFilled(c0 - new Vector2(2.5f * S), c1 + new Vector2(2.5f * S), U(0.03f, 0.03f, 0.06f, 0.9f), r + 2.5f * S);
+        DL.AddRectFilled(c0, c1, U(0.60f, 0.62f, 0.70f, 1f), r);
+        DL.AddRectFilled(c0 + new Vector2(2 * S), c1 - new Vector2(2 * S), U(0.05f, 0.05f, 0.08f, 1f), r - 2 * S);
+        DL.AddRect(c0 + new Vector2(4.5f * S), c1 - new Vector2(4.5f * S), U(1, 1, 1, 0.12f), r - 4.5f * S, ImDrawFlags.None, 1.2f * S);
+        using (Use(Menu))
+        {
+            Text(c - vs / 2, value, White, false);
+            var room = c0.X - x0 - 24 * S;
+            if (kind >= 0)
+            {
+                // an ability: its mark, then the name, lined up down the column like the game's
+                var mx = x0 + size.X * 0.2f;
+                var mr = size.Y * 0.24f;
+                KindMark(new Vector2(mx, (y0 + y1) / 2), mr, kind);
+                var an = Fit(label, c0.X - mx - mr - 22 * S);
+                Text(new Vector2(mx + mr + 12 * S, (y0 + y1) / 2 - Measure(an).Y / 2), an, hov ? Gold : White);
+                return;
+            }
+            var n = Fit(label, room);
+            var ns = Measure(n);
+            Text(new Vector2(x0 + 16 * S + (c0.X - 8 * S - x0 - 16 * S - ns.X) / 2, (y0 + y1) / 2 - ns.Y / 2), n, hov ? Gold : White);
+        }
+    }
+
+    /// <summary>Your own profile's About or Stats, in the panel beside your list of profiles.</summary>
+    private void OwnPage(Vector2 pMin, Vector2 pMax, Card card, MyCharacter? ch)
+    {
+        Panel(pMin, pMax, show == Show.About ? Backgrounds.Tints[Math.Clamp(card.About.Background, 0, Backgrounds.Tints.Length - 1)] : null);
+        ThemeSong.Shown(card.Id);
+        var prof = new PublicProfile { Found = true, Name = ch?.Name ?? "", World = ch?.World ?? "", Status = ch?.Status ?? new Status(), Card = card };
+        CardPanel.Header(pMin, pMax, card, prof.Name, CardPanel.ShowNames[(int)show]);
+        var (x0, x1, y, bottom) = (pMin.X + 26 * S, pMax.X - 26 * S, pMin.Y + 84 * S, pMax.Y - 10 * S);
+        if (show == Show.About) AboutBody(x0, x1, y, bottom, card, prof.Status, prof);
+        else if (show == Show.Stats) StatsBody(x0, x1, y, bottom, card, prof.Status, prof);
+        else AbilitiesBody(x0, x1, y, bottom, card, prof);
+        QuickPopup();
+    }
+
+    /// <summary>
+    /// About, the first page: the face with their title, race, job and what they're up to, then who they are: the
+    /// details, their story, personality, At a Glance, and the people and team they belong to.
+    /// </summary>
+    private void AboutBody(float x0, float x1, float y, float bottom, Card card, Status status, PublicProfile prof)
+    {
+        var c = card.Characteristics;
+        var bh = 34 * S;
+        var ph = Math.Clamp((bottom - y) * 0.4f, 200 * S, 224 * S);
+        var pw = ph * 0.8f;
+        BigFace(new Vector2(x0 + 6 * S, y + 4 * S), new Vector2(pw, ph), card, status);
+
+        // beside the portrait, facing it: the title, then Race, Job, Disposition and Currently
         var rx = x0 + pw + 30 * S;
         var th = 40 * S;
-        var rows = 4;
+        const int rows = 4;
         var rgap = Math.Clamp((ph - th - 8 * S - rows * bh) / rows, 4 * S, 12 * S);
         var ry = y + 4 * S + Math.Max(0, (ph - (th + 8 * S + rows * bh + (rows - 1) * rgap)) / 2);
+        var mine = Mine(card);
         TitlePlate(rx, x1, ry, th, card, prof.World);
+        var (ra, rb) = (new Vector2(rx, ry), new Vector2(x1, ry + th));
+        if (QuickRow("##qtitle", ra, rb, mine))
+            OpenQuick(ra, rb, "Title", [new("Title", c.Title, 32, "Captain"), new("Full title", c.FullTitle, 100, "Captain of the Limsa Lampreys")], f =>
+            {
+                var (t, l) = (f[0].Value.Trim(), f[1].Value.Trim());
+                EditCard(card, k => { k.Characteristics.Title = t; k.Characteristics.FullTitle = l; });
+            });
         ry += th + 8 * S + rgap * 0.5f;
-        LimitRow(rx, x1, ry, bh, card);
-        ry += bh + rgap;
-        PlateRow(rx, x1, ry, bh, "Race", c.Race, White);
-        ry += bh + rgap;
-        PlateRow(rx, x1, ry, bh, "Job", c.Job, c.JobColor != "" ? FromHex(c.JobColor, White) : White);
-        ry += bh + rgap;
-        PlateRow(rx, x1, ry, bh, "Currently", status.Currently, White);
+        bool Row(string label, string value, Vector4 col, bool can)
+        {
+            PlateRow(rx, x1, ry, bh, label, value, col);
+            (ra, rb) = (new Vector2(rx + PlateLabelW * S + 6 * S, ry), new Vector2(x1, ry + bh));   // the gold plate, not its label
+            ry += bh + rgap;
+            return QuickRow($"##q{label}", ra, rb, can);
+        }
+        if (Row("Race", c.Race, White, mine)) QuickText(ra, rb, card, "Race", c.Race, 64, "Miqo'te, Garlean, Half-Au Ra...", (k, v) => k.Characteristics.Race = v);
+        if (Row("Job", c.Job, c.JobColor != "" ? FromHex(c.JobColor, White) : White, mine)) QuickText(ra, rb, card, "Job", c.Job, 64, "Blitzer, bounty hunter...", (k, v) => k.Characteristics.Job = v);
+        if (Row("Disposition", c.Disposition, White, mine)) QuickText(ra, rb, card, "Disposition", c.Disposition, 32, "Cheerful, wary, gruff...", (k, v) => k.Characteristics.Disposition = v);
+        if (Row("Currently", status.Currently, White, MyChar(prof))) QuickCurrently(ra, rb, status);
 
-        // a thick divider band, then the stats in a scrolling area below it (most of the screen)
+        // a thick divider band, then everything else in a scrolling area below it (most of the screen)
         var divY = y + ph + 18 * S;
         DividerBand(x0, x1, divY);
         var childMin = new Vector2(x0 - 6 * S, divY + 14 * S);
@@ -538,21 +725,35 @@ public sealed partial class MainWindow
         if (childMax.Y - childMin.Y < 60 * S)
             return;
 
-        var pills = new List<(string, string)>();
-        void Add(string k, string v) { if (v.Trim() != "") pills.Add((k, v.Trim())); }
-        Add("Age", c.Age);
-        Add("Gender", c.Gender);
-        Add("Pronouns", c.Pronouns);
-        Add("Height", c.Height);
-        Add("Build", c.Build);
-        if (c.Heterochromia) { Add("Left eye", c.Eyes); Add("Right eye", c.EyesRight); }
-        else Add("Eyes", c.Eyes);
-        Add("Birthplace", c.Birthplace);
-        Add("Residence", c.Residence);
-        if (c.Relationship > 0 && c.Relationship < Labels.Relationship.Length) Add("Relationship", Labels.Relationship[c.Relationship]);
-        var m = card.Misc;
-        if (m.Proficiency > 0 && m.Proficiency < Labels.Proficiency.Length) Add("RP level", Labels.Proficiency[m.Proficiency]);
-        foreach (var row in c.Rows) Add(row.Name, row.Value);
+        // details with something in them become pills; on your own page a click changes one, and "Add a detail" has the rest
+        var pills = new List<(string, string, Action<Vector2, Vector2>)>();
+        var blank = new List<(string, Action<Vector2, Vector2>)>();
+        void Add(string k, string v, int max, Action<Card, string> set)
+        {
+            void Open(Vector2 pa, Vector2 pb) => QuickText(pa, pb, card, k, v, max, "", set);
+            if (v.Trim() != "") pills.Add((k, v.Trim(), Open)); else blank.Add((k, Open));
+        }
+        void Pick(string k, int v, string[] names, Action<Card, int> set)
+        {
+            void Open(Vector2 pa, Vector2 pb) => QuickChoice(pa, pb, card, k, v, names, set);
+            if (v > 0 && v < names.Length) pills.Add((k, names[v], Open)); else blank.Add((k, Open));
+        }
+        Add("Age", c.Age, 32, (k, v) => k.Characteristics.Age = v);
+        Add("Gender", c.Gender, 40, (k, v) => k.Characteristics.Gender = v);
+        Add("Pronouns", c.Pronouns, 40, (k, v) => k.Characteristics.Pronouns = v);
+        Add("Height", c.Height, 32, (k, v) => k.Characteristics.Height = v);
+        Add("Build", c.Build, 64, (k, v) => k.Characteristics.Build = v);
+        Add(c.Heterochromia ? "Left eye" : "Eyes", c.Eyes, 64, (k, v) => k.Characteristics.Eyes = v);
+        if (c.Heterochromia) Add("Right eye", c.EyesRight, 64, (k, v) => k.Characteristics.EyesRight = v);
+        Add("Birthplace", c.Birthplace, 64, (k, v) => k.Characteristics.Birthplace = v);
+        Add("Residence", c.Residence, 64, (k, v) => k.Characteristics.Residence = v);
+        Pick("Relationship", c.Relationship, Labels.Relationship, (k, v) => k.Characteristics.Relationship = v);
+        Pick("RP level", card.Misc.Proficiency, Labels.Proficiency, (k, v) => k.Misc.Proficiency = v);
+        for (var i = 0; i < c.Rows.Count; i++)
+        {
+            var n = i;
+            if (c.Rows[i].Value.Trim() != "") Add(c.Rows[i].Name, c.Rows[i].Value, 160, (k, v) => { if (n < k.Characteristics.Rows.Count) k.Characteristics.Rows[n].Value = v; });
+        }
 
         ImGui.SetCursorScreenPos(childMin);
         Options.PushFieldStyle();
@@ -623,31 +824,84 @@ public sealed partial class MainWindow
             {
                 var col = i / perCol;
                 var row = i % perCol;
-                StatPill(new Vector2(sx0 + col * (colW + 28 * S), cy + row * (pillH + 10 * S)), colW, pillH, pills[i].Item1, pills[i].Item2);
+                var pp = new Vector2(sx0 + col * (colW + 28 * S), cy + row * (pillH + 10 * S));
+                StatPill(pp, colW, pillH, pills[i].Item1, pills[i].Item2);
+                if (QuickRow($"##qpill{i}", pp, pp + new Vector2(colW, pillH), mine)) pills[i].Item3(pp, pp + new Vector2(colW, pillH));
             }
-            if (pills.Count == 0)
-                using (Use(Small))
-                    Text(new Vector2(sx0, cy), "No details filled in yet.", Soft);
-            cy += Math.Max(1, perCol) * (pillH + 10 * S) + 10 * S;
-
-            // stats: what they roll with. On your own profile a click rolls it
-            var stats = c.ShownStats;
-            if (stats.Count > 0)
+            if (pills.Count > 0) cy += perCol * (pillH + 10 * S) + 10 * S;
+            if (mine && blank.Count > 0)
             {
-                cy = SubHeading(sx0, sx1, cy, "Stats");
-                var own = Ses.Current is { } mc && mc.Name == prof.Name && mc.World == prof.World;
-                // two columns, down the left then the right, like the game's
-                var down = (stats.Count + 1) / 2;
-                for (var i = 0; i < stats.Count; i++)
+                var da = new Vector2(sx0, cy - 6 * S);
+                if (Options.Plate("Add a detail", da))
+                    OpenQuick(da, da + new Vector2(colW, 32 * S), "Add a detail", null, null, blank.Select(k => new QuickPick(k.Item1, () => k.Item2(da, da + new Vector2(colW, 32 * S)))).ToList());
+                cy += 40 * S;
+            }
+
+            // on your own page, a section's title opens the editor on that part
+            float Head(string title, int tab)
+            {
+                var next = SubHeading(sx0, sx1, cy, title);
+                if (QuickRow($"##qhead{title}", new Vector2(sx0, cy), new Vector2(sx1, cy + 28 * S), mine)) EditMine(card, tab);
+                return next;
+            }
+
+            // their story, with the theme song on top
+            var story = CardPanel.HasStory(card);
+            if (mine || story || card.About.ThemeSong > 0 || ThemeSong.SiteOf(card.About.ThemeLink) != "")
+            {
+                cy = Head("Story", 1);
+                if (CardPanel.ThemeStrip(new Vector2(sx0, cy), sx1, card)) cy += 48 * S;
+                if (story)
                 {
-                    var p = new Vector2(sx0 + i / down * (colW + 28 * S), cy + i % down * (pillH + 10 * S));
-                    StatPill(p, colW, pillH, Fit(stats[i].Name.Trim(), colW * 0.62f), stats[i].Shown);
-                    if (!own) continue;
-                    var (roll, over) = Hit($"##stat{i}", p, new Vector2(colW, pillH));
-                    if (over) { DL.AddRect(p, p + new Vector2(colW, pillH), U(Gold), 0, ImDrawFlags.None, 1.6f * S); ImGui.SetTooltip($"/roll {stats[i].Name.Trim()}   {stats[i].Expr}"); }
-                    if (roll) RollCommand.Do(stats[i].Name);
+                    ImGui.SetCursorScreenPos(new Vector2(sx0 + 18 * S, cy));
+                    ImGui.SetWindowFontScale(Blitz.Fs * Cfg.ReadingScale);   // reading text a size up
+                    WrapAt(sx1 - 14 * S);
+                    ImGui.BeginGroup();
+                    CardPanel.Story(card);
+                    ImGui.EndGroup();
+                    ImGui.PopTextWrapPos();
+                    ImGui.SetWindowFontScale(Blitz.Fs);
+                    cy = ImGui.GetItemRectMax().Y + 18 * S;
                 }
-                cy += down * (pillH + 10 * S) + 10 * S;
+            }
+            else if (pills.Count == 0)
+            {
+                using (Use(Small)) Text(new Vector2(sx0, cy), "Nothing written yet.", Soft);
+                cy += 30 * S;
+            }
+
+            // personality meters
+            var traits = c.Traits.Where(t => t.Left.Trim() != "" || t.Right.Trim() != "").ToList();
+            if (mine || traits.Count > 0)
+            {
+                cy = Head("Personality", 0);
+                foreach (var t in traits)
+                {
+                    TraitMeter(sx0, sx1, cy, t);
+                    cy += 36 * S;
+                }
+                cy += 8 * S;
+            }
+
+            // At a Glance: what people notice first, each with its icon
+            var glances = card.Misc.Glances.Where(g => g.On && (g.Title.Trim() != "" || g.Text.Trim() != "")).ToList();
+            if (mine || glances.Count > 0)
+            {
+                cy = Head("At a Glance", 3);
+                foreach (var g in glances)
+                {
+                    var ip = new Vector2(sx0 + 24 * S, cy);
+                    DL.AddRectFilled(ip, ip + new Vector2(40 * S), U(0.1f, 0.35f, 0.55f, 1f), 4 * S);
+                    GameIcon(g.Icon, ip, 40 * S);
+                    DL.AddRect(ip, ip + new Vector2(40 * S), U(1, 1, 1, 0.3f), 4 * S);
+                    using (Use(Menu)) Text(new Vector2(ip.X + 54 * S, cy), g.Title, Gold);
+                    ImGui.SetCursorScreenPos(new Vector2(ip.X + 54 * S, cy + 26 * S));
+                    WrapAt(sx1);
+                    UText(White, g.Text);
+                    ImGui.PopTextWrapPos();
+                    cy = Math.Max(cy + 52 * S, ImGui.GetItemRectMax().Y + 12 * S);
+                }
+                cy += 6 * S;
             }
 
             // Blitzball: their team, position and record, and the next match
@@ -685,40 +939,6 @@ public sealed partial class MainWindow
                 cy += (prof.Bonds.Count + 1) / 2 * (pillH + 10 * S) + 10 * S;
             }
 
-            // personality meters
-            var traits = c.Traits.Where(t => t.Left.Trim() != "" || t.Right.Trim() != "").ToList();
-            if (traits.Count > 0)
-            {
-                cy = SubHeading(sx0, sx1, cy, "Personality");
-                foreach (var t in traits)
-                {
-                    TraitMeter(sx0, sx1, cy, t);
-                    cy += 36 * S;
-                }
-                cy += 8 * S;
-            }
-
-            // At a Glance: what people notice first, each with its icon
-            var glances = card.Misc.Glances.Where(g => g.On && (g.Title.Trim() != "" || g.Text.Trim() != "")).ToList();
-            if (glances.Count > 0)
-            {
-                cy = SubHeading(sx0, sx1, cy, "At a Glance");
-                foreach (var g in glances)
-                {
-                    var ip = new Vector2(sx0 + 24 * S, cy);
-                    DL.AddRectFilled(ip, ip + new Vector2(40 * S), U(0.1f, 0.35f, 0.55f, 1f), 4 * S);
-                    GameIcon(g.Icon, ip, 40 * S);
-                    DL.AddRect(ip, ip + new Vector2(40 * S), U(1, 1, 1, 0.3f), 4 * S);
-                    using (Use(Menu)) Text(new Vector2(ip.X + 54 * S, cy), g.Title, Gold);
-                    ImGui.SetCursorScreenPos(new Vector2(ip.X + 54 * S, cy + 26 * S));
-                    WrapAt(sx1);
-                    UText(White, g.Text);
-                    ImGui.PopTextWrapPos();
-                    cy = Math.Max(cy + 52 * S, ImGui.GetItemRectMax().Y + 12 * S);
-                }
-                cy += 6 * S;
-            }
-
             // thank-you notes from people they've played with (the ones they chose to show)
             if (prof.Thanks.Count > 0)
             {
@@ -754,10 +974,9 @@ public sealed partial class MainWindow
     /// </summary>
     private void EquipmentPage(float x0, float x1, float y, float bottom, Card card, Status status, PublicProfile prof)
     {
-        var carried = Workshop.Carried(prof.Name, prof.World);
-        var worn = carried == null ? new Dictionary<string, BagEntry>()
-            : carried.Results.Where(e => e.Slot != "").GroupBy(e => e.Slot).ToDictionary(g => g.Key, g => g.First());
-        if (!worn.ContainsKey(eqSel) && worn.Count > 0 && !worn.ContainsKey("weapon")) eqSel = Workshop.Slots.First(sl => worn.ContainsKey(sl.Key)).Key;
+        var got = Worn(prof);
+        var worn = got ?? new Dictionary<string, BagEntry>();
+        if (!MyChar(prof) && !worn.ContainsKey(eqSel) && worn.Count > 0 && !worn.ContainsKey("weapon")) eqSel = Workshop.Slots.First(sl => worn.ContainsKey(sl.Key)).Key;
 
         // top: portrait, then three rows beside it
         var bh = 34 * S;
@@ -807,23 +1026,23 @@ public sealed partial class MainWindow
 
         // right: what the picked piece does
         worn.TryGetValue(eqSel, out var sel);
-        Abilities(rx0, x1, listTop, bottom, sel, carried == null ? "Loading..." : worn.Count == 0
+        Abilities(rx0, x1, listTop, bottom, sel, MyChar(prof), got == null ? "Loading..." : worn.Count == 0
             ? $"{card.DisplayName(prof.Name)} has nothing equipped."
             : $"Nothing in the {Workshop.SlotLabel(eqSel)} slot.");
     }
 
     /// <summary>One equipment row: the slot on blue, the piece on a gold-washed plate. Gold edge when it's the picked one.</summary>
-    private void EquipRow(float x0, float x1, float y, float h, float lw, string key, string label, Dictionary<string, BagEntry> worn, PublicProfile prof)
+    private void EquipRow(float x0, float x1, float y, float h, float lw, string key, string label, Dictionary<string, BagEntry> worn, PublicProfile prof, bool pick = true)
     {
         worn.TryGetValue(key, out var e);
         var a = new Vector2(x0, y);
         var b = new Vector2(x1, y + h);
-        var (clicked, hov) = Hit($"##eqrow{key}", a, b - a);
-        BlueBar(a, new Vector2(x0 + lw, y + h));
         var va = new Vector2(x0 + lw + 6 * S, y);
+        var (clicked, hov) = Hit($"##eqrow{key}", va, b - va);   // the gold plate is what you click, not the slot's name
+        BlueBar(a, new Vector2(x0 + lw, y + h));
         DL.AddRectFilledMultiColor(va, b, U(0.62f, 0.48f, 0.22f, 0.9f), U(0.62f, 0.48f, 0.22f, 0.35f), U(0.38f, 0.28f, 0.1f, 0.35f), U(0.38f, 0.28f, 0.1f, 0.9f));
         DL.AddRect(va, b, U(1f, 0.85f, 0.5f, 0.8f), 0, ImDrawFlags.None, 1.2f * S);
-        if (eqSel == key || hov) DL.AddRect(a - new Vector2(3 * S), b + new Vector2(3 * S), U(eqSel == key ? Gold : Gold with { W = 0.5f }), 0, ImDrawFlags.None, 2f * S);
+        if (pick && eqSel == key || hov) DL.AddRect(va - new Vector2(2 * S), b + new Vector2(2 * S), U(pick && eqSel == key ? Gold : Gold with { W = 0.5f }), 0, ImDrawFlags.None, 2f * S);
         using (Use(Menu))
         {
             Text(new Vector2(x0 + 14 * S, y + (h - Measure(label).Y) / 2), Fit(label, lw - 20 * S), White);
@@ -837,6 +1056,22 @@ public sealed partial class MainWindow
             }
             else
                 Text(new Vector2(tx, y + (h - Measure("\u2014").Y) / 2), "\u2014", Soft);
+        }
+        // yours: the click drops down what you could wear there
+        if (MyChar(prof))
+        {
+            if (clicked) { eqSel = key; QuickEquip(va, b, key, label); }
+            return;
+        }
+        if (!pick)
+        {
+            // on Stats: a click goes to the Equipment page, on that piece
+            if (!clicked || prof.Name == "") return;
+            eqSel = key;
+            Sfx.Request(Sfx.Kind.Move);
+            if (ProfileOpen) show = Show.Equipment;
+            else { var back = Page; ShowPlayer(prof.Name, prof.World, Show.Equipment); profileReturn = back; }
+            return;
         }
         if (hov && e != null) ImGui.SetTooltip(eqSel == key ? "Click to look closer." : "Click to see what it does.");
         if (!clicked) return;
@@ -862,8 +1097,12 @@ public sealed partial class MainWindow
         }
     }
 
-    /// <summary>What a piece of equipment does, as purple ability bars with a sphere mark, then its description.</summary>
-    private static void Abilities(float x0, float x1, float y, float bottom, BagEntry? e, string empty)
+    /// <summary>
+    /// What a piece of equipment does: its abilities on purple bars with a sphere mark (what each does under it), then
+    /// anything using it does, then its description. On something you made, a bar can be clicked to change it, and an
+    /// empty one adds another, up to four.
+    /// </summary>
+    private void Abilities(float x0, float x1, float y, float bottom, BagEntry? e, bool own, string empty)
     {
         if (e == null)
         {
@@ -872,35 +1111,69 @@ public sealed partial class MainWindow
         }
         var it = e.Item;
         var d = it.Data;
-        var list = new List<string>();
-        if (d.Aura is { } au && au.Name.Trim() != "") list.Add($"Grants {au.Name}" + (au.Minutes > 0 ? $" ({(au.Minutes >= 60 ? $"{au.Minutes / 60}h" : $"{au.Minutes}m")})" : ""));
-        if (d.ClearAura.Trim() != "") list.Add($"Cures {d.ClearAura}");
-        if (d.Dice.Trim() != "") list.Add($"Rolls {d.Dice}");
-        if (d.Usable) list.Add(it.UseLabel);
-        if (d.Category.Trim() != "") list.Add(d.Category);
-        if (d.Value.Trim() != "") list.Add($"Worth {d.Value}");
-        if (d.Weight.Trim() != "") list.Add($"Weight {d.Weight}");
-        if (d.Unique) list.Add("Unique");
-        if (list.Count == 0) list.Add("No special abilities");
+        var can = own && it.Mine;
         var rh = 30 * S;
         var cy = y;
-        foreach (var t in list.Take(5))
+        bool Bar(string t, bool faint = false)
         {
-            if (cy + rh > bottom - 40 * S) break;
+            if (cy + rh > bottom) return false;
             var a = new Vector2(x0, cy);
             var b = new Vector2(x1, cy + rh);
-            DL.AddRectFilledMultiColor(a, b, U(PillTop), U(PillTop with { W = 0.75f }), U(PillBottom with { W = 0.75f }), U(PillBottom));
-            DL.AddRect(a, b, U(PillEdge), 0, ImDrawFlags.None, 1.2f * S);
-            DL.AddLine(new Vector2(a.X + 2 * S, a.Y + 2 * S), new Vector2(b.X - 2 * S, a.Y + 2 * S), U(1, 1, 1, 0.3f), 1f);
+            var k = faint ? 0.35f : 1f;
+            DL.AddRectFilledMultiColor(a, b, U(PillTop with { W = k }), U(PillTop with { W = 0.75f * k }), U(PillBottom with { W = 0.75f * k }), U(PillBottom with { W = k }));
+            DL.AddRect(a, b, U(PillEdge with { W = 0.9f * k }), 0, ImDrawFlags.None, 1.2f * S);
+            DL.AddLine(new Vector2(a.X + 2 * S, a.Y + 2 * S), new Vector2(b.X - 2 * S, a.Y + 2 * S), U(1, 1, 1, 0.3f * k), 1f);
             // the little sphere mark
             var c = new Vector2(a.X + 18 * S, cy + rh / 2);
-            DL.AddCircleFilled(c, 8 * S, U(0.75f, 0.9f, 1f, 1f), 16);
+            DL.AddCircleFilled(c, 8 * S, U(0.75f, 0.9f, 1f, k), 16);
             DL.AddCircle(c, 8 * S, U(0.2f, 0.3f, 0.6f, 1f), 16, 1.4f * S);
             DL.AddLine(c - new Vector2(5 * S, 0), c + new Vector2(5 * S, 0), U(0.2f, 0.3f, 0.6f, 1f), 1.6f * S);
             DL.AddLine(c - new Vector2(0, 5 * S), c + new Vector2(0, 5 * S), U(0.2f, 0.3f, 0.6f, 1f), 1.6f * S);
             using (Use(Menu))
-                Text(new Vector2(a.X + 36 * S, cy + (rh - Measure(t).Y) / 2), Fit(t, x1 - a.X - 50 * S), White);
-            cy += rh + 8 * S;
+                Text(new Vector2(a.X + 36 * S, cy + (rh - Measure(t).Y) / 2), Fit(t, x1 - a.X - 50 * S), faint ? Soft : White);
+            return true;
+        }
+        var abil = d.Abilities.Take(MaxAbilities).ToList();
+        for (var i = 0; i < abil.Count; i++)
+        {
+            if (!Bar(abil[i].Name)) break;
+            var (a, b) = (new Vector2(x0, cy), new Vector2(x1, cy + rh));
+            if (QuickRow($"##abil{i}", a, b, can)) QuickAbility(a, b, e, i);
+            var text = abil[i].Text.Trim();
+            if (text != "")
+            {
+                if (ImGui.IsWindowHovered() && ImGui.IsMouseHoveringRect(a, b + new Vector2(0, 20 * S))) ImGui.SetTooltip(text);
+                using (Use(Small)) Text(new Vector2(x0 + 36 * S, cy + rh + 1 * S), Fit(text, x1 - x0 - 50 * S), Soft);
+                cy += 20 * S;
+            }
+            cy += rh + 6 * S;
+        }
+        if (can && abil.Count < MaxAbilities && Bar("Add an ability", true))
+        {
+            var (a, b) = (new Vector2(x0, cy), new Vector2(x1, cy + rh));
+            if (QuickRow("##abiladd", a, b, true)) QuickAbility(a, b, e, abil.Count);
+            cy += rh + 6 * S;
+        }
+        // what using it does
+        var does = new List<string>();
+        if (d.Usable)
+        {
+            if (d.Aura is { } au && au.Name.Trim() != "") does.Add($"{it.UseLabel}: {au.Name}" + (au.Minutes > 0 ? $" ({(au.Minutes >= 60 ? $"{au.Minutes / 60}h" : $"{au.Minutes}m")})" : ""));
+            if (d.ClearAura.Trim() != "") does.Add($"{it.UseLabel}: cures {d.ClearAura}");
+            if (d.Dice.Trim() != "") does.Add($"{it.UseLabel}: rolls {d.Dice}");
+        }
+        foreach (var t in does)
+            if (Bar(t)) cy += rh + 6 * S;
+        if (abil.Count == 0 && does.Count == 0 && !can)
+        {
+            using (Use(Menu)) Text(new Vector2(x0 + 14 * S, cy + 4 * S), "No abilities.", Soft);
+            cy += 32 * S;
+        }
+        var facts = string.Join("  \u00B7  ", new[] { d.Category.Trim(), d.Value.Trim() != "" ? $"Worth {d.Value.Trim()}" : "", d.Weight.Trim() != "" ? $"Weight {d.Weight.Trim()}" : "", d.Unique ? "Unique" : "" }.Where(t => t != ""));
+        if (facts != "" && cy + 20 * S < bottom)
+        {
+            using (Use(Small)) Text(new Vector2(x0 + 4 * S, cy), Fit(facts, x1 - x0 - 8 * S), Teal);
+            cy += 22 * S;
         }
         // the description, and who made it
         var desc = d.Description.Replace("\r", "").Trim();
@@ -921,9 +1194,14 @@ public sealed partial class MainWindow
     /// </summary>
     private void InventoryPage(float x0, float x1, float y, float bottom, PublicProfile prof)
     {
-        var carried = Workshop.Carried(prof.Name, prof.World);
-        if (carried == null) { using (Use(Menu)) Text(new Vector2(x0 + 10 * S, y), "Loading...", Soft); return; }
-        var shown = carried.Results.Where(e => e.Shown).ToList();
+        // yours shows the whole bag (others still see only what you show); theirs, what they carry openly
+        var own = MyChar(prof);
+        var ready = own && Workshop.Bag != null && Workshop.BagFor == Ses.Current!.Id;
+        if (own && !ready) Workshop.EnsureLoaded();
+        var theirs = own ? null : Workshop.Carried(prof.Name, prof.World);
+        var all = own ? ready ? Workshop.Bag!.Results : null : theirs?.Results;
+        if (all == null) { using (Use(Menu)) Text(new Vector2(x0 + 10 * S, y), "Loading...", Soft); return; }
+        var shown = all.Where(e => own || e.Shown).ToList();
         var items = shown.Where(e => e.Item.Kind == "item").ToList();
         var keys = shown.Where(e => e.Item.Kind != "item").ToList();
 
@@ -945,7 +1223,7 @@ public sealed partial class MainWindow
                 if (clicked && invTab != i) { invTab = i; Sfx.Request(Sfx.Kind.Move); }
                 tx += ts.X + 60 * S;
             }
-            var note = carried.Open ? "Their whole bag" : "Only what they show";
+            var note = own ? $"{shown.Count} / {Workshop.Bag!.Size}" : theirs!.Open ? "Their whole bag" : "Only what they show";
             using (Use(Small))
                 Text(new Vector2(x1 - 14 * S - Measure(note).X, y + (tabH - Measure(note).Y) / 2), note, Soft);
         }
@@ -974,9 +1252,14 @@ public sealed partial class MainWindow
                     var a = new Vector2(o.X + 6 * S + (i % 2) * (cw + 18 * S), o.Y + (i / 2) * rh);
                     var b = a + new Vector2(cw, rh - 4 * S);
                     var (clicked, hov) = Hit($"##inv{e.Id}", a, b - a);
-                    ItemRow(a, b, e.Item, e.Count, hov, false, e.Slot != "");
+                    ItemRow(a, b, e.Item, e.Count, hov, own && e.Shown, e.Slot != "");
                     if (hov) hovered = e;
-                    if (clicked) { OpenTheirBag(prof.Name, prof.World, Page); theirOpen = e.Id; Sfx.Request(Sfx.Kind.Open); }
+                    if (own)
+                    {
+                        if (clicked) Plugin.Menu.Open(e.Item.Name, MyItemMenu(e), ImGui.GetMousePos());
+                        else RightClickMenu(a, b, e.Item.Name, () => MyItemMenu(e));
+                    }
+                    else if (clicked) { OpenTheirBag(prof.Name, prof.World, Page); theirOpen = e.Id; Sfx.Request(Sfx.Kind.Open); }
                 }
                 ImGui.SetCursorScreenPos(new Vector2(o.X, o.Y + (list.Count + 1) / 2 * rh));
                 ImGui.Dummy(new Vector2(1, 1));
@@ -985,7 +1268,28 @@ public sealed partial class MainWindow
             Options.PopFieldStyle();
         }
         DetailBox(x0, x1, listBottom + 10 * S, bottom, hovered,
-            shown.Count == 0 ? $"{prof.Card?.DisplayName(prof.Name) ?? prof.Name} isn't showing anything they carry." : "Point at something to read about it. Click to look closer.");
+            own ? (shown.Count == 0 ? "Your bag is empty." : "") : shown.Count == 0 ? $"{prof.Card?.DisplayName(prof.Name) ?? prof.Name} isn't showing anything they carry." : "");
+    }
+
+    /// <summary>The menu on your own things, on your profile. Giving, stashing and notes are on the Items page.</summary>
+    private List<MenuItem> MyItemMenu(BagEntry e)
+    {
+        var list = new List<MenuItem>();
+        if (e.Item.UseLabel != "") list.Add(new MenuItem(e.Item.UseLabel, () => UseEntry(e)));
+        AddEquip(list, e);
+        list.Add(new MenuItem(e.Shown ? "Stop showing" : "Show to others", () => ToggleShown(e)));
+        list.Add(new MenuItem("Open in Items", () => { itemsFor = null; bankFor = null; giveTo = null; Page = Page.Items; itemsTab = 0; bagOpen = e.Id; }, Gap: true));
+        return list;
+    }
+
+    /// <summary>Equip or Unequip. When the slot was worked out from the name, there's a way to put it somewhere else.</summary>
+    private void AddEquip(List<MenuItem> list, BagEntry e)
+    {
+        if (e.Item.Kind != "item") return;
+        if (e.Slot != "") { list.Add(new MenuItem($"Unequip ({SlotName(e.Slot)})", () => Unequip(e))); return; }
+        var slot = Workshop.WornAs(e.Item);
+        list.Add(new MenuItem(slot == "" ? "Equip..." : "Equip", () => EquipOrUnequip(e)));
+        if (slot != "" && e.Item.Data.Slot == "") list.Add(new MenuItem("Equip somewhere else...", () => EquipWhere(e)));
     }
 
     /// <summary>The description box under Equipment and Inventory: the pointed-at item, or a hint.</summary>
@@ -1020,35 +1324,6 @@ public sealed partial class MainWindow
         WrapAt(x1 - 16 * S);
         UText(White, d.Length > 260 ? d[..257] + "..." : d);
         ImGui.PopTextWrapPos();
-    }
-
-    /// <summary>The In Character bar (where the game has the Overdrive gauge) and Mode, side by side.</summary>
-    private static void StatusModeRow(float rx, float x1, float ry, float bh, Status status)
-    {
-        var rw = x1 - rx;
-        var half = (rw - 12 * S) / 2;
-        var ic = status.Ic == 1;
-        BlueBar(new Vector2(rx, ry), new Vector2(rx + half, ry + bh));
-        using (Use(Small))
-            Text(new Vector2(rx + 12 * S, ry + 2 * S), "STATUS", Gold);
-        var g0 = new Vector2(rx + 12 * S, ry + bh - 9 * S);
-        var g1 = new Vector2(rx + half - 12 * S, ry + bh - 5 * S);
-        DL.AddRectFilled(g0, g1, U(0.02f, 0.05f, 0.12f, 0.9f));
-        DL.AddRectFilled(g0, new Vector2(ic ? g1.X : g0.X + (g1.X - g0.X) * 0.25f, g1.Y), U(ic ? Green : new Vector4(0.6f, 0.62f, 0.68f, 1f)));
-        using (Use(Menu))
-        {
-            var st = ic ? "In Character" : "Out of Character";
-            Text(new Vector2(rx + half - 12 * S - Measure(st).X, ry + 1 * S), st, ic ? Green : Soft);
-        }
-        var mx = rx + half + 12 * S;
-        BlueBar(new Vector2(mx, ry), new Vector2(x1, ry + bh));
-        using (Use(Small))
-            Text(new Vector2(mx + 12 * S, ry + 4 * S), "Mode", Gold);
-        using (Use(Menu))
-        {
-            var mode = status.Pstatus > 0 && status.Pstatus < Labels.PlayerStatus.Length ? Labels.PlayerStatus[status.Pstatus] : "Available";
-            Text(new Vector2(x1 - 14 * S - Measure(mode).X, ry + (bh - Measure(mode).Y) / 2), mode, White);
-        }
     }
 
     /// <summary>The thick blue band that splits the top of the screen from the stats, as on the game's info screen.</summary>
@@ -1212,8 +1487,6 @@ public sealed partial class MainWindow
             if (clicked) { petOpen = p.Id; Sfx.Request(Sfx.Kind.Open); }
             y += h + 8 * S;
         }
-        using (Use(Small))
-            Text(new Vector2(x0 + 6 * S, y + 4 * S), "Click a pet to open its profile.", Soft);
     }
 
     /// <summary>

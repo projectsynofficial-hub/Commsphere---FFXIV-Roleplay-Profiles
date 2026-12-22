@@ -460,7 +460,7 @@ public sealed partial class MainWindow
         }
         if (boardSel == null)
         {
-            PanelText(pMin, "LFRP Board",
+            PanelText(pMin, "",
                 "Recruiting, looking for, adverts and events. Draft players to your FC's Blitzball team, find an FC for your adventurer, " +
                 "advertise a venue or a story, or look for RP partners. Posts come down on their own after the days you pick.\n\n" +
                 (Ses.Current == null ? "Link a character in Characters to post." : "Press + New post to put one up."));
@@ -823,7 +823,7 @@ public sealed partial class MainWindow
     private void ShowPlayerHere(string name, string world)
     {
         viewing = (name, world);
-        show = Show.Profile;
+        show = Show.About;
     }
 
     private void PostReportPopup(BoardPost p)

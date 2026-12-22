@@ -221,7 +221,7 @@ public sealed class TargetStrip : Window
                 Sfx.Request(Sfx.Kind.Open);
                 // a click on the "with" line opens their Pets section
                 var m = ImGui.GetIO().MousePos;
-                Plugin.Main.ShowPlayer(name, world, pet != null && m.Y >= petLineY && m.Y < petLineY + 32 * S ? Show.Pets : Show.Profile);
+                Plugin.Main.ShowPlayer(name, world, pet != null && m.Y >= petLineY && m.Y < petLineY + 32 * S ? Show.Pets : Show.About);
             }
             if (!active && dragged)
             {

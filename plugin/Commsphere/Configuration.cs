@@ -59,6 +59,7 @@ public class Configuration : IPluginConfiguration
     public bool ThemeAutoPlay { get; set; }             // play a profile's theme song when you open its About page
     public float ReadingScale { get; set; } = 1.25f;    // About pages, At a Glance and other long text, on top of the UI scale
     public float WindowOpacity { get; set; } = 1f;      // the main window's water background, 0.2 to 1
+    public bool MovingWater { get; set; } = true;       // the water behind everything sways and glints
     public bool WindowFrame { get; set; } = true;       // the menu-style border around the main window
     public string SoundFolder { get; set; } = "";
     public string PictureFolder { get; set; } = "";

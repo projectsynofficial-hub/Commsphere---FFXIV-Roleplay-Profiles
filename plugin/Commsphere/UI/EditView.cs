@@ -19,14 +19,14 @@ public sealed class EditView
         Plugin.Session.Refresh();
     }
 
-    public void Open(Card card)
+    public void Open(Card card, int on = 0)
     {
         Card = card.Clone();
         var ch = Card.Characteristics;
         if (!ch.Heterochromia && ch.EyeColor2 != "" && ch.EyeColor2 != ch.EyeColor)
             ch.Heterochromia = true;
         ch.StartStats();
-        tab = 0;
+        tab = on;
         PictureRequested = false;
         IconPicker.UploadWanted = false;
         savedJson = Snapshot();
@@ -59,7 +59,7 @@ public sealed class EditView
 
     private void AskPicture(bool icon, bool recrop) { PictureRequested = true; PictureIsIcon = icon; PictureRecrop = recrop; }
 
-    private static readonly string[] Tabs = ["Basics", "About", "At a Glance", "RP Preferences"];
+    private static readonly string[] Tabs = ["Basics", "About", "Stats", "At a Glance", "Preferences"];
     private int tab;
 
     /// <summary>Returns false when the editor closes.</summary>
@@ -132,6 +132,8 @@ public sealed class EditView
             float endY;
             if (tab == 0)
                 endY = PlayerTab(card, o0, w);
+            else if (tab == 2)
+                endY = StatsTab(card.Characteristics, o0, w);
             else
             {
                 var labelRight = o0.X + 300 * S;   // these sections draw a little left of their labels
@@ -139,7 +141,7 @@ public sealed class EditView
                 switch (tab)
                 {
                     case 1: About(o, card.About); break;
-                    case 2: Scouting(o, card.Misc); break;
+                    case 3: Scouting(o, card.Misc); break;
                     default: Rules(o, card.Misc); break;
                 }
                 endY = o.Y;
@@ -286,7 +288,7 @@ public sealed class EditView
 
         // Basic information: two columns, labels above, like TRP3
         var by = y + namesH + gap;
-        var basicH = 32 * S + 9 * FieldH * S + 14 * S;
+        var basicH = 32 * S + 7 * FieldH * S + 14 * S;
         Pane(new Vector2(o.X, by), new Vector2(o.X + leftW, by + basicH), "Basic Information");
         var colW = (leftW - 3 * 16 * S) / 2;
         var cx0 = o.X + 16 * S;
@@ -334,20 +336,7 @@ public sealed class EditView
         Options.Dropdown("##rel", "Relationship status", ref rel, Labels.Relationship, colW);
         c.Relationship = rel;
         ry += FieldH * S;
-        // the character-info bar: leave the numbers empty to show the real in-game ones
-        var thirdW = (colW - 12 * S) / 2;
-        v = c.Level; Field("lvl", "Level (empty = in-game)", ref v, 8, new Vector2(cx0, ry), thirdW, "92"); c.Level = v;
-        v = c.Next; Field("next", "Next (XP)", ref v, 16, new Vector2(cx0 + thirdW + 12 * S, ry), thirdW, "17270"); c.Next = v;
-        v = c.Disposition; Field("disp", "Disposition", ref v, 32, new Vector2(cx1, ry), colW, "Stoic, cheerful, wary..."); c.Disposition = v;
-        ry += FieldH * S;
-        v = c.Hp; Field("hp", "HP (empty = in-game)", ref v, 24, new Vector2(cx0, ry), colW, "8818/8818"); c.Hp = v;
-        v = c.Mp; Field("mp", "MP (empty = in-game)", ref v, 24, new Vector2(cx1, ry), colW, "370/370"); c.Mp = v;
-        ry += FieldH * S;
-        using (Use(Small)) Text(new Vector2(cx0, ry), "Limit level", Teal);
-        ImGui.SetCursorScreenPos(new Vector2(cx0, ry + 19 * S));
-        var lim = Math.Clamp(c.Limit, 0, 3);
-        Options.Dropdown("##limit", "Limit level", ref lim, ["None", "Level 1", "Level 2", "Level 3"], colW);
-        c.Limit = lim;
+        v = c.Disposition; Field("disp", "Disposition", ref v, 32, new Vector2(cx0, ry), colW, "Cheerful, wary, gruff..."); c.Disposition = v;
 
         // Picture, down the right side
         var picH = namesH + gap + basicH;
@@ -392,7 +381,6 @@ public sealed class EditView
 
         y += picH + gap;
         y = StatRowsPane(c, new Vector2(o.X, y), w) + gap;
-        y = StatsPane(c, new Vector2(o.X, y), w) + gap;
         y = TraitsPane(c, new Vector2(o.X, y), w);
         return y + 10 * S;
     }
@@ -462,6 +450,30 @@ public sealed class EditView
             ImGui.EndPopup();
         }
         return o.Y + h;
+    }
+
+    // the Stats page: the numbers on the name bar, LIMIT and Mode, then the stats themselves
+    private static float StatsTab(Characteristics c, Vector2 o, float w)
+    {
+        var gap = 16 * S;
+        var h = 32 * S + 2 * FieldH * S + 14 * S;
+        Pane(o, o + new Vector2(w, h), "Character Bar", "leave the numbers empty to show your real in-game ones");
+        var colW = (w - 5 * 16 * S) / 4;
+        float X(int i) => o.X + 16 * S + i * (colW + 16 * S);
+        var ry = o.Y + 42 * S;
+        string v;
+        v = c.Level; Field("lvl", "Level", ref v, 8, new Vector2(X(0), ry), colW, "in-game"); c.Level = v;
+        v = c.Next; Field("next", "Next (XP)", ref v, 16, new Vector2(X(1), ry), colW, "in-game"); c.Next = v;
+        v = c.Hp; Field("hp", "HP", ref v, 24, new Vector2(X(2), ry), colW, "in-game, or 8818/8818"); c.Hp = v;
+        v = c.Mp; Field("mp", "MP", ref v, 24, new Vector2(X(3), ry), colW, "in-game, or 370/370"); c.Mp = v;
+        ry += FieldH * S;
+        using (Use(Small)) Text(new Vector2(X(0), ry), "Limit level", Teal);
+        ImGui.SetCursorScreenPos(new Vector2(X(0), ry + 19 * S));
+        var lim = Math.Clamp(c.Limit, 0, 3);
+        Options.Dropdown("##limit", "Limit level", ref lim, ["None", "Level 1", "Level 2", "Level 3"], colW);
+        c.Limit = lim;
+        v = c.Mode; Field("mode", "Mode", ref v, 32, new Vector2(X(1), ry), colW * 2 + 16 * S, "What pushes them to their limit: Stoic, Warrior, Comrade..."); c.Mode = v;
+        return StatsPane(c, new Vector2(o.X, o.Y + h + gap), w) + 10 * S;
     }
 
     // Stats: names with a bonus, rolled with /roll and the name

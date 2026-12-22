@@ -217,6 +217,23 @@ public static class RollCommand
         });
     }
 
+    /// <summary>
+    /// Uses an ability from the profile. With a stat or dice set it's rolled into the current channel with the ability's
+    /// name on it; without, it's a plain emote line.
+    /// </summary>
+    public static void UseAbility(CharAbility a)
+    {
+        var name = a.Name.Trim().Replace("\n", " ");
+        if (a.Rolls.Trim() != "") { Do($"{a.Rolls.Trim()} {name}"); return; }
+        if (DateTime.UtcNow < nextSend) return;
+        nextSend = DateTime.UtcNow.AddMilliseconds(500);
+        Plugin.Framework.RunOnTick(() =>
+        {
+            try { if (!Send($"/em uses {name}.")) Plugin.Chat.PrintError("Commsphere: the game wasn't ready for it. Try again."); }
+            catch (Exception e) { Plugin.Chat.PrintError("Commsphere: couldn't send it (" + e.Message + ")"); }
+        });
+    }
+
     private static unsafe bool Send(string text)
     {
         var ui = UIModule.Instance();

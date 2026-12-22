@@ -19,19 +19,6 @@ public sealed partial class MainWindow : Window
 {
     private static Session Ses => Plugin.Session;
     private static Configuration Cfg => Plugin.Config;
-    // the left menu: Home (your party), then the rest. Pages without their own entry live under one as a tab
-    // (Profiles holds Pets, Characters and Customization; Directory holds Recently Seen; Home holds My Status)
-    private static readonly (string Name, Page To, Page[] Also)[] NavItems =
-    [
-        ("Home", Page.Party, [Page.Broadcast]),
-        ("Items", Page.Items, []),
-        ("Workshop", Page.Workshop, []),
-        ("Journal", Page.Journal, []),
-        ("Profiles", Page.Cards, [Page.Pets, Page.Characters, Page.Bonds, Page.Thanks, Page.Customize]),
-        ("Directory", Page.Directory, [Page.TunedIn]),
-        ("Config", Page.Settings, []),
-        ("Moderation", Page.Moderation, []),
-    ];
     /// <summary>The tutorial's "Show me": go to the screen a lesson is about.</summary>
     public void ShowForTutorial(string what)
     {
@@ -56,7 +43,7 @@ public sealed partial class MainWindow : Window
             case "settings4": Page = Page.Settings; settingsSel = 4; break;
             case "settings5": Page = Page.Settings; settingsSel = 5; break;
         }
-        show = Show.Profile;
+        show = Show.About;
     }
 
     private static readonly string[] ProfileTabs = ["Profiles", "Pets", "Characters", "Bonds", "Thanks", "Customization"];
@@ -67,7 +54,7 @@ public sealed partial class MainWindow : Window
 
     public Page Page = Page.Party;
     private string? selCard;
-    private Show show = Show.Profile;
+    private Show show = Show.About;
     private (string Name, string World)? viewing;
     private string search = "";
     private int dirFilter;
@@ -175,7 +162,7 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>Open someone's Sphere Card in Tuned In.</summary>
-    public void ShowPlayer(string name, string world, Show section = Show.Profile, string? petId = null)
+    public void ShowPlayer(string name, string world, Show section = Show.About, string? petId = null)
     {
         viewing = (name, world);
         profileReturn = null;
@@ -215,9 +202,11 @@ public sealed partial class MainWindow : Window
         if (ImGui.IsWindowFocused(ImGuiFocusedFlags.RootAndChildWindows) && ImGui.IsKeyPressed(ImGuiKey.Escape))
             escAt = DateTime.UtcNow;
 
-        Backdrop(min, max, 0.11f, Math.Clamp(Cfg.WindowOpacity, 0.2f, 1f));
+        Backdrop(min, max, Math.Clamp(Cfg.WindowOpacity, 0.2f, 1f));
         DrawHeader(min, max);
         FriezeBand(min.X, max.X, min.Y + 86 * S);
+        bandMin = new Vector2(min.X, min.Y + 86 * S);
+        bandMax = new Vector2(max.X, min.Y + 134 * S);
         var top = min.Y + 160 * S;
 
         if (edit.Card != null)
@@ -252,12 +241,13 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        // one menu, like the game's: Home has it on the right; every other page has a way back Home here
+        // one menu, like the game's, on Home. Every other page has Back in the header, and HELP says where you are
         var home = Page == Page.Party && itemsFor == null && giveTo == null && bankFor == null;
-        if (!home) DrawBack(min, top);
-        var lx = min.X + (home ? 40 : 250) * S;
+        var wide = home || Page is Page.Items or Page.Workshop;
+        if (!wide && Page != Page.Characters) HelpStrip(min.X, max.X, top, WhereHelp());
+        var lx = min.X + (wide ? 40 : 64) * S;
         var lw = 400 * S;
-        var panelMin = new Vector2(min.X + 690 * S, top - 12 * S);
+        var panelMin = new Vector2(min.X + 504 * S, top - 12 * S);
         var panelMax = new Vector2(max.X - 26 * S, max.Y - 96 * S);
 
         // nothing a page draws may spill past the card panel's right edge
@@ -282,7 +272,6 @@ public sealed partial class MainWindow : Window
         }
         ImGui.PopClipRect();
 
-        NowPlaying(min, max);
         StatusLine(min, max);
     }
 
@@ -376,65 +365,28 @@ public sealed partial class MainWindow : Window
             IsOpen = false;
     }
 
-    /// <summary>Left column on every page but Home: back to Home, and which page this is.</summary>
-    private void DrawBack(Vector2 min, float top)
+    /// <summary>What this page is, for the HELP line.</summary>
+    private string WhereHelp() => Page switch
     {
-        var name = NavItems.FirstOrDefault(n => n.To == Page || n.Also.Contains(Page)).Name ?? "";
-        using (Use(Menu))
+        Page.Broadcast => CommandHelp("My status"),
+        Page.Cards => "Your profiles. A character shows the one it's using.",
+        Page.Pets => "Profiles for your pets, minions and mounts.",
+        Page.Bonds => "Who your character is something to.",
+        Page.Thanks => "Notes from people you've played with.",
+        Page.Customize => "Your own relationship tags, and which profile goes on when.",
+        Page.TunedIn => "Everyone whose profile you've seen.",
+        Page.Directory => dirTab switch
         {
-            var p = new Vector2(min.X + 56 * S, top + 8 * S);
-            var (clicked, hovered) = Hit("##backhome", p - new Vector2(10 * S, 4 * S), new Vector2(180 * S, 32 * S));
-            if (hovered) Cursor(new Vector2(min.X + 22 * S, p.Y + 12 * S));
-            Text(p, "Home", hovered ? Gold : Dim);
-            if (clicked) { itemsFor = null; giveTo = null; bankFor = null; bagOpen = null; wsEdit = null; show = Show.Profile; Page = Page.Party; Sfx.Request(Sfx.Kind.Back); }
-            if (name != "")
-            {
-                PickedRow(new Vector2(min.X + 44 * S, top + 52 * S), new Vector2(min.X + 226 * S, top + 84 * S));
-                Text(new Vector2(min.X + 56 * S, top + 56 * S), name, White);
-            }
-        }
-        DL.AddRectFilled(new Vector2(min.X + 236 * S, top), new Vector2(min.X + 238 * S, top + 110 * S), U(0.55f, 0.9f, 1f, 0.45f));
-    }
-
-    private void DrawNav(Vector2 min, float top)
-    {
-        var count = Ses.Me?.Admin == true ? NavItems.Length : NavItems.Length - 1;
-        var step = 40 * S;
-        using (Use(Menu))
-        {
-            for (var i = 0; i < count; i++)
-            {
-                var (name, to, also) = NavItems[i];
-                var p = new Vector2(min.X + 56 * S, top + 8 * S + i * step);
-                var (clicked, hovered) = Hit($"##nav{i}", p - new Vector2(10 * S, 4 * S), new Vector2(180 * S, step - 8 * S));
-                var sel = Page == to || also.Contains(Page);
-                if (clicked && (Page != to || itemsFor != null || giveTo != null || bankFor != null))
-                {
-                    Page = to;
-                    show = Show.Profile;
-                    itemsFor = null;
-                    giveTo = null;
-                    bankFor = null;
-                    if (to == Page.Items) Workshop.Load();
-                    if (to == Page.Workshop && !Workshop.MineLoaded) Workshop.LoadCreations();
-                    Sfx.Request(Sfx.Kind.Move);
-                }
-                if (sel) PickedRow(p - new Vector2(12 * S, 4 * S), p + new Vector2(170 * S, step - 10 * S));
-                if (hovered) Cursor(new Vector2(min.X + 22 * S, p.Y + 12 * S));
-                Text(p, name, sel ? White : hovered ? Gold : Dim);
-            }
-            // Help: opens the tutorial (like the game menu's Help)
-            {
-                var p = new Vector2(min.X + 56 * S, top + 8 * S + count * step);
-                var (clicked, hovered) = Hit("##navhelp", p - new Vector2(10 * S, 4 * S), new Vector2(180 * S, step - 8 * S));
-                if (clicked) { Plugin.Tutorial.Open(0); Sfx.Request(Sfx.Kind.Open); }
-                if (hovered) Cursor(new Vector2(min.X + 22 * S, p.Y + 12 * S));
-                Text(p, "Help", hovered ? Gold : Dim);
-            }
-            count++;
-        }
-        DL.AddRectFilled(new Vector2(min.X + 236 * S, top), new Vector2(min.X + 238 * S, top + count * step), U(0.55f, 0.9f, 1f, 0.45f));
-    }
+            1 => "Looking for RP: posts, events and Party Finder.",
+            2 => "Free Companies and Blitzball teams.",
+            3 => "Commsphere players around you.",
+            _ => "Everyone on Commsphere.",
+        },
+        Page.Journal => CommandHelp("Journal"),
+        Page.Settings => CommandHelp("Config"),
+        Page.Moderation => CommandHelp("Moderation"),
+        _ => "",
+    };
 
     /// <summary>
     /// Tabs drawn like the Blitzball menu's sub-headings, fitted into the room given (smaller text if they
@@ -471,29 +423,8 @@ public sealed partial class MainWindow : Window
     {
         var sel = Array.IndexOf(ProfilePages, Page);
         var full = Page == Page.Characters;   // Characters uses the whole width
-        var hit = TabStrip("pgtab", ProfileTabs, sel, lx, (full ? pMin.X + 300 * S : pMin.X) - lx - 20 * S, top);
-        if (hit >= 0) { Page = ProfilePages[hit]; show = Show.Profile; }
-    }
-
-    private static void NowPlaying(Vector2 min, Vector2 max)
-    {
-        var c = Ses.Current;
-        if (c == null || (c.Status.Currently == "" && c.Status.Ooc == ""))
-            return;
-        var x = min.X + 40 * S;
-        var y = max.Y - 150 * S;
-        using (Use(Menu))
-            Text(new Vector2(x, y), "Now Playing", Gold);
-        ImGui.SetCursorScreenPos(new Vector2(x, y + 28 * S));
-        WrapAt(x + 520 * S);
-        UText(White, c.Status.Currently);
-        if (c.Status.Ooc != "")
-        {
-            using (Use(Small)) ImGui.TextColored(Teal, "OOC");
-            ImGui.SameLine();
-            UText(Soft, c.Status.Ooc);
-        }
-        ImGui.PopTextWrapPos();
+        var hit = TabStrip("pgtab", ProfileTabs, sel, lx, (full ? pMin.X + 480 * S : pMin.X) - lx - 20 * S, top);
+        if (hit >= 0) { Page = ProfilePages[hit]; show = Show.About; }
     }
 
     private static void StatusLine(Vector2 min, Vector2 max)
@@ -591,9 +522,9 @@ public sealed partial class MainWindow : Window
     {
         ColumnHeader(lx, lw, y, "Profile Sections");
         RowLine(lx, lx + lw, y + 20 * S);
-        // your own profile: Profile, About and Preferences (Equipment and Inventory are your character's, on the Items page)
-        var list = withNotes ? new[] { Show.Profile, Show.About, Show.Rules, Show.Pets, Show.Notes } : CardPanel.OwnSections;
-        if (Array.IndexOf(list, show) < 0) show = Show.Profile;
+        // your own profile: About, Stats and Preferences (Equipment and Inventory are your character's, on the Items page)
+        var list = withNotes ? new[] { Show.About, Show.Stats, Show.Abilities, Show.Rules, Show.Pets, Show.Notes } : CardPanel.OwnSections;
+        if (Array.IndexOf(list, show) < 0) show = Show.About;
         using (Use(Menu))
         {
             for (var i = 0; i < list.Length; i++)
@@ -620,7 +551,7 @@ public sealed partial class MainWindow : Window
         var y = max.Y - 52 * S;
         foreach (var (k, l, a) in hints)
         {
-            if (l.StartsWith("Back")) continue;
+            if (l.StartsWith("Back") || l is "Cancel" or "Cancel giving" or "Close") continue;   // Back in the header does exactly this
             var danger = l.StartsWith("Delete") || l.StartsWith("Remove") || l.StartsWith("Take down") || l.StartsWith("Leave");
             float w;
             using (Use(Menu))
@@ -647,7 +578,7 @@ public sealed partial class MainWindow : Window
         var p = new Vector2(min.X + 22 * S, min.Y + 24 * S);
         Vector2 sz;
         using (Use(Menu)) sz = Measure("Back");
-        var box = new Vector2(sz.X + 84 * S, 38 * S);
+        var box = new Vector2(sz.X + 50 * S, 38 * S);
         var (clicked, hover) = Hit("##topback", p, box);
         VioletBox(p, p + box);
         if (hover) DL.AddRect(p, p + box, U(Gold), 0, ImDrawFlags.None, 1.5f * S);
@@ -656,8 +587,6 @@ public sealed partial class MainWindow : Window
         DL.AddTriangleFilled(c + new Vector2(-6, 0) * S, c + new Vector2(4, -7) * S, c + new Vector2(4, 7) * S, col);
         using (Use(Menu))
             Text(new Vector2(p.X + 32 * S, p.Y + (box.Y - sz.Y) / 2), "Back", hover ? Gold : White);
-        using (Use(Small))
-            Text(new Vector2(p.X + 42 * S + sz.X, p.Y + (box.Y - 14 * S) / 2), "Esc", new Vector4(1, 1, 1, 0.55f));
         if (clicked)
         {
             Sfx.Request(Sfx.Kind.Back);
@@ -727,15 +656,16 @@ public sealed partial class MainWindow : Window
                 break;
         }
         // any other page: back to Home, where the menu is (like closing a menu in the game)
-        if (Page != Page.Party && !ProfileOpen) { if (!dry) { show = Show.Profile; Page = Page.Party; } return true; }
+        if (Page != Page.Party && !ProfileOpen) { if (!dry) { show = Show.About; Page = Page.Party; } return true; }
         return false;
     }
 
     private static void PanelText(Vector2 panelMin, string title, string body)
     {
-        using (Use(Menu))
-            Text(panelMin + new Vector2(30, 30) * S, title, Gold);
-        ImGui.SetCursorScreenPos(panelMin + new Vector2(30, 66) * S);
+        // no title when the tab above already says it
+        if (title != "")
+            using (Use(Menu)) Text(panelMin + new Vector2(30, 30) * S, title, Gold);
+        ImGui.SetCursorScreenPos(panelMin + new Vector2(30, title != "" ? 66 : 30) * S);
         ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + 560 * S);
         UText(White, body);
         ImGui.PopTextWrapPos();
@@ -759,8 +689,7 @@ public sealed partial class MainWindow : Window
             airCurrently = c.Status.Currently; airOoc = c.Status.Ooc;
         }
 
-        ColumnHeader(lx, lw, top, "My Status");
-        var y = top + 12 * S;
+                var y = top;
         var on = c.Status.Ic == 1;
         if (ListRow("##b_on", lx, lw, y, false, "Status", White, on ? "IN CHARACTER" : "OUT OF CHARACTER", on ? Green : Soft))
             Plugin.SetOnAir(!on);
@@ -778,8 +707,7 @@ public sealed partial class MainWindow : Window
 
         using (Use(Small))
         {
-            var ty = TextWrapped(new Vector2(lx + 14 * S, y + 56 * S), "Click a row to change it.  /sphere on  \u00B7  /sphere off", Soft, lx + lw);
-            TextWrapped(new Vector2(lx + 14 * S, ty + 6 * S),
+            TextWrapped(new Vector2(lx + 14 * S, y + 56 * S),
                 Cfg.FollowRpTag ? $"Follows your game status (now: {RpTag.StatusName}). Role-playing = In Character." : "Not tied to your game status (Settings > Menus & Chat).", Soft, lx + lw);
         }
 
@@ -791,7 +719,7 @@ public sealed partial class MainWindow : Window
         var byButton = !side && full >= cardW + 200 * S;   // narrower: to the right of the Save button
         var w = side ? full - cardW - 30 * S : full;
         using (Use(Blitz.Title))
-            Text(new Vector2(x, pMin.Y + 22 * S), "Now Playing", White);
+            Text(new Vector2(x, pMin.Y + 22 * S), "Currently", White);
         VioletLine(x - 4 * S, pMax.X - 26 * S, pMin.Y + 64 * S);
         Options.PushFieldStyle();
         var fy = pMin.Y + 84 * S;
@@ -825,8 +753,7 @@ public sealed partial class MainWindow : Window
         TargetStrip.DrawPreview(cp + new Vector2(3 * S, 26 * S), c.Name, c.World, c.Status, wearing);
         ImGui.PopClipRect();
 
-        Hints(pMin, max, ("O", on ? "Go Out of Character" : "Go In Character", () => Plugin.SetOnAir(!on)),
-            ("E", "Edit my profile", () =>
+        Hints(pMin, max, ("E", "Edit my profile", () =>
             {
                 if (wearing != null) edit.Open(wearing);
                 else { Page = Page.Cards; Ses.Note("You're not using a profile yet. Make or pick one here, then press Use it."); }
@@ -860,7 +787,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        ColumnHeader(lx, lw, top, "Profiles", "Used by", "Ver.");
+        ColumnHeader(lx, lw, top, "Name", "Used by", "Ver.");
         var listH = FillList(top, pMax, 262 * S, 6);
         ImGui.SetCursorScreenPos(new Vector2(lx - 40 * S, top + 12 * S));
         Options.PushFieldStyle();
@@ -892,7 +819,7 @@ public sealed partial class MainWindow : Window
 
         var card0 = Ses.CardById(selCard) ?? me.Cards.FirstOrDefault();
         selCard = card0?.Id;
-        if (show is Show.Notes or Show.Pets) show = Show.Profile;
+        if (show is Show.Notes or Show.Pets) show = Show.About;
 
         var c = Ses.Current;
         if (card0 == null)
@@ -902,13 +829,12 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        CardPanel.Draw(pMin, pMax, card0, c?.Status ?? new Status(), c?.Name ?? "", c?.World ?? "", show, null,
+        if (show is Show.About or Show.Stats or Show.Abilities) OwnPage(pMin, pMax, card0, c);
+        else CardPanel.Draw(pMin, pMax, card0, c?.Status ?? new Status(), c?.Name ?? "", c?.World ?? "", show, null,
             c == null ? null : Ses.Me?.Pets.Where(p => p.CharacterId == c.Id).ToList());
 
         // the main things you do with a card, big and right under the list
         var ay = top + listH + 30 * S;   // right under the list
-        using (Use(Small))
-            Text(new Vector2(lx + 10 * S, ay + 44 * S), "Right-click a profile for its sections and more.", Soft);
         if (Options.Plate("Edit this profile", new Vector2(lx + 10 * S, ay), 190 * S))
             edit.Open(card0);
         var worn = c != null && c.ActiveCard == card0.Id;
@@ -997,7 +923,7 @@ public sealed partial class MainWindow : Window
                 if (ListRow($"##dir{k}", lx, lw, y, sel, label, White, ch?.Name ?? "-", ch == null ? Soft : FromHex(ch.Color, Aqua), seen, Soft))
                 {
                     viewing = (p.Name, p.World);
-                    show = Show.Profile;
+                    show = Show.About;
                 }
                 var (pn, pw) = (p.Name, p.World);
                 RightClickMenu(new Vector2(lx, y), new Vector2(lx + lw, y + 38 * S), p.Display, () => ProfileMenu(pn, pw));
@@ -1012,7 +938,7 @@ public sealed partial class MainWindow : Window
         if (viewing == null)
         {
             Panel(pMin, pMax);
-            PanelText(pMin, "Recently Seen", "Everyone whose profile you've seen, kept on this PC. Pick someone to read their profile, add notes or a relationship. Right-click a player in game and choose \"Open profile\" to jump here.");
+            PanelText(pMin, "", "Everyone whose profile you've seen, kept on this PC. Pick someone to read their profile, add notes or a relationship. Right-click a player in game and choose \"Open profile\" to jump here.");
             return;
         }
         ViewingPanel(pMin, pMax, max);
@@ -1198,7 +1124,7 @@ public sealed partial class MainWindow : Window
                 if (ListRow($"##net{k}", lx, lw, y, sel, Short(p.Display, 22), White, p.World, Soft, p.Ic == 1 ? "IC" : "-", p.Ic == 1 ? Green : Soft))
                 {
                     viewing = (p.Name, p.World);
-                    show = Show.Profile;
+                    show = Show.About;
                 }
                 var (nn, nw) = (p.Name, p.World);
                 RightClickMenu(new Vector2(lx, y), new Vector2(lx + lw, y + 38 * S), p.Display, () => ProfileMenu(nn, nw));
@@ -1229,7 +1155,7 @@ public sealed partial class MainWindow : Window
         if (viewing == null)
         {
             Panel(pMin, pMax);
-            PanelText(pMin, "Directory", "Everyone on the Commsphere network who's using a profile, In Character first. Pick someone to read their profile. You can hide your own characters from here in Characters.");
+            PanelText(pMin, "", "Everyone on the Commsphere network who's using a profile, In Character first. Pick someone to read their profile. You can hide your own characters from here in Characters.");
             Hints(pMin, max, ("F", "Refresh", () => LoadDirectory(false)));
             return;
         }
@@ -1245,11 +1171,11 @@ public sealed partial class MainWindow : Window
         var y = pMax.Y + 10 * S;
         using (Use(Small))
         {
-            Text(new Vector2(x, y), "Plays for", Teal);
-            x += Measure("Plays for").X + 12 * S;
+            Text(new Vector2(x, y), "With", Teal);
+            x += Measure("With").X + 12 * S;
             foreach (var t in prof.Teams.Take(4))
             {
-                var label = t.Name + (t.Position != "" ? $" ({t.Position})" : "") + (t.Role == "captain" ? " (C)" : "");
+                var label = t.Name + (t.Position != "" ? $" ({t.Position})" : "") + (t.Role == "captain" ? (t.Kind == "blitzball" ? " (C)" : " (Lead)") : "");
                 var sz = Measure(label);
                 if (x + sz.X > pMax.X) break;
                 var (c, h) = Hit($"##pt{t.Id}", new Vector2(x, y), sz + new Vector2(4 * S, 2 * S));
@@ -1268,11 +1194,11 @@ public sealed partial class MainWindow : Window
     public static bool IsMatureHidden(string key, Card? card)
     {
         var cfg = Plugin.Config;
-        if (!cfg.MatureFilter || cfg.MatureAllowed.Contains(key))
+        if (cfg.MatureAllowed.Contains(key))
             return false;
-        if (cfg.FlaggedMature.Contains(key))
+        if (cfg.FlaggedMature.Contains(key))   // you said so yourself: hidden even with the word filter off
             return true;
-        if (card == null)
+        if (!cfg.MatureFilter || card == null)
             return false;
         var text = card.AllText();
         return cfg.MatureWords.Any(w => w.Length > 1 && text.Contains(w, StringComparison.OrdinalIgnoreCase));
@@ -1550,9 +1476,8 @@ public sealed partial class MainWindow : Window
 
     private void CustomizePage(float lx, float lw, float top, Vector2 pMin, Vector2 pMax)
     {
-        ColumnHeader(lx, lw, top, "Customization");
-        if (ListRow("##cu0", lx, lw, top + 12 * S, customSel == 0, "Relationships", White)) customSel = 0;
-        if (ListRow("##cu1", lx, lw, top + 52 * S, customSel == 1, "Automation", White)) customSel = 1;
+        if (ListRow("##cu0", lx, lw, top, customSel == 0, "Relationships", White)) customSel = 0;
+        if (ListRow("##cu1", lx, lw, top + 40 * S, customSel == 1, "Automation", White)) customSel = 1;
 
         Panel(pMin, pMax);
         var o = Options.Fit(pMin, pMax, pMin.Y + 24 * S);
@@ -1678,9 +1603,8 @@ public sealed partial class MainWindow : Window
 
     private void SettingsPage(float lx, float lw, float top, Vector2 pMin, Vector2 pMax)
     {
-        ColumnHeader(lx, lw, top, "Config");
         for (var i = 0; i < SettingsGroups.Length; i++)
-            if (ListRow($"##set{i}", lx, lw, top + 12 * S + i * 40 * S, settingsSel == i, SettingsGroups[i], White))
+            if (ListRow($"##set{i}", lx, lw, top + i * 40 * S, settingsSel == i, SettingsGroups[i], White))
                 settingsSel = i;
 
         Panel(pMin, pMax);
@@ -1725,6 +1649,9 @@ public sealed partial class MainWindow : Window
                 var opac = Cfg.WindowOpacity;
                 o.Slider("Background", ref opac, 0.2f, 1f, "%.2f", "How solid the window's water background is. Lower lets the game show through.");
                 if (Math.Abs(opac - Cfg.WindowOpacity) > 0.001f) { Cfg.WindowOpacity = opac; save = true; }
+                var water = Cfg.MovingWater;
+                o.Toggle("Moving water", ref water, "The water sways, the light glints and bubbles rise. Off: a still picture.");
+                if (water != Cfg.MovingWater) { Cfg.MovingWater = water; save = true; }
                 var frame = Cfg.WindowFrame;
                 o.Toggle("Window border", ref frame, "The menu-style frame around the whole window.");
                 if (frame != Cfg.WindowFrame) { Cfg.WindowFrame = frame; save = true; }

@@ -34,11 +34,13 @@ public class Characteristics
     public string Mp { get; set; } = "";
     public string Next { get; set; } = "";           // experience to the next level
     public int Limit { get; set; }                   // limit level, 0-3 (where FFX shows Overdrive)
-    public string Disposition { get; set; } = "";   // their temperament in a word or two (where FFX shows Mode)
+    public string Mode { get; set; } = "";          // what pushes them to their limit (FFX's Overdrive Mode)
+    public string Disposition { get; set; } = "";   // their temperament in a word or two
     public uint Icon { get; set; }
     public List<InfoRow> Rows { get; set; } = [];
     public List<Trait> Traits { get; set; } = [];
     public List<Stat> Stats { get; set; } = [];
+    public List<CharAbility> Abilities { get; set; } = [];
     public bool StatsSet { get; set; }                  // the eight have been put in once (so taking them all out sticks)
 
     /// <summary>The stats to edit: a profile starts with FFX's eight, to rename, change, switch off or remove.</summary>
@@ -56,6 +58,17 @@ public class Characteristics
     /// <summary>What the profile shows: nothing until at least one has been given a number or a name of its own.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public List<Stat> ShownStats => Stats.Any(s => !s.Off && (s.Bonus != 0 || s.Dice.Trim() != "" || !Labels.StatPresets.Contains(s.Name.Trim()))) ? LiveStats : [];
+}
+
+/// <summary>Something they can do: a skill, a spell, a blitzball technique. Kind is its place in MainWindow.AbilityKinds.</summary>
+public class CharAbility
+{
+    public string Name { get; set; } = "";
+    public int Kind { get; set; }
+    public string Cost { get; set; } = "";              // MP, shown in the badge; empty = free
+    public string Text { get; set; } = "";
+    public string Rolls { get; set; } = "";             // a stat's name or dice, rolled when it's used
+    public CharAbility Copy() => (CharAbility)MemberwiseClone();
 }
 
 /// <summary>Something they're good (or bad) at: "/roll Agility" rolls its dice with its bonus.</summary>
@@ -598,6 +611,9 @@ public class Team
 {
     public string Id { get; set; } = "";
     public string Kind { get; set; } = "fc";
+    public string Focus { get; set; } = "";             // what sort of Free Company (TeamLabels.Types), "" = not said
+    public string Focus2 { get; set; } = "";            // and what else: plenty are a tavern with a mercenary company upstairs
+    public string FocusOther { get; set; } = "";        // their own word, when it's Other
     public string? ParentId { get; set; }
     public string ParentName { get; set; } = "";
     public string Name { get; set; } = "";
@@ -640,6 +656,9 @@ public class TeamList
 public class TeamDraft
 {
     public string Kind { get; set; } = "fc";
+    public string Focus { get; set; } = "";
+    public string Focus2 { get; set; } = "";
+    public string FocusOther { get; set; } = "";
     public string? ParentId { get; set; }
     public string Name { get; set; } = "";
     public string Tag { get; set; } = "";
@@ -658,6 +677,54 @@ public class TeamDraft
 
 public static class TeamLabels
 {
+    /// <summary>
+    /// The sorts of RP Free Company there are, from the community's own theme list and directories. "blitzball" is a
+    /// team page of its own; the rest are Free Companies. Short is for the list.
+    /// </summary>
+    public static readonly (string Key, string Label, string Short)[] Types =
+    [
+        ("adventurers", "Adventurers", "Adventure"),
+        ("mercenaries", "Mercenaries & Bounty Hunters", "Mercenary"),
+        ("hunters", "Monster Hunters", "Hunters"),
+        ("military", "Military & Grand Company", "Military"),
+        ("knights", "Knights & Vigilantes", "Knights"),
+        ("resistance", "Resistance & Freedom Fighters", "Resistance"),
+        ("merchants", "Merchants & Crafters", "Merchants"),
+        ("tavern", "Tavern, Inn & Lounge", "Tavern"),
+        ("performers", "Performers & Entertainment", "Performers"),
+        ("crime", "Crime & Underworld", "Crime"),
+        ("investigators", "Investigators & Spies", "Detectives"),
+        ("explorers", "Explorers & Treasure Hunters", "Explorers"),
+        ("pirates", "Pirates & Airship Crews", "Pirates"),
+        ("scholars", "Scholars & Academy", "Scholars"),
+        ("research", "Magic & Magitek Research", "Research"),
+        ("occult", "Occult & Paranormal", "Occult"),
+        ("healers", "Healers & Clinic", "Healers"),
+        ("sanctuary", "Sanctuary & Charity", "Sanctuary"),
+        ("faith", "Faith & Temple", "Faith"),
+        ("noble", "Noble House & Politics", "Noble"),
+        ("clan", "Clan, Tribe & Family", "Clan"),
+        ("social", "Social & Casual RP", "Social"),
+        ("blitzball", "Blitzball Team", "Blitzball"),
+        ("other", "Other", "Other"),
+    ];
+
+    private static (string Key, string Label, string Short) Type(string key) => Types.FirstOrDefault(t => t.Key == key);
+
+    /// <summary>"Mercenaries & Bounty Hunters, Tavern, Inn & Lounge" for a page's top line.</summary>
+    public static string TypeLine(Team t)
+    {
+        if (t.Kind == "blitzball") return "Blitzball Team";
+        string One(string k) => k == "other" && t.FocusOther.Trim() != "" ? t.FocusOther.Trim() : Type(k).Label ?? "";
+        var both = new[] { One(t.Focus), One(t.Focus2) }.Where(x => x != "").Distinct().ToList();
+        return both.Count > 0 ? string.Join("  +  ", both) : "Free Company";
+    }
+
+    public static string TypeShort(Team t) => t.Kind == "blitzball" ? "Blitzball" : Type(t.Focus).Short ?? "";
+
+    /// <summary>Whoever runs it: a Blitzball team has a captain, a Free Company is led by someone.</summary>
+    public static string LeadMark(string kind) => kind == "blitzball" ? "(C)" : "(Lead)";
+
     // Blitzball positions, plus bench and coach. Empty = none.
     public static readonly string[] Positions = ["", "LF", "RF", "MF", "LD", "RD", "GK", "Sub", "Coach"];
     public static readonly string[] PositionNames = ["(none)", "LF  Left forward", "RF  Right forward", "MF  Midfielder", "LD  Left defender", "RD  Right defender", "GK  Keeper", "Sub", "Coach"];

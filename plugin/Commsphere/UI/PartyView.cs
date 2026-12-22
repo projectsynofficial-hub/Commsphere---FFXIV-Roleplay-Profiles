@@ -160,7 +160,7 @@ public sealed partial class MainWindow
                 if (onPill) { var (cid, on) = (c!.Id, !c.Status.Lfrp); Ses.Act(api => api.SetLfrp(cid, on), _ => Ses.Refresh(), on ? "Looking for RP. People nearby can see you're open to walk-ups." : "Not looking for RP."); }
                 else if (onBadge) Plugin.SetOnAir(c!.Status.Ic != 1);
                 else if (me && c != null) { Sfx.Request(Sfx.Kind.Open); ShowPlayer(c.Name, c.World); profileReturn = Page.Party; }
-                else if (onNet) { Sfx.Request(Sfx.Kind.Open); OpenFromParty(m, Show.Profile); }
+                else if (onNet) { Sfx.Request(Sfx.Kind.Open); OpenFromParty(m, Show.About); }
                 else Sfx.Request(Sfx.Kind.Error);
             }
             // pointing at a bar picks it (the commands on the right are for them); one click opens their profile
@@ -291,7 +291,7 @@ public sealed partial class MainWindow
         if (onNet)
         {
             list.Add(new Command("Items", () => OpenTheirBag(m.Name, m.World, Page.Party)));
-            list.Add(new Command("Status", () => OpenFromParty(m, Show.Profile)));
+            list.Add(new Command("Status", () => OpenFromParty(m, Show.About)));
             list.Add(new Command("Give item...", () =>
             {
                 giveTo = (m.Name, m.World);
@@ -331,8 +331,8 @@ public sealed partial class MainWindow
             new("Items", () => { itemsFor = null; giveTo = null; itemsTab = waiting > 0 ? 1 : 0; Page = Page.Items; Workshop.Load(); }, Badge: waiting),
             new("Workshop", () => { itemsFor = null; giveTo = null; Page = Page.Workshop; if (!Workshop.MineLoaded) Workshop.LoadCreations(); }),
             new("Journal", () => { Page = Page.Journal; if (Story.NewMemories > 0) journalTab = 1; }, Badge: Story.NewMemories),
-            new("Profiles", () => { show = Show.Profile; Page = Story.BondsWaiting > 0 ? Page.Bonds : Page.Cards; }, Badge: Story.BondsWaiting),
-            new("Directory", () => { show = Show.Profile; Page = Page.Directory; }),
+            new("Profiles", () => { show = Show.About; Page = Story.BondsWaiting > 0 ? Page.Bonds : Page.Cards; }, Badge: Story.BondsWaiting),
+            new("Directory", () => { show = Show.About; Page = Page.Directory; }),
             new("Config", () => Page = Page.Settings),
             new("Help", () => Plugin.Tutorial.Open(0)),
         };
@@ -389,8 +389,6 @@ public sealed partial class MainWindow
         DL.AddLine(new Vector2(a.X + 14 * S, y + lineH / 2), new Vector2(b.X - 14 * S, y + lineH / 2), U(0.85f, 0.8f, 1f, 0.55f), 1.2f * S);
         y += lineH;
         for (var i = 0; i < rest.Count; i++) Row(rest[i], $"##menu{i}");
-        if (all.Count > cmds.Count)
-            using (Use(Small)) Text(new Vector2(a.X + 6 * S, b.Y + 10 * S), "Right-click the bar for more.", Soft);
     }
 
     private void CurrentlyPopup()

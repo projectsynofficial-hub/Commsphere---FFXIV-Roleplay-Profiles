@@ -48,6 +48,13 @@ export async function pullXivpf(db: D1Database, now: number): Promise<{ seen: nu
   // jump straight to the no-duty listings; the rest of the page is never parsed
   const marker = 'data-pf-category="None"';
   const stmts: D1PreparedStatement[] = [];
+  let kept = 0;
+  // Only what's new or changed is written. Rewriting every listing on every pull used up the database's
+  // whole daily write allowance by morning, and then nothing anyone did could be saved.
+  const had = new Map<number, { description: string; world: string; expires: number }>();
+  const old = await db.prepare("SELECT id, description, world, expires FROM pf WHERE id >= ?").bind(ID_BASE)
+    .all<{ id: number; description: string; world: string; expires: number }>();
+  for (const r of old.results) had.set(Number(r.id), r);
   let seen = 0;
   let at = html.indexOf(marker);
   while (at !== -1) {
@@ -69,6 +76,11 @@ export async function pullXivpf(db: D1Database, now: number): Promise<{ seen: nu
 
     const tag = tagListing(description);
     const exp = now + secondsLeft(expires) * 1000;
+    kept++;
+    // the site only says "in an hour", so the end time wobbles: a small shift isn't a change, unless it's about to drop off
+    const was = had.get(ID_BASE + xid);
+    if (was && was.description === description && was.world === world.slice(0, 20)
+      && Math.abs(exp - was.expires) < 20 * 60_000 && (was.expires > now + 5 * 60_000 || exp <= was.expires + 60_000)) continue;
     stmts.push(db.prepare(
       `INSERT INTO pf (id, dc, name, home_world, world, description, category, kind, section, sub, tags, location, mature, seen, expires)
        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
@@ -79,5 +91,5 @@ export async function pullXivpf(db: D1Database, now: number): Promise<{ seen: nu
   }
   for (let i = 0; i < stmts.length; i += 50) await db.batch(stmts.slice(i, i + 50));
   await db.prepare("DELETE FROM pf WHERE expires < ?").bind(now - 3600_000).run();
-  return { seen, kept: stmts.length };
+  return { seen, kept };
 }

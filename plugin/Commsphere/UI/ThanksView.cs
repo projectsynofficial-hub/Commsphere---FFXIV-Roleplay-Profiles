@@ -24,10 +24,10 @@ public sealed partial class MainWindow
     {
         var c = Ses.Current;
         Panel(pMin, pMax);
-        if (c == null) { PanelText(pMin, "Thanks", "Link this character first."); return; }
+        if (c == null) { PanelText(pMin, "", "Link this character first."); return; }
         if (thanksFor != c.Id) { thanks = null; LoadThanks(); }
-        ColumnHeader(lx, lw, top, "Thank-you notes", null, "Shown");
-        PanelText(pMin, "Thanks from other players",
+        ColumnHeader(lx, lw, top, "From", null, "Shown");
+        PanelText(pMin, "",
             "After a good scene, people can thank your character from your profile (Thank). Only you see these, unless you tick one to show on your profile. You can show six.");
         var y = top + 12 * S;
         if (thanks == null) { using (Use(Small)) Text(new Vector2(lx + 14 * S, y + 8 * S), "Loading...", Soft); return; }

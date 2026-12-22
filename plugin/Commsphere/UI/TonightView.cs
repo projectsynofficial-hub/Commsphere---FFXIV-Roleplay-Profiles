@@ -77,7 +77,7 @@ public sealed partial class MainWindow
             ly += 6 * S;
             Head("Open scenes", la, ref ly);
             foreach (var s in t.Scenes)
-                if (Row($"##ts{s.Id}", la, lb, ref ly, Aqua, s.Title, White, $"{s.Zone}{(s.Ward > 0 ? $", Ward {s.Ward}" : "")}, {s.World}", s.Count == 1 ? "1 person" : $"{s.Count} people", Aqua, $"Started by {s.Owner}. Click to join it."))
+                if (Row($"##ts{s.Id}", la, lb, ref ly, Aqua, s.Title, White, $"{s.Zone}{(s.Ward > 0 ? $", Ward {s.Ward}" : "")}, {s.World}", s.Count == 1 ? "1 person" : $"{s.Count} people", Aqua, $"Started by {s.Owner}."))
                     Confirm.Ask($"Join \"{s.Title}\"?", $"It's in {s.Zone}{(s.Ward > 0 ? $", Ward {s.Ward}" : "")} on {s.World}, started by {s.Owner}. Joining puts you on its list; getting there is up to you.", "Join",
                         () => { Scenes.Act("join", s.Id); Plugin.SceneWin.IsOpen = true; }, false);
             if (t.Scenes.Count == 0 && Row("##tsnew", la, lb, ref ly, Soft, "None listed", White, "Start one, and tick it to show up here.", "", White, "Start a scene.")) Plugin.SceneWin.IsOpen = true;

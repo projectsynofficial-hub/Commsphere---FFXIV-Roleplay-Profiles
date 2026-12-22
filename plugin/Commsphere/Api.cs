@@ -122,8 +122,8 @@ public sealed partial class Api : IDisposable
     public Task<MyApplicationList> MyApplications() => Send<MyApplicationList>(HttpMethod.Get, "/me/applications");
 
     // teams
-    public Task<TeamList> Teams(string q, string kind, bool recruiting, bool mine, int offset) =>
-        Send<TeamList>(HttpMethod.Get, $"/teams?q={Uri.EscapeDataString(q)}&kind={kind}&recruiting={(recruiting ? 1 : 0)}&mine={(mine ? 1 : 0)}&offset={offset}");
+    public Task<TeamList> Teams(string q, string kind, bool recruiting, bool mine, int offset, string focus = "") =>
+        Send<TeamList>(HttpMethod.Get, $"/teams?q={Uri.EscapeDataString(q)}&kind={kind}&recruiting={(recruiting ? 1 : 0)}&mine={(mine ? 1 : 0)}&offset={offset}&focus={focus}");
     public Task<Team> Team(string id) => Send<Team>(HttpMethod.Get, $"/teams/{id}");
     public Task<Team> CreateTeam(TeamDraft d) => Send<Team>(HttpMethod.Post, "/teams", d);
     public Task<Team> UpdateTeam(string id, TeamDraft d) => Send<Team>(HttpMethod.Put, $"/teams/{id}", d);

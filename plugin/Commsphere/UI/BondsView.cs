@@ -19,9 +19,9 @@ public sealed partial class MainWindow
     private void BondsPage(float lx, float lw, float top, Vector2 pMin, Vector2 pMax, Vector2 max)
     {
         Panel(pMin, pMax);
-        if (Ses.Current is not { } c) { PanelText(pMin, "Bonds", "Link this character first."); return; }
+        if (Ses.Current is not { } c) { PanelText(pMin, "", "Link this character first."); return; }
         Story.EnsureBonds();
-        ColumnHeader(lx, lw, top, "Bonds", null, "Status");
+        ColumnHeader(lx, lw, top, "Name", null, "Status");
         RowLine(lx, lx + lw, top + 20 * S);
         var list = (Story.Bonds ?? []).OrderBy(b => b.Status == "open" && b.Incoming ? 0 : b.Status == "open" ? 1 : 2).ToList();
         var y = top + 26 * S;
@@ -37,7 +37,7 @@ public sealed partial class MainWindow
         var s = list.FirstOrDefault(b => b.Id == bondSel);
         if (s == null)
         {
-            PanelText(pMin, "Bonds", (Story.Bonds == null ? "Loading...\n\n" : list.Count == 0 ? "No bonds yet.\n\n" : "") +
+            PanelText(pMin, "", (Story.Bonds == null ? "Loading...\n\n" : list.Count == 0 ? "No bonds yet.\n\n" : "") +
                 "A bond says what someone is to your character: rival, sworn sibling, the captain who found them. It shows on both profiles once you've both agreed, and each of you picks your own word for it.\n\nTo start one, open their profile and press Bond.");
             Hints(pMin, max, ("F", "Refresh", Story.LoadBonds));
             return;

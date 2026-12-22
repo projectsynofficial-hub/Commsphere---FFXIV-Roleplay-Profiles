@@ -85,7 +85,7 @@ public sealed partial class MainWindow
         var rep = reports.FirstOrDefault(r => r.Id == reportSel);
         if (rep == null)
         {
-            PanelText(pMin, "Moderation",
+            PanelText(pMin, "",
                 "Reports people sent about profiles, posts and teams. Pick one to review it.\n\n" +
                 "Hide takes the profile, post or team off the network (the owner keeps it, and you can unhide it). " +
                 "Suspend signs the account out, hides everything it owns and stops it linking characters again.");

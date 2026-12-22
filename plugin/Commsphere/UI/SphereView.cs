@@ -94,7 +94,7 @@ public sealed partial class MainWindow
         var sel2 = near.FirstOrDefault(s => s.Id == sphereSel) ?? mine.FirstOrDefault(s => s.Id == sphereSel);
         if (sel2 == null)
         {
-            PanelText(pMin, "Memory spheres", "Leave a moment where it happened. Whoever walks up can play it back, line by line, and leave a few words of their own.\n\nWrite the lines yourself, or press Record and act it out: what you say and emote goes in. Only you are recorded, nobody else.");
+            PanelText(pMin, "", "Leave a moment where it happened. Whoever walks up can play it back, line by line, and leave a few words of their own.\n\nWrite the lines yourself, or press Record and act it out: what you say and emote goes in. Only you are recorded, nobody else.");
             Hints(pMin, max, ("N", "Leave a sphere here", () => StartSphere(new MemorySphere { Lines = [new SphereLine { Speaker = MyRpName() }] })));
             return;
         }

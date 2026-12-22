@@ -10,7 +10,7 @@ namespace Commsphere.UI;
 /// </summary>
 public sealed partial class MainWindow
 {
-    private static readonly string[] TeamKindFilter = ["All", "Free Companies", "Blitzball teams", "Mine"];
+    private static readonly string[] TeamKindFilter = ["All types", "Mine", .. TeamLabels.Types.Select(t => t.Label)];
 
     private string teamSearch = "";
     private int teamKind;
@@ -35,7 +35,7 @@ public sealed partial class MainWindow
     {
         if (teamsLoading || string.IsNullOrEmpty(Cfg.ServerUrl))
             return;
-        if (teamKind == 3 && !Ses.SignedIn)
+        if (teamKind == 1 && !Ses.SignedIn)
         {
             teams.Clear();
             teamsLoaded = true;
@@ -44,13 +44,15 @@ public sealed partial class MainWindow
         teamsLoading = true;
         teamsError = "";
         var offset = more ? teams.Count : 0;
-        var kind = teamKind switch { 1 => "fc", 2 => "blitzball", _ => "" };
-        var (q, rec, mine) = (teamSearch.Trim(), teamRecruiting, teamKind == 3);
+        var type = teamKind >= 2 ? TeamLabels.Types[teamKind - 2].Key : "";
+        var kind = type == "blitzball" ? type : "";
+        var focus = kind == "" ? type : "";
+        var (q, rec, mine) = (teamSearch.Trim(), teamRecruiting, teamKind == 1);
         Task.Run(async () =>
         {
             try
             {
-                var res = await Plugin.Api.Teams(q, kind, rec, mine, offset);
+                var res = await Plugin.Api.Teams(q, kind, rec, mine, offset, focus);
                 await Plugin.Framework.RunOnFrameworkThread(() =>
                 {
                     if (!more) teams.Clear();
@@ -124,7 +126,7 @@ public sealed partial class MainWindow
         }
 
         var listH = FillList(top + 56 * S, pMax, 116 * S, 5);
-        ColumnHeader(lx, lw, top + 30 * S, "Name", "Roster", "Type");
+        ColumnHeader(lx, lw, top + 30 * S, "Name", "Roster", "Type", "Performers");
         RowLine(lx, lx + lw, top + 50 * S);
         ImGui.SetCursorScreenPos(new Vector2(lx - 40 * S, top + 56 * S));
         Options.PushFieldStyle();
@@ -136,14 +138,14 @@ public sealed partial class MainWindow
             {
                 var label = nested ? "   > " + t.Name : (t.Tag != "" ? $"<{t.Tag}> " : "") + t.Name;
                 if (ListRow($"##team{t.Id}", lx, lw, y, teamSel?.Id == t.Id && teamEdit == null, Short(label, 24) + (t.Recruiting ? "  !" : ""), nested ? LightAqua : White,
-                        t.Members.ToString(), Orange, t.Kind == "blitzball" ? "Blitz" : "FC", t.Kind == "blitzball" ? Aqua : Gold))
+                        t.Members.ToString(), Orange, TeamLabels.TypeShort(t), t.Kind == "blitzball" ? Aqua : Gold, "Performers"))
                     OpenTeam(t.Id);
                 y += 40 * S;
             }
             if (teams.Count == 0)
                 using (Use(Small))
                     Text(new Vector2(lx + 14 * S, y + 10 * S),
-                        teamsLoading ? "Loading..." : teamsError != "" ? teamsError : teamKind == 3 ? "You're not in any FC or team yet." : "Nothing here yet.",
+                        teamsLoading ? "Loading..." : teamsError != "" ? teamsError : teamKind == 1 ? "You're not in any FC or team yet." : "Nothing here yet.",
                         teamsError != "" ? Red : Soft);
             if (teamsMore && !teamsLoading)
             {
@@ -159,7 +161,7 @@ public sealed partial class MainWindow
 
         var by = top + 56 * S + listH + 14 * S;
         ImGui.SetCursorScreenPos(new Vector2(lx + 10 * S, by));
-        Options.Dropdown("##teamkind", "Show", ref teamKind, TeamKindFilter, 170 * S);
+        Options.Dropdown("##teamkind", "Show", ref teamKind, TeamKindFilter, 175 * S);
         Options.PopFieldStyle();
         if (TickBox("##teamrec", "Recruiting only", teamRecruiting, new Vector2(lx + 195 * S, by + 2 * S), 200 * S))
             teamRecruiting = !teamRecruiting;
@@ -177,7 +179,7 @@ public sealed partial class MainWindow
         }
         if (teamSel == null)
         {
-            PanelText(pMin, teamLoadingId != null && Ses.Busy ? "Loading..." : "Free Companies",
+            PanelText(pMin, teamLoadingId != null && Ses.Busy ? "Loading..." : "",
                 "Free Companies on Commsphere, each with its Blitzball teams listed underneath.\n\n" +
                 "Make your FC with + New FC, then add a Blitzball team from its page. Recruit for either on the LFRP Board: accepting someone who's interested drafts them onto the roster, at the position you pick.");
             return;
@@ -201,7 +203,7 @@ public sealed partial class MainWindow
 
         var hx = x + es + 22 * S;
         using (Use(Small))
-            Text(new Vector2(hx, y), (t.Kind == "blitzball" ? "BLITZBALL TEAM" : "FREE COMPANY") + (t.Tag != "" ? $"   <{t.Tag}>" : "") + $"   \u00B7   {t.World}", Teal);
+            Text(new Vector2(hx, y), TeamLabels.TypeLine(t).ToUpperInvariant() + (t.Tag != "" ? $"   <{t.Tag}>" : "") + $"   \u00B7   {t.World}", Teal);
         using (Use(Blitz.Title))
             Text(new Vector2(hx, y + 20 * S), t.Name, White);
         if (t.ParentName != "" && t.ParentId != null)
@@ -264,7 +266,7 @@ public sealed partial class MainWindow
                 using (Use(Small))
                     Text(new Vector2(x + 6 * S, ry + 9 * S), m.Position == "" ? "-" : m.Position, m.Position == "" ? Soft : Orange);
                 using (Use(Menu))
-                    Text(new Vector2(x + 70 * S, ry + 5 * S), m.Name + (m.Role == "captain" ? "  (C)" : ""), hov ? Gold : White);
+                    Text(new Vector2(x + 70 * S, ry + 5 * S), m.Name + (m.Role == "captain" ? "  " + TeamLabels.LeadMark(t.Kind) : ""), hov ? Gold : White);
                 using (Use(Small))
                 {
                     TextRight(new Vector2(x + w - 70 * S, ry + 9 * S), m.World, Soft);
@@ -404,7 +406,7 @@ public sealed partial class MainWindow
                 }
             }
             ImGui.Separator();
-            if (ImGui.Selectable(m.Role == "captain" ? "Not captain" : "Make captain"))
+            if (ImGui.Selectable(t.Kind == "blitzball" ? (m.Role == "captain" ? "Not captain" : "Make captain") : m.Role == "captain" ? "Not a lead" : "Make a lead"))
                 Ses.Act(api => api.SetMember(t.Id, m.Id, m.Position, m.Role == "captain" ? "member" : "captain"), r => teamSel = r);
         }
         if (ImGui.Selectable("View their profile"))
@@ -463,7 +465,7 @@ public sealed partial class MainWindow
             }
             : new TeamDraft
             {
-                Kind = t.Kind, ParentId = t.ParentId, Name = t.Name, Tag = t.Tag, World = t.World, Motto = t.Motto, About = t.About,
+                Kind = t.Kind, Focus = t.Focus, Focus2 = t.Focus2, FocusOther = t.FocusOther, ParentId = t.ParentId, Name = t.Name, Tag = t.Tag, World = t.World, Motto = t.Motto, About = t.About,
                 Color1 = t.Color1, Color2 = t.Color2, Icon = t.Icon, Recruiting = t.Recruiting, Wins = t.Wins, Losses = t.Losses, Draws = t.Draws,
             };
         teamEditKind = teamEdit.Kind == "blitzball" ? 1 : 0;
@@ -485,8 +487,27 @@ public sealed partial class MainWindow
         {
             ImGui.SetWindowFontScale(Blitz.Fs);
             var o = Options.Fit(pMin, pMax, ImGui.GetCursorScreenPos().Y + 4 * S);
-            o.Choice("Type", ref teamEditKind, ["Free Company", "Blitzball team"], "A Blitzball team sits under one of your FCs (or on its own, if it has no FC).");
+            // what sort it is; a Blitzball team is a page of its own that can sit under an FC
+            string[] none = ["Pick one"];
+            var typeKeys = TeamLabels.Types.Select(t => t.Key).ToList();
+            var now = d.Kind == "blitzball" ? "blitzball" : d.Focus;
+            var ti = now == "" ? 0 : typeKeys.IndexOf(now) + 1;
+            o.Choice("Type", ref ti, [.. none, .. TeamLabels.Types.Select(t => t.Label)], "");
+            now = ti > 0 ? typeKeys[ti - 1] : "";
+            teamEditKind = now == "blitzball" ? 1 : 0;
             d.Kind = teamEditKind == 1 ? "blitzball" : "fc";
+            d.Focus = teamEditKind == 1 ? "" : now;
+            if (teamEditKind == 0 && now != "")
+            {
+                var also = TeamLabels.Types.Where(t => t.Key != "blitzball" && t.Key != d.Focus).ToList();
+                var ai = d.Focus2 == "" ? 0 : also.FindIndex(t => t.Key == d.Focus2) + 1;
+                string[] nothing = ["Nothing else"];
+                o.Choice("Also", ref ai, [.. nothing, .. also.Select(t => t.Label)], "");
+                d.Focus2 = ai > 0 ? also[ai - 1].Key : "";
+            }
+            else d.Focus2 = "";
+            if (d.Focus == "other" || d.Focus2 == "other") { var fo = d.FocusOther; o.TextField("In your words", ref fo, 30, "", "Beekeepers"); d.FocusOther = fo; }
+            else d.FocusOther = "";
             if (d.Kind == "blitzball")
             {
                 var fcs = MyFcs;
@@ -498,16 +519,16 @@ public sealed partial class MainWindow
             }
             else d.ParentId = null;
             if (teamEditId == null && chars.Count > 0)
-                o.Choice("Captain", ref teamEditCaptain, chars.Select(c => $"{c.Name} @ {c.World}").ToArray(), "Which of your characters leads the roster.");
+                o.Choice(teamEditKind == 1 ? "Captain" : "Led by", ref teamEditCaptain, chars.Select(c => $"{c.Name} @ {c.World}").ToArray(), "");
             string name = d.Name, tag = d.Tag, world = d.World, motto = d.Motto, col1 = d.Color1, col2 = d.Color2;
-            o.TextField("Name", ref name, 40, teamEditKind == 1 ? "The team's name." : "Your Free Company's name.");
-            o.TextField("Tag", ref tag, 5, "Optional: the FC tag, shown as <TAG>.");
-            o.TextField("World", ref world, 20, "Home world.");
-            o.TextField("Motto", ref motto, 120, "Optional: a line under the name.");
-            o.Color("Colour", ref col1, "The emblem's background.");
-            o.Color("Trim", ref col2, "The emblem's border.");
+            o.TextField("Name", ref name, 40, "");
+            o.TextField("Tag", ref tag, 5, "", "Optional");
+            o.TextField("World", ref world, 20, "");
+            o.TextField("Motto", ref motto, 120, "", "Optional");
+            o.Color("Emblem colour", ref col1, "");
+            o.Color("Emblem border", ref col2, "");
             var icon = d.Icon;
-            o.Icon("Emblem icon", ref icon, "A game icon for the emblem.");
+            o.Icon("Emblem icon", ref icon, "");
             var rec = d.Recruiting;
             o.Toggle("Recruiting", ref rec, "Shows RECRUITING on the page and puts it first in the list.");
             d.Name = name; d.Tag = tag; d.World = world; d.Motto = motto; d.Color1 = col1; d.Color2 = col2; d.Icon = icon; d.Recruiting = rec;
@@ -533,6 +554,7 @@ public sealed partial class MainWindow
             ("S", teamEditId == null ? (teamEditKind == 1 ? "Make team" : "Make FC") : "Save", () =>
             {
                 if (d.Name.Trim().Length < 2) { Ses.Note("Give it a name.", true); return; }
+                if (d.Kind == "fc" && d.Focus == "") { Ses.Note("Pick what type it is.", true); return; }
                 if (teamEditId == null && chars.Count > 0) d.CaptainId = chars[Math.Clamp(teamEditCaptain, 0, chars.Count - 1)].Id;
                 var id = teamEditId;
                 Ses.Act(api => id == null ? api.CreateTeam(d) : api.UpdateTeam(id, d), t =>

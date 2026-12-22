@@ -46,6 +46,9 @@ function itemData(kind: string, v: unknown): string {
   const out: Obj = {
     description: txt(d.description, 2000),
     category: txt(d.category, 40),
+    // where it's worn, and what it does (up to four, like the game's equipment)
+    slot: SLOTS.includes(String(d.slot)) ? String(d.slot) : "",
+    abilities: arr(d.abilities, 4).map((a) => ({ name: txt(obj(a).name, 40).trim(), text: txt(obj(a).text, 160).trim() })).filter((a) => a.name),
     value: txt(d.value, 40),
     weight: txt(d.weight, 40),
     usable: flag(d.usable),

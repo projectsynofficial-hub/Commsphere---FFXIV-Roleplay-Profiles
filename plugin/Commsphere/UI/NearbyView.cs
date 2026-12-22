@@ -149,7 +149,7 @@ public sealed partial class MainWindow
         if (viewing == null)
         {
             Panel(pMin, pMax);
-            PanelText(pMin, "Nearby Players",
+            PanelText(pMin, "",
                 "Commsphere players around you, closest first. The list refreshes while this tab is open. Pick someone to read their profile.");
             Hints(pMin, max, ("F", "Scan now", () => { ScanNearby(); AskNearby(); }));
             return;

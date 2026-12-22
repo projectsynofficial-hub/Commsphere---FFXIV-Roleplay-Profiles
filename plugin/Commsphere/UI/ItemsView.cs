@@ -78,7 +78,7 @@ public sealed partial class MainWindow
 
         var giving = giveTo is { } gt ? $"Pick something to give {Short(gt.Name)}." : null;
         var ws = Page == Page.Workshop;
-        var y = HelpStrip(x0, x1, top - 6 * S, giving != null && itemsHelp == "" ? giving : itemsHelp == "" ? (ws ? "Make items, documents and quests." : "Your bag.") : itemsHelp, giving != null ? "Esc  cancel" : "");
+        var y = HelpStrip(x0, x1, top - 6 * S, giving != null && itemsHelp == "" ? giving : itemsHelp == "" ? (ws ? "Make items, documents and quests." : "Your bag.") : itemsHelp, "");
         itemsHelp = "";
         if (!ws) y = ItemTabBar(x0, x1, y);
         var bottom = ItemsBottom(pMax);
@@ -91,7 +91,6 @@ public sealed partial class MainWindow
         }
         GivePopup();
         NotePopup();
-        EquipPopup();
         PutPopup();
         PlaceStashPopup();
         ItemReportPopup();
@@ -232,7 +231,7 @@ public sealed partial class MainWindow
         {
             Text(new Vector2(x0 + 10 * S, fy + 6 * S), $"Bag  {list.Count} / {bag.Size}", Aqua);
             var waiting = Workshop.Gifts.Count(g => g.Incoming && g.Status == "open");
-            var t = waiting > 0 ? $"{waiting} gift{(waiting == 1 ? "" : "s")} waiting in Gifts" : "Click an item to inspect it; right-click for more.";
+            var t = waiting > 0 ? $"{waiting} gift{(waiting == 1 ? "" : "s")} waiting in Gifts" : "";
             Text(new Vector2(x1 - 10 * S - Measure(t).X, fy + 6 * S), t, waiting > 0 ? Gold : Soft);
         }
         if (giveTo != null)
@@ -253,7 +252,7 @@ public sealed partial class MainWindow
     private static string HelpFor(WsItem it)
     {
         var d = it.Data.Description.Replace("\r", "").Replace("\n", " ").Trim();
-        if (d == "") d = it.IsDoc ? "A document. Click to read it." : it.IsQuest ? it.Data.Summary.Replace("\n", " ") : "No description.";
+        if (d == "") d = it.IsDoc ? "A document." : it.IsQuest ? it.Data.Summary.Replace("\n", " ") : "No description.";
         return d.Length > 140 ? d[..137] + "..." : d;
     }
 
@@ -304,7 +303,7 @@ public sealed partial class MainWindow
         list.Add(new MenuItem("Put in a stash...", () => { putEntry = e; pendingPopup = "putpop"; Workshop.LookAround(true); }));
         list.Add(new MenuItem("Note...", () => { noteEntry = e; noteText = e.Note; pendingPopup = "notepop"; }));
         list.Add(new MenuItem(e.Shown ? "Stop showing" : "Show to others", () => ToggleShown(e)));
-        if (it.Kind == "item") list.Add(new MenuItem(e.Slot != "" ? $"Unequip ({Workshop.SlotLabel(e.Slot)})" : "Equip...", () => EquipOrUnequip(e)));
+        AddEquip(list, e);
         list.Add(new MenuItem("Link in chat", () => { ImGui.SetClipboardText(ChatLinks.ItemTag(it)); Ses.Note("Copied. Paste it into a chat line: Commsphere players can click it to look at the item."); }));
         if (it.Data.Recipe.Count > 0) list.Add(new MenuItem("Make another", () => Craft(it)));
         if (bankFor != null) list.Add(new MenuItem($"Put in {bankFor.Value.Name}'s bank", () => PutInBank(e)));
@@ -330,51 +329,6 @@ public sealed partial class MainWindow
         var (id, on, name) = (e.Id, !e.Shown, e.Item.Name);
         Plugin.Session.Act(api => api.SetShown(id, on), _ => Workshop.Load(),
             on ? $"Others can now see you carry {name}." : $"{name} is out of sight again.");
-    }
-
-    private BagEntry? equipEntry;
-
-    /// <summary>Equipped: take it off. Not equipped: pick a slot (others see it on your Equipment page).</summary>
-    private void EquipOrUnequip(BagEntry e)
-    {
-        if (e.Slot != "")
-        {
-            var (id, name) = (e.Id, e.Item.Name);
-            Ses.Act(api => api.SetSlot(id, ""), _ => Workshop.Load(), $"{name} unequipped.");
-            return;
-        }
-        equipEntry = e;
-        pendingPopup = "equippop";
-    }
-
-    private void EquipPopup()
-    {
-        Options.PushFieldStyle();
-        if (ImGui.BeginPopup("equippop"))
-        {
-            if (equipEntry is { } e)
-            {
-                Options.VioletTitle($"Equip {e.Item.Name}");
-                ImGui.TextColored(Soft, "Anyone can see what you have equipped, on your profile's Equipment page.");
-                var bag = Workshop.Bag?.Results ?? new List<BagEntry>();
-                for (var i = 0; i < Workshop.Slots.Length; i++)
-                {
-                    var (key, label) = Workshop.Slots[i];
-                    var worn = bag.FirstOrDefault(b => b.Slot == key);
-                    if (i % 2 == 1) ImGui.SameLine(240 * S);
-                    if (ImGui.Button($"{label}{(key == "ring2" ? " 2" : "")}##eq{key}", new Vector2(220 * S, 0)))
-                    {
-                        var (id, k, name) = (e.Id, key, e.Item.Name);
-                        Ses.Act(api => api.SetSlot(id, k), _ => Workshop.Load(), $"{name} equipped ({label}).");
-                        ImGui.CloseCurrentPopup();
-                    }
-                    if (worn != null && ImGui.IsItemHovered()) ImGui.SetTooltip($"Swaps out {worn.Item.Name}");
-                }
-            }
-            else ImGui.CloseCurrentPopup();
-            ImGui.EndPopup();
-        }
-        Options.PopFieldStyle();
     }
 
     private void UseEntry(BagEntry e)
@@ -446,6 +400,7 @@ public sealed partial class MainWindow
         if (it.Maker != "") rows.Add(("Made by", $"{it.Maker} @ {it.MakerWorld}"));
         if (it.Data.Unique) rows.Add(("Unique", "You can only carry one"));
         if (it.Data.Dice != "") rows.Add(("Roll", it.Data.Dice));
+        if (e.Slot != "") rows.Insert(0, ("Equipped", SlotName(e.Slot)));
         var ry = y;
         foreach (var (k, v) in rows)
         {
@@ -469,6 +424,12 @@ public sealed partial class MainWindow
                 ImGui.PushTextWrapPos(ImGui.GetContentRegionAvail().X - 10 * S);
                 var d = it.IsQuest && it.Data.Description == "" ? it.Data.Summary : it.Data.Description;
                 Markup(Workshop.Fill(d == "" ? "No description." : d), White);
+                foreach (var ab in it.Data.Abilities)
+                {
+                    ImGui.Dummy(new Vector2(1, 4 * S));
+                    ImGui.TextColored(Gold, ab.Name);
+                    if (ab.Text.Trim() != "") UText(White, ab.Text);
+                }
                 if (it.IsQuest && it.Data.Reward != "") { ImGui.Dummy(new Vector2(1, 6 * S)); ImGui.TextColored(Gold, "Reward: " + it.Data.Reward); }
                 if (e.Note != "" && !theirs) { ImGui.Dummy(new Vector2(1, 6 * S)); ImGui.TextColored(Teal, "Your note: " + e.Note); }
                 if (theirs && (it.IsDoc || it.IsQuest)) { ImGui.Dummy(new Vector2(1, 6 * S)); ImGui.TextColored(Soft, "What it says inside stays private to them."); }
@@ -527,7 +488,7 @@ public sealed partial class MainWindow
         BlueBar(new Vector2(x0, y), new Vector2(x1, y + h));
         using (Use(Blitz.Title)) Text(new Vector2(x0 + 18 * S, y + (h - Measure(name).Y) / 2), Fit($"{name}: Team Bank", x1 - x0 - 40 * S), Gold);
         y += h + 8 * S;
-        y = HelpStrip(x0, x1, y, itemsHelp == "" ? "Shared by every member. Click to take; click something in your bag to put it in." : itemsHelp, "");
+        y = HelpStrip(x0, x1, y, itemsHelp == "" ? "Shared by every member." : itemsHelp, "");
         itemsHelp = "";
         var mid = (x0 + x1) / 2;
         Panel(new Vector2(x0, y), new Vector2(mid - 8 * S, bottom));
@@ -927,7 +888,7 @@ public sealed partial class MainWindow
             var b = new Vector2(mid - 24 * S, yy + rh - 4 * S);
             var (clicked, hov) = Hit($"##near{s.Id}", a, b - a);
             StashRow(a, b, s, hov, here == null ? "" : $"{s.Distance(here.Value.Pos):0} y");
-            if (hov) itemsHelp = $"{s.Name}, left by {s.Owner}. Click to open it.";
+            if (hov) itemsHelp = $"{s.Name}, left by {s.Owner}.";
             if (clicked && here is { } p) { var sid = s.Id; Ses.Act(api => api.OpenStash(sid, p), st => Workshop.Opened = st); }
             yy += rh;
         }
@@ -941,7 +902,7 @@ public sealed partial class MainWindow
             var b = new Vector2(x1 - 16 * S, yy + rh - 4 * S);
             var (_, hov) = Hit($"##mine{s.Id}", a, b - a);
             StashRow(a, b, s, hov, $"{s.Count ?? 0} inside");
-            if (hov) itemsHelp = $"{s.Zone}{(s.Ward > 0 ? $", Ward {s.Ward}" : "")} on {s.World}{(s.HiddenScan ? ", hidden from Scan" : "")}{(s.Locked ? ", only you can put things in" : "")}. Right-click for more.";
+            if (hov) itemsHelp = $"{s.Zone}{(s.Ward > 0 ? $", Ward {s.Ward}" : "")} on {s.World}{(s.HiddenScan ? ", hidden from Scan" : "")}{(s.Locked ? ", only you can put things in" : "")}.";
             var ss = s;
             RightClickMenu(a, b, s.Name, () =>
             [
@@ -1141,6 +1102,11 @@ public sealed partial class MainWindow
             if (!e.IsDoc && !e.IsQuest) { var q = e.Quality; o.Choice("Quality", ref q, Workshop.QualityNames, "The colour its name shows in."); e.Quality = q; }
             var d = e.Data;
             var cat = d.Category; o.TextField("Category", ref cat, 40, "", "Weapon, Letter, Potion, Junk..."); d.Category = cat;
+            if (!e.IsDoc && !e.IsQuest)
+            {
+                var sl = Math.Max(0, Array.IndexOf(WornKeys, d.Slot));
+                o.Choice("Worn as", ref sl, WornNames, "Where Equip puts it."); d.Slot = WornKeys[sl];
+            }
             o.Begin("Description", "Shown when someone inspects it. Formatting works as on About pages.");
             var desc = d.Description;
             ImGui.InputTextMultiline("##wsdesc", ref desc, 2000, new Vector2(o.ValueW, 90 * S)); d.Description = desc;
@@ -1157,6 +1123,29 @@ public sealed partial class MainWindow
             else if (e.IsQuest) QuestFields(o, e);
             else
             {
+                o.Heading("Abilities");
+                for (var i = 0; i < d.Abilities.Count; i++)
+                {
+                    var ab = d.Abilities[i];
+                    ImGui.PushID($"ab{i}");
+                    o.Begin($"Ability {i + 1}", "");
+                    var an = ab.Name; ImGui.SetNextItemWidth(o.ValueW - 90 * S);
+                    if (ImGui.InputTextWithHint("##abn", "Piercing, Strength +5%, First Strike...", ref an, 40)) ab.Name = an;
+                    ImGui.SameLine();
+                    var gone = ImGui.SmallButton("Remove");
+                    var at = ab.Text; ImGui.SetCursorScreenPos(new Vector2(o.ValueX, ImGui.GetCursorScreenPos().Y)); ImGui.SetNextItemWidth(o.ValueW);
+                    if (ImGui.InputTextWithHint("##abt", "What it does", ref at, 160)) ab.Text = at;
+                    o.Finish();
+                    ImGui.PopID();
+                    if (gone) { d.Abilities.RemoveAt(i); break; }
+                }
+                if (d.Abilities.Count < MaxAbilities)
+                {
+                    ImGui.SetCursorScreenPos(new Vector2(o.ValueX, o.Y));
+                    if (ImGui.Button("+ Ability")) d.Abilities.Add(new ItemAbility());
+                    o.Y = ImGui.GetCursorScreenPos().Y + 10 * S;
+                }
+
                 o.Heading("Using it");
                 var us = d.Usable; o.Toggle("Usable", ref us, "Gives it a Use command."); d.Usable = us;
                 if (d.Usable)
@@ -1253,6 +1242,7 @@ public sealed partial class MainWindow
         if (e == null || Ses.Current is not { } c) return;
         if (e.Name.Trim() == "") { Ses.Note("Give it a name first.", true); return; }
         var copy = e.Clone();
+        copy.Data.Abilities.RemoveAll(a => a.Name.Trim() == "");
         if (copy.Id == "")
             Ses.Act(api => api.CreateItem(copy, c.Id, true), made =>
             {
@@ -1263,6 +1253,8 @@ public sealed partial class MainWindow
             Ses.Act(api => api.SaveItem(copy), _ => Workshop.Load(true), "Saved. Every copy shows the change.");
     }
 
+    private static readonly string[] WornKeys = ["", .. Workshop.Slots.Where(s => s.Key != "ring2").Select(s => s.Key)];
+    private static readonly string[] WornNames = ["Not worn", .. Workshop.Slots.Where(s => s.Key != "ring2").Select(s => s.Label)];
     private static readonly string[] DocStyles = ["parchment", "letter", "book", "sphere", "plain"];
     private static readonly string[] DocStyleNames = ["Parchment", "Letter paper", "Book page", "Sphere screen", "Plain"];
 

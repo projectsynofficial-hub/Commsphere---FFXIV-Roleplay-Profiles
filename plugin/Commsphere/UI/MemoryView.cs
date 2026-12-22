@@ -45,7 +45,7 @@ public sealed partial class MainWindow
         }
         if (list.Count == 0)
         {
-            PanelText(pMin, "Memories", "When a scene ends, everyone who was in it gets a page here: who was there, the rolls worth remembering, and space for your own notes. Blitzball matches your team plays end up here too.\n\nStart or join a scene from Home, Scene.");
+            PanelText(pMin, "", "When a scene ends, everyone who was in it gets a page here: who was there, the rolls worth remembering, and space for your own notes. Blitzball matches your team plays end up here too.\n\nStart or join a scene from Home, Scene.");
             return;
         }
         if (memorySel == null || list.All(m => m.Id != memorySel)) memorySel = list[0].Id;

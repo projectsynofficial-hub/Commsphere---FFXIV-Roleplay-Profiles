@@ -4,16 +4,16 @@ using static Commsphere.UI.Blitz;
 
 namespace Commsphere.UI;
 
-/// <summary>Profile sections, in the order of the tabs. At a Glance lives on the Profile page.</summary>
-public enum Show { Profile, About, Equipment, Inventory, Pets, Rules, Notes }
+/// <summary>Profile sections, in the order of the tabs. About and Stats are drawn by the main window (ProfileScreen).</summary>
+public enum Show { About, Stats, Abilities, Equipment, Inventory, Pets, Rules, Notes }
 
 /// <summary>The right-hand detail panel: a Sphere Card in the Blitzball player-stats style.</summary>
 public static class CardPanel
 {
-    public static readonly string[] ShowNames = ["Profile", "About", "Equipment", "Inventory", "Pets", "Preferences", "Notes"];
+    public static readonly string[] ShowNames = ["About", "Stats", "Abilities", "Equipment", "Inventory", "Pets", "Preferences", "Notes"];
 
     /// <summary>The sections your own profiles have (Equipment and Inventory belong to a character, Pets have their own page).</summary>
-    public static readonly Show[] OwnSections = [Show.Profile, Show.About, Show.Rules];
+    public static readonly Show[] OwnSections = [Show.About, Show.Stats, Show.Abilities, Show.Rules];
 
     /// <param name="noteKey">Player key for private notes; null for your own cards.</param>
     public static void Draw(Vector2 min, Vector2 max, Card? card, Status status, string name, string world, Show show, string? noteKey, IReadOnlyList<Pet>? pets = null)
@@ -24,7 +24,7 @@ public static class CardPanel
             PetsSection(min, max, card, name, pets ?? []);
             return;
         }
-        Panel(min, max, show == Show.About && card != null ? Backgrounds.Tints[Math.Clamp(card.About.Background, 0, Backgrounds.Tints.Length - 1)] : null);
+        Panel(min, max);
         if (card == null)
         {
             using (Use(Menu))
@@ -35,8 +35,6 @@ public static class CardPanel
         ThemeSong.Shown(card.Id);
         switch (show)
         {
-            case Show.Profile: Profile(min, max, card, status, name, world, noteKey); break;
-            case Show.About: AboutPage(min, max, card, name); break;
             case Show.Rules: Rules(min, max, card, name); break;
             case Show.Notes: Notes(min, max, card, name, noteKey); break;
         }
@@ -50,14 +48,13 @@ public static class CardPanel
     {
         switch (show)
         {
-            case Show.About: AboutPage(min, max, card, name); break;
             case Show.Rules: Rules(min, max, card, name); break;
             case Show.Pets: PetsSection(min, max, card, name, pets); break;
             case Show.Notes: Notes(min, max, card, name, noteKey); break;
         }
     }
 
-    private static void Header(Vector2 min, Vector2 max, Card card, string name, string sub)
+    internal static void Header(Vector2 min, Vector2 max, Card card, string name, string sub)
     {
         if (NoHeader)
             return;
@@ -108,142 +105,6 @@ public static class CardPanel
         }
     }
 
-    private static void Profile(Vector2 min, Vector2 max, Card card, Status status, string name, string world, string? noteKey)
-    {
-        var c = card.Characteristics;
-        var fp = min + new Vector2(22, 22) * S;
-        var fs = new Vector2(200, 280) * S;
-        Portrait(fp, fs, ImageCache.PortraitUrl(status, card));
-
-        var ix = fp.X + fs.X + 24 * S;
-        var right = max.X - 24 * S;
-        var iconP = new Vector2(right - 40 * S, min.Y + 20 * S);
-        var ownIcon = card.Icon.StartsWith("/img/") ? ImageCache.Get(Plugin.Config.ServerUrl.Trim().TrimEnd('/') + card.Icon) : null;
-        if (ownIcon != null) DL.AddImage(ownIcon.Handle, iconP, iconP + new Vector2(40 * S), Vector2.Zero, Vector2.One, U(1, 1, 1, 1));
-        else if (!card.Icon.StartsWith("/img/")) GameIcon(c.Icon, iconP, 40 * S);
-        var nameW = right - 52 * S - ix;   // stop short of the icon
-        if (card.Misc.Adult)
-            using (Use(Small))
-            {
-                // 18+ badge under the profile icon
-                var bs = Measure("18+");
-                var b0 = new Vector2(iconP.X + 20 * S - (bs.X + 12 * S) / 2, iconP.Y + 46 * S);
-                var b1 = b0 + bs + new Vector2(12, 6) * S;
-                var red = new Vector4(1f, 0.35f, 0.4f, 1f);
-                DL.AddRectFilled(b0, b1, U(red with { W = 0.25f }));
-                DL.AddRect(b0, b1, U(red), 0, ImDrawFlags.None, 1.2f * S);
-                Text(b0 + new Vector2(6, 3) * S, "18+", red);
-            }
-        using (Use(Blitz.Title))
-            Text(new Vector2(ix, min.Y + 26 * S), Fit(card.DisplayName(name), nameW), FromHex(c.NameColor, White));
-        using (Use(Small))
-        {
-            // title and full title share one line under the name
-            var sub = string.Join("  \u00B7  ", new[] { c.Title, c.FullTitle }.Where(t => t.Trim() != ""));
-            if (sub != "")
-                Text(new Vector2(ix + 2 * S, min.Y + 62 * S), Fit(sub, nameW), Gold);
-            var on = status.Ic == 1;
-            Dot(new Vector2(ix + 6 * S, min.Y + 92 * S), 6, on ? Green : Soft);
-            var st = on ? "IN CHARACTER" : "OUT OF CHARACTER";
-            if (status.Pstatus == 1) st += "  \u00B7  AWAY";
-            if (status.Pstatus == 2) st += "  \u00B7  DO NOT DISTURB";
-            Text(new Vector2(ix + 18 * S, min.Y + 84 * S), st, on ? Green : Soft);
-            Text(new Vector2(ix + 210 * S, min.Y + 84 * S), world, Soft);
-
-            // private Channel tag
-            if (noteKey != null && Plugin.Config.Channels.TryGetValue(noteKey, out var chId))
-            {
-                var ch = Plugin.Config.ChannelTypes.FirstOrDefault(t => t.Id == chId);
-                if (ch != null)
-                    Text(new Vector2(ix + 300 * S, min.Y + 84 * S), ch.Text.Replace("%p", "You").Replace("%t", card.Characteristics.First == "" ? name : card.Characteristics.First), FromHex(ch.Color, Aqua));
-            }
-        }
-        VioletLine(ix - 4 * S, right, min.Y + 112 * S);
-
-        // stat grid: value (orange) + label (teal), like "60 SPD  9999 HP"
-        var stats = new List<(string V, string L, Vector4? Col)>();
-        if (c.Age != "") stats.Add((c.Age, "AGE", null));
-        if (c.Height != "") stats.Add((c.Height, "HGT", null));
-        if (c.Race != "") stats.Add((c.Race, "RACE", null));
-        if (c.Job != "") stats.Add((c.Job, "JOB", c.JobColor == "" ? null : FromHex(c.JobColor, Orange)));
-        var colW = (right - ix) / 2;
-        for (var i = 0; i < stats.Count; i++)
-        {
-            var x = ix + (i % 2) * colW;
-            var y = min.Y + 128 * S + (i / 2) * 34 * S;
-            using (Use(Num))
-            {
-                var w = Measure(stats[i].V).X;
-                var vx = Math.Max(x, x + 120 * S - w);
-                Text(new Vector2(vx, y), stats[i].V, stats[i].Col ?? Orange);
-                using (Use(Small))
-                    Text(new Vector2(vx + w + 6 * S, y + 8 * S), stats[i].L, Teal);
-            }
-        }
-
-        // boxed info rows (FF7R simulator table)
-        var rows = new List<(string K, string V, uint Icon, Vector4? Swatch, Vector4? Swatch2)>();
-        if (c.Heterochromia)
-        {
-            if (c.Eyes != "" || c.EyeColor != "")
-                rows.Add(("Left eye", c.Eyes, 0, c.EyeColor == "" ? null : FromHex(c.EyeColor, White), null));
-            if (c.EyesRight != "" || c.EyeColor2 != "")
-                rows.Add(("Right eye", c.EyesRight, 0, c.EyeColor2 == "" ? null : FromHex(c.EyeColor2, White), null));
-        }
-        else if (c.Eyes != "" || c.EyeColor != "")
-            rows.Add(("Eyes", c.Eyes, 0, c.EyeColor == "" ? null : FromHex(c.EyeColor, White), null));
-        if (c.Build != "") rows.Add(("Build", c.Build, 0, null, null));
-        if (c.Birthplace != "") rows.Add(("Birthplace", c.Birthplace, 0, null, null));
-        if (c.Residence != "") rows.Add(("Home", c.Residence, 0, null, null));
-        if (c.Relationship > 0 && c.Relationship < Labels.Relationship.Length) rows.Add(("Relationship", Labels.Relationship[c.Relationship], 0, null, null));
-        foreach (var r in c.Rows) rows.Add((r.Name, r.Value, r.Icon, null, null));
-
-        var top = min.Y + 128 * S + ((stats.Count + 1) / 2) * 34 * S + 8 * S;
-        var y0 = top;
-        var used = 0;
-        using (Use(null))
-        {
-            foreach (var (k, v, icon, sw, sw2) in rows)
-            {
-                // rows beside the portrait are narrower; below it they span the panel
-                var x0 = y0 < fp.Y + fs.Y + 6 * S ? ix : min.X + 22 * S;
-                var y = y0;
-                DL.AddRectFilled(new Vector2(x0, y), new Vector2(right, y + 28 * S), U(0.35f, 0.65f, 1f, 0.10f));
-                DL.AddRectFilled(new Vector2(x0, y + 28 * S), new Vector2(right, y + 29 * S), U(0.55f, 0.9f, 1f, 0.25f));
-                var tx = x0 + 10 * S;
-                if (icon != 0) { GameIcon(icon, new Vector2(tx, y + 4 * S), 20 * S); tx += 26 * S; }
-                Text(new Vector2(tx, y + 6 * S), k, White);
-                var vx = x0 + (x0 == ix ? 130 : 230) * S;
-                if (sw != null) { DL.AddRectFilled(new Vector2(vx, y + 8 * S), new Vector2(vx + 12 * S, y + 20 * S), U(sw.Value)); vx += 18 * S; }
-                if (sw2 != null) { DL.AddRectFilled(new Vector2(vx, y + 8 * S), new Vector2(vx + 12 * S, y + 20 * S), U(sw2.Value)); vx += 18 * S; }
-                Text(new Vector2(vx, y + 6 * S), v, White);
-                y0 += 30 * S;
-                if (++used > 14 || y0 > max.Y - 160 * S) break;
-            }
-        }
-
-        // stat bars
-        var by = Math.Max(y0, fp.Y + fs.Y + 14 * S) + 8 * S;
-        var bx = min.X + 22 * S;
-        using (Use(Small))
-        {
-            foreach (var t in c.Traits.Take(6))
-            {
-                if (by > max.Y - 70 * S) break;
-                var lw = Measure(t.Left).X;
-                Text(new Vector2(bx + 120 * S - lw, by), t.Left, t.Value >= 10 ? FromHex(t.LeftColor, Orange) : Soft);
-                GameIcon(t.LeftIcon, new Vector2(bx, by - 2 * S), 18 * S);
-                TraitBar(new Vector2(bx + 130 * S, by + 4 * S), right - bx - 260 * S, t);
-                Text(new Vector2(right - 120 * S, by), t.Right, t.Value <= 10 ? FromHex(t.RightColor, Aqua) : Soft);
-                GameIcon(t.RightIcon, new Vector2(right - 20 * S, by - 2 * S), 18 * S);
-                by += 26 * S;
-            }
-        }
-
-        if (card.Misc.Glances.Any(g => g.On && (g.Title != "" || g.Text != "")))
-            using (Use(Small)) Text(new Vector2(min.X + 22 * S, max.Y - 72 * S), "AT A GLANCE", Teal);
-        GlanceRow(new Vector2(min.X + 22 * S, max.Y - 52 * S), card, 32 * S);
-    }
 
     public static void GlanceRow(Vector2 p, Card card, float size)
     {
@@ -267,39 +128,37 @@ public static class CardPanel
         }
     }
 
-    private static void AboutPage(Vector2 min, Vector2 max, Card card, string name)
+
+    public static bool HasStory(Card card)
     {
-        Header(min, max, card, name, "About");
         var a = card.About;
-        var area0 = new Vector2(min.X + 26 * S, min.Y + 92 * S);
-        if (ThemeStrip(new Vector2(min.X + 30 * S, min.Y + 86 * S), max.X - 26 * S, card))
-            area0.Y += 46 * S;
-        var area1 = new Vector2(max.X - 18 * S, max.Y - 14 * S);
-        ImGui.SetCursorScreenPos(area0);
-        Options.PushFieldStyle();
-        if (ImGui.BeginChild("##about", area1 - area0))
+        return a.Template switch
         {
-            ImGui.SetWindowFontScale(Blitz.Fs * Plugin.Config.ReadingScale);   // reading text a size up
-            ImGui.PushTextWrapPos(ImGui.GetContentRegionAvail().X - 8 * S);
-            switch (a.Template)
-            {
-                case 2:
-                    foreach (var f in a.Frames)
-                        Frame(f);
-                    break;
-                case 3:
-                    Section("Appearance", a.Appearance);
-                    Section("Personality", a.Personality);
-                    Section("History", a.History);
-                    break;
-                default:
-                    Markup(a.Text, White);
-                    break;
-            }
-            ImGui.PopTextWrapPos();
+            2 => a.Frames.Any(f => f.Text.Trim() != "" || f.Icon != 0),
+            3 => (a.Appearance + a.Personality + a.History).Trim() != "",
+            _ => a.Text.Trim() != "",
+        };
+    }
+
+    /// <summary>The About text itself, in whichever layout it was written, from the cursor down.</summary>
+    public static void Story(Card card)
+    {
+        var a = card.About;
+        switch (a.Template)
+        {
+            case 2:
+                foreach (var f in a.Frames)
+                    Frame(f);
+                break;
+            case 3:
+                Section("Appearance", a.Appearance);
+                Section("Personality", a.Personality);
+                Section("History", a.History);
+                break;
+            default:
+                Markup(a.Text, White);
+                break;
         }
-        ImGui.EndChild();
-        Options.PopFieldStyle();
     }
 
     private static string autoPlayed = "";
@@ -413,31 +272,6 @@ public static class CardPanel
         ImGui.Dummy(new Vector2(1, 8 * S));
     }
 
-    private static void Scouting(Vector2 min, Vector2 max, Card card, string name)
-    {
-        Header(min, max, card, name, "At a Glance: what people notice first");
-        var y = min.Y + 96 * S;
-        var any = false;
-        foreach (var g in card.Misc.Glances.Where(g => g.On && (g.Title != "" || g.Text != "")))
-        {
-            any = true;
-            var p = new Vector2(min.X + 30 * S, y);
-            DL.AddRectFilled(p, p + new Vector2(44 * S), U(0.1f, 0.35f, 0.55f, 1f), 4 * S);
-            GameIcon(g.Icon, p, 44 * S);
-            using (Use(Menu))
-                Text(new Vector2(p.X + 60 * S, y), g.Title, Gold);
-            ImGui.SetCursorScreenPos(new Vector2(p.X + 60 * S, y + 28 * S));
-            WrapAt(max.X - 30 * S);
-            ImGui.SetWindowFontScale(Blitz.Fs * Plugin.Config.ReadingScale);
-            UText(White, g.Text);
-            ImGui.SetWindowFontScale(Blitz.Fs);
-            ImGui.PopTextWrapPos();
-            y = Math.Max(y + 70 * S, ImGui.GetItemRectMax().Y + 16 * S);
-        }
-        if (!any)
-            using (Use(Menu))
-                Text(new Vector2(min.X + 30 * S, y), "Nothing in the scouting report yet.", Soft);
-    }
 
     private static void Rules(Vector2 min, Vector2 max, Card card, string name)
     {

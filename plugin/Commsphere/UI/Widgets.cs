@@ -172,7 +172,7 @@ public sealed class Options
         Row(label, help, label);
         Swatch(label, ref hex, ImGui.GetFrameHeight(), presets ?? Labels.JobColors);
         ImGui.SameLine();
-        ImGui.TextColored(FromHex(hex, Aqua), hex.Length == 6 ? "#" + hex : "default");
+        ImGui.TextColored(FromHex(hex, Aqua), hex.TrimStart('#').Length == 6 ? "#" + hex.TrimStart('#').ToUpperInvariant() : "default");
         End();
     }
 
@@ -262,7 +262,7 @@ public sealed class Options
         if (IconPicker.Button($"opt{label}", ref ic, ImGui.GetFrameHeight() + 4 * S, "+"))
             icon = ic;
         ImGui.SameLine();
-        ImGui.TextColored(new Vector4(0.75f, 0.86f, 0.95f, 0.85f), icon > 0 ? "Click the icon to change it" : "Click to choose an icon");
+        if (icon == 0) ImGui.TextColored(new Vector4(0.75f, 0.86f, 0.95f, 0.85f), "Click to choose an icon"); else ImGui.NewLine();
         End();
     }
 

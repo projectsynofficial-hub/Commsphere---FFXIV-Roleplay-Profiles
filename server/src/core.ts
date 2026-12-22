@@ -195,6 +195,9 @@ const LATE_COLUMNS = [
   "ALTER TABLE characters ADD COLUMN open_bag INTEGER NOT NULL DEFAULT 0",
   "ALTER TABLE characters ADD COLUMN seen INTEGER NOT NULL DEFAULT 0",
   "ALTER TABLE scenes ADD COLUMN listed INTEGER NOT NULL DEFAULT 0",
+  "ALTER TABLE teams ADD COLUMN focus TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE teams ADD COLUMN focus2 TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE teams ADD COLUMN focus_other TEXT NOT NULL DEFAULT ''",
   "ALTER TABLE scene_rolls ADD COLUMN posted INTEGER NOT NULL DEFAULT 0",
 ];
 // Tables from 1.1.0, also in schema.sql: made here too, so updating a server is just "deploy".

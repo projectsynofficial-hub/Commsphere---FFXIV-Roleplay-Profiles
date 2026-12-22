@@ -221,6 +221,8 @@ public sealed class Plugin : IDalamudPlugin
 
     // ---------- automation + login message (checked once a second) ----------
 
+    private DateTime nextTagTry;
+
     private void OnUpdate(IFramework framework)
     {
         if (DateTime.UtcNow < nextTick)
@@ -273,8 +275,9 @@ public sealed class Plugin : IDalamudPlugin
 
         // the game's RP tag is the source of truth: Role-playing = On Air, Online = Off-air.
         // Other statuses (AFK, Busy...) leave On Air as it is.
-        if (Config.FollowRpTag && !RpTag.Settling && RpTag.State is int tag && tag != c.Status.Ic)
+        if (Config.FollowRpTag && !RpTag.Settling && RpTag.State is int tag && tag != c.Status.Ic && DateTime.UtcNow >= nextTagTry)
         {
+            nextTagTry = DateTime.UtcNow.AddSeconds(Session.MessageIsError ? 60 : 5);   // the server isn't taking saves: ask again in a minute, not every second
             Session.SaveStatus(c, tag, c.Status.Pstatus, c.Status.Currently, c.Status.Ooc);
             return;
         }

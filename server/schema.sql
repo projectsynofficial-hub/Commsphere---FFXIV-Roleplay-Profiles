@@ -126,6 +126,9 @@ CREATE TABLE IF NOT EXISTS teams (
   id          TEXT PRIMARY KEY,
   account_id  TEXT NOT NULL,              -- owner
   kind        TEXT NOT NULL,              -- fc | blitzball
+  focus       TEXT NOT NULL DEFAULT '',   -- what sort of FC (mercenaries, tavern...), '' = not said
+  focus2      TEXT NOT NULL DEFAULT '',   -- and what else
+  focus_other TEXT NOT NULL DEFAULT '',   -- their own word, for 'other'
   parent_id   TEXT,                       -- the FC a Blitzball team belongs to
   name        TEXT NOT NULL,
   tag         TEXT NOT NULL DEFAULT '',   -- short tag, like an FC tag

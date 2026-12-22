@@ -28,7 +28,7 @@ public sealed partial class MainWindow
     private void PetsPage(float lx, float lw, float top, Vector2 pMin, Vector2 pMax, Vector2 max)
     {
         var c = Ses.Current;
-        ColumnHeader(lx, lw, top, "Pet Profiles", null, "Kind");
+        ColumnHeader(lx, lw, top, "Name", null, "Kind");
         Panel(pMin, pMax);
         if (c == null || Ses.Me == null)
         {
@@ -91,7 +91,7 @@ public sealed partial class MainWindow
         var sel = mine.FirstOrDefault(p => p.Id == petSel);
         if (sel == null)
         {
-            PanelText(pMin, "Pet Profiles",
+            PanelText(pMin, "",
                 "Give your chocobo companion, minions and mounts profiles of their own: a name, what they are, a few facts and an About.\n\n" +
                 "People see them in the Pets section of your profile, and on your target card while that pet is out. Pick one on the left, or make a new one.");
             return;

@@ -168,11 +168,30 @@ public static class Blitz
 
     // ---------- backdrop pieces ----------
 
-    /// <summary>Water backdrop, cropped to cover, plus the big faint crest.</summary>
-    public static void Backdrop(Vector2 min, Vector2 max, float watermark = 0.11f, float opacity = 1f)
+    // Everything that moves in the water runs a whole number of times in one loop, so it comes round with no jump.
+    private const float WaterLoop = 24f;
+    private const int WaterX = 28, WaterY = 18;
+    private static readonly Vector2[] waterAt = new Vector2[(WaterX + 1) * (WaterY + 1)];
+    private static readonly Vector2[] waterUv = new Vector2[(WaterX + 1) * (WaterY + 1)];
+
+    // x, sway, size, trips per loop, where it starts
+    private static readonly (float X, float Sway, float Size, int Trips, float Start)[] Bubbles =
+    [
+        (.06f, .012f, 9, 1, .10f), (.13f, .018f, 12, 1, .55f), (.19f, .010f, 7, 2, .30f), (.27f, .015f, 11, 1, .82f), (.36f, .012f, 8, 2, .65f),
+        (.44f, .016f, 13, 1, .38f), (.53f, .010f, 7, 1, .05f), (.61f, .018f, 10, 2, .90f), (.68f, .012f, 12, 1, .72f), (.75f, .010f, 8, 2, .15f),
+        (.81f, .015f, 12, 1, .25f), (.88f, .012f, 9, 1, .60f), (.93f, .016f, 13, 1, .95f), (.97f, .010f, 7, 2, .45f),
+    ];
+
+    /// <summary>
+    /// The water behind everything, cropped to cover: the picture swaying, its light glinting, shafts of light from
+    /// above and bubbles rising. With Moving water off it's the same picture, still.
+    /// </summary>
+    public static void Backdrop(Vector2 min, Vector2 max, float opacity = 1f)
     {
+        const float tau = MathF.PI * 2;
         var size = max - min;
         var aspect = 1280f / 635f;
+        var ph = Plugin.Config.MovingWater ? (float)(ImGui.GetTime() % WaterLoop) / WaterLoop * tau : 0f;
         Vector2 uv0 = Vector2.Zero, uv1 = Vector2.One;
         if (size.X / size.Y > aspect)
         {
@@ -184,14 +203,67 @@ public static class Blitz
             var w = (size.X / size.Y) / aspect;
             uv0 = new Vector2((1 - w) / 2, 0); uv1 = new Vector2((1 + w) / 2, 1);
         }
-        DL.AddImage(Water, min, max, uv0, uv1, U(1, 1, 1, opacity));
-
-        var d = size.Y * 0.95f;
-        var c = new Vector2(min.X + size.X * 0.52f, min.Y + size.Y * 0.06f + d / 2);
         DL.PushClipRect(min, max, true);
-        DL.AddImage(Emblem, c - new Vector2(d / 2), c + new Vector2(d / 2), Vector2.Zero, Vector2.One, U(1, 1, 1, watermark * opacity));
+
+        // a sheet of small squares, each corner looking at a slightly different spot of the picture as it sways
+        void Sheet(ImTextureID tex, float p, float k, Vector2 off, float alpha)
+        {
+            for (var y = 0; y <= WaterY; y++)
+                for (var x = 0; x <= WaterX; x++)
+                {
+                    var (u, v) = (x / (float)WaterX, y / (float)WaterY);
+                    var dx = .0050f * MathF.Sin(tau * (2.1f * v + .6f * u) + 2 * p) + .0030f * MathF.Sin(tau * (3.7f * v - 1.1f * u) - 3 * p + 1.3f);
+                    var dy = .0070f * MathF.Sin(tau * (1.7f * u + .8f * v) + 2 * p + .7f) + .0040f * MathF.Sin(tau * (4.1f * u - 1.3f * v) - 3 * p + 2.1f);
+                    var i = y * (WaterX + 1) + x;
+                    waterAt[i] = min + size * new Vector2(u, v);
+                    var at = uv0 + (uv1 - uv0) * (new Vector2(u + dx * k, v + dy * k) + off);
+                    waterUv[i] = Vector2.Clamp(new Vector2(.03f) + at * .94f, Vector2.Zero, Vector2.One);   // a hair in from the edge, so swaying never shows it
+                }
+            var col = U(1, 1, 1, alpha * opacity);
+            for (var y = 0; y < WaterY; y++)
+                for (var x = 0; x < WaterX; x++)
+                {
+                    var a = y * (WaterX + 1) + x;
+                    var (b, c, d) = (a + 1, a + WaterX + 2, a + WaterX + 1);
+                    DL.AddImageQuad(tex, waterAt[a], waterAt[b], waterAt[c], waterAt[d], waterUv[a], waterUv[b], waterUv[c], waterUv[d], col);
+                }
+        }
+        Sheet(Water, ph, 1f, Vector2.Zero, 1f);
+        // its light again, twice, one brightening as the other fades: the glints seem to run along the waves
+        var glint = .5f + .5f * MathF.Sin(2 * ph);
+        Sheet(Pic("water_light.png"), ph + .9f, 1.6f, Vector2.Zero, .30f * glint);
+        Sheet(Pic("water_light.png"), -ph + .9f, 1.6f, new Vector2(.055f, .035f), .30f * (1 - glint));
+
+        // shafts of light from the surface, two sets swaying against each other
+        var rays = Pic("water_rays.png");
+        for (var i = 0; i < 2; i++)
+        {
+            var (sway, strength, n) = i == 0 ? (.020f, .16f, 1) : (-.026f, .12f, 2);
+            var x = .5f + sway * MathF.Sin(ph * n + i * 1.7f);
+            var col = U(1, 1, 1, strength * (.75f + .25f * MathF.Sin(ph * (2 + i) + i * 2)) * opacity);
+            const int strips = 16;
+            for (var k = 0; k < strips; k++)
+            {
+                var (u0, u1) = (k / (float)strips, (k + 1) / (float)strips);
+                Vector2 Top(float u) => new(min.X + size.X * (x - .34f + .68f * u), min.Y);
+                Vector2 Low(float u) => new(min.X + size.X * (x - .60f + 1.20f * u), min.Y + size.Y * .72f);
+                DL.AddImageQuad(rays, Top(u0), Top(u1), Low(u1), Low(u0), new Vector2(u0, 0), new Vector2(u1, 0), new Vector2(u1, 1), new Vector2(u0, 1), col);
+            }
+        }
+
+        var bubble = Pic("bubble.png");
+        foreach (var (bx, sway, bs, trips, start) in Bubbles)
+        {
+            var p = (start + trips * ph / tau) % 1f;
+            var fade = Math.Clamp(Math.Min(p / .10f, (1 - p) / .12f), 0f, 1f) * .75f;
+            var c = min + size * new Vector2(bx + sway * MathF.Sin(tau * 2 * p + start * 9), 1.04f - p * 1.10f);
+            var r = new Vector2(bs * (.8f + .35f * p) * S);
+            DL.AddImage(bubble, c - r, c + r, Vector2.Zero, Vector2.One, U(1, 1, 1, fade * opacity));
+        }
         DL.PopClipRect();
     }
+
+    private static ImTextureID Pic(string file) => Plugin.Tp.GetFromFile(Img(file)).GetWrapOrEmpty().Handle;
 
     /// <summary>
     /// The border around the whole window, like a sports-game menu frame: a dark rim with a bright inner edge,

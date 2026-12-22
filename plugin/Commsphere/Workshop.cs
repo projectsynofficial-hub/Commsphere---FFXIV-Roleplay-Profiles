@@ -35,6 +35,8 @@ public class ItemData
 {
     public string Description { get; set; } = "";
     public string Category { get; set; } = "";
+    public string Slot { get; set; } = "";            // where it's worn or held ("" = not said)
+    public List<ItemAbility> Abilities { get; set; } = new();   // up to four, like the game's
     public string Value { get; set; } = "";
     public string Weight { get; set; } = "";
     public bool Usable { get; set; }
@@ -54,6 +56,12 @@ public class ItemData
     public string Summary { get; set; } = "";
     public string Reward { get; set; } = "";
     public List<QuestStep> Steps { get; set; } = new();
+}
+
+public class ItemAbility
+{
+    public string Name { get; set; } = "";
+    public string Text { get; set; } = "";
 }
 
 public class AuraDef
@@ -295,6 +303,42 @@ public static class Workshop
     ];
 
     public static string SlotLabel(string key) => Slots.FirstOrDefault(s => s.Key == key).Label ?? key;
+
+    // words that say where a thing goes, for items made before they could say it themselves
+    private static readonly (string Slot, string[] Ends, string[] Exact)[] SlotWords =
+    [
+        ("weapon", ["weapon", "sword", "blade", "spear", "lance", "staff", "dagger", "knife", "knives", "katana", "rapier", "scythe", "hammer", "pistol", "rifle", "wand", "longbow", "crossbow", "battleaxe", "saber", "sabre", "cutlass", "knuckle", "claw", "whip", "trident", "halberd"], ["axe", "bow", "rod", "gun", "mace", "club"]),
+        ("offhand", ["shield", "buckler", "offhand", "off-hand"], []),
+        ("head", ["helmet", "headband", "headwear", "circlet", "goggle", "glasses", "bandana", "crown", "tiara"], ["head", "hat", "helm", "hood", "cap", "mask", "beret"]),
+        ("body", ["armor", "armour", "coat", "robe", "shirt", "jacket", "dress", "tunic", "cuirass", "chainmail", "cloak", "breastplate", "doublet"], ["body", "vest", "chest", "gown", "kimono"]),
+        ("hands", ["glove", "gauntlet", "mitten"], ["hands"]),
+        ("legs", ["trouser", "pants", "skirt", "breeches", "legging", "jeans"], ["legs", "shorts"]),
+        ("feet", ["boot", "shoe", "sandal", "slipper", "greave"], ["feet"]),
+        ("ears", ["earring"], ["ears"]),
+        ("neck", ["necklace", "pendant", "amulet", "choker", "scarf", "locket"], ["neck"]),
+        ("wrists", ["bracelet", "bangle", "armlet", "bracer", "wristband"], ["wrists"]),
+        ("ring", [], ["ring", "signet"]),
+    ];
+
+    /// <summary>Where this goes: what its maker picked, else worked out from its category, then its name. "" = can't tell.</summary>
+    public static string WornAs(WsItem it)
+    {
+        if (it.Kind != "item") return "";
+        if (it.Data.Slot != "") return it.Data.Slot;
+        var name = it.Name.ToLowerInvariant();
+        var of = name.IndexOf(" of ", StringComparison.Ordinal);
+        if (of > 0) name = name[..of];                    // "Ring of the Blade" is a ring
+        foreach (var text in new[] { it.Data.Category.ToLowerInvariant(), name })
+            foreach (var raw in text.Split(new[] { ' ', ',', '/', '(', ')', '.', ':' }, StringSplitOptions.RemoveEmptyEntries).Reverse())
+            {
+                var w = raw.EndsWith("'s") || raw.EndsWith("\u2019s") ? "" : raw;     // "Smith's Gloves": not the smith
+                var one = w.EndsWith('s') && !w.EndsWith("ss") ? w[..^1] : w;
+                if (w == "") continue;
+                foreach (var (slot, ends, exact) in SlotWords)
+                    if (exact.Contains(w) || exact.Contains(one) || ends.Any(x => w.EndsWith(x) || one.EndsWith(x))) return slot;
+            }
+        return "";
+    }
 
     public static Vector4 QualityColour(int q) => QualityColours[Math.Clamp(q, 0, QualityColours.Length - 1)];
     public static string QualityName(int q) => QualityNames[Math.Clamp(q, 0, QualityNames.Length - 1)];

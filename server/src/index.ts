@@ -907,11 +907,15 @@ const MAX_TEAMS = 8;        // teams one account can own
 const MAX_ROSTER = 60;
 const POSITIONS = ["", "LF", "RF", "MF", "LD", "RD", "GK", "Sub", "Coach"];
 const position = (v: unknown) => (POSITIONS.includes(String(v ?? "")) ? String(v ?? "") : "");
-const hexColor = (v: unknown, d: string) => (/^#[0-9a-fA-F]{6}$/.test(String(v ?? "")) ? String(v) : d);
+const hexColor = (v: unknown, d: string) => (/^#?[0-9a-fA-F]{6}$/.test(String(v ?? "")) ? `#${String(v).replace("#", "")}` : d);   // the plugin's picker leaves the # off
+// what sort of Free Company it is (the plugin's TeamLabels.Types)
+const FC_TYPES = ["adventurers", "mercenaries", "hunters", "military", "knights", "resistance", "merchants", "tavern", "performers", "crime", "investigators", "explorers", "pirates",
+  "scholars", "research", "occult", "healers", "sanctuary", "faith", "noble", "clan", "social", "other"];
+const fcType = (v: unknown) => (FC_TYPES.includes(String(v ?? "")) ? String(v) : "");
 
 function teamOut(t: Record<string, unknown>, mine = false) {
   return {
-    id: t.id, kind: t.kind, parentId: t.parent_id ?? null, parentName: t.parent_name ?? "", name: t.name, tag: t.tag, world: t.world,
+    id: t.id, kind: t.kind, focus: t.focus ?? "", focus2: t.focus2 ?? "", focusOther: t.focus_other ?? "", parentId: t.parent_id ?? null, parentName: t.parent_name ?? "", name: t.name, tag: t.tag, world: t.world,
     motto: t.motto, about: t.about, color1: t.color1, color2: t.color2, icon: t.icon, recruiting: t.recruiting === 1,
     wins: t.wins, losses: t.losses, draws: t.draws, members: Number(t.members ?? 0), mine,
   };
@@ -933,6 +937,9 @@ async function teamFields(env: Env, account: string, b: Record<string, unknown>)
   const n = (v: unknown) => Math.max(0, Math.min(9999, Math.floor(Number(v ?? 0) || 0)));
   return {
     kind, name, parent,
+    focus: kind === "fc" ? fcType(b.focus) : "",
+    focus2: kind === "fc" && b.focus2 !== b.focus ? fcType(b.focus2) : "",
+    focusOther: kind === "fc" ? str(b.focusOther ?? "", 30, "type").trim() : "",
     tag: str(b.tag ?? "", 5, "tag").trim(),
     world: str(b.world ?? "", 20, "world").trim(),
     motto: str(b.motto ?? "", 120, "motto"),
@@ -977,6 +984,8 @@ async function teamRoutes(req: Request, env: Env, m: string, path: string, url: 
     const where = ["t.hidden = 0"];
     const args: unknown[] = [];
     if (kind === "fc" || kind === "blitzball") { where.push("t.kind = ?"); args.push(kind); }
+    const focus = fcType(url.searchParams.get("focus"));
+    if (focus) { where.push("(t.focus = ? OR t.focus2 = ?)"); args.push(focus, focus); }
     if (url.searchParams.get("recruiting") === "1") where.push("t.recruiting = 1");
     if (world) { where.push("lower(t.world) = ?"); args.push(world); }
     if (q) { where.push("(lower(t.name) LIKE ? OR lower(t.tag) LIKE ?)"); args.push(`%${q}%`, `%${q}%`); }
@@ -1001,9 +1010,9 @@ async function teamRoutes(req: Request, env: Env, m: string, path: string, url: 
     const captain = b.captainId !== undefined ? await ownCharacter(env, account, Number(b.captainId)) : null;
     const id = randomToken(9);
     const t = now();
-    await env.DB.prepare(`INSERT INTO teams (id, account_id, kind, parent_id, name, tag, world, motto, about, color1, color2, icon, recruiting, wins, losses, draws, created, updated)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-      .bind(id, account, f.kind, f.parent, f.name, f.tag, f.world || String(captain?.world ?? ""), f.motto, f.about, f.color1, f.color2, f.icon, f.recruiting, f.wins, f.losses, f.draws, t, t).run();
+    await env.DB.prepare(`INSERT INTO teams (id, account_id, kind, focus, focus2, focus_other, parent_id, name, tag, world, motto, about, color1, color2, icon, recruiting, wins, losses, draws, created, updated)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      .bind(id, account, f.kind, f.focus, f.focus2, f.focusOther, f.parent, f.name, f.tag, f.world || String(captain?.world ?? ""), f.motto, f.about, f.color1, f.color2, f.icon, f.recruiting, f.wins, f.losses, f.draws, t, t).run();
     if (captain)
       await env.DB.prepare("INSERT INTO team_members (team_id, character_id, position, role, joined) VALUES (?,?, '', 'captain', ?)").bind(id, captain.id, t).run();
     return json(await teamDetail(env, id, account));
@@ -1025,8 +1034,8 @@ async function teamRoutes(req: Request, env: Env, m: string, path: string, url: 
     if (m === "PUT") {
       const f = await teamFields(env, account, await body<Record<string, unknown>>(req));
       if (f.parent === id) throw new HttpError(400, "A team can't sit under itself.");
-      await env.DB.prepare(`UPDATE teams SET kind=?, parent_id=?, name=?, tag=?, world=?, motto=?, about=?, color1=?, color2=?, icon=?, recruiting=?, wins=?, losses=?, draws=?, updated=? WHERE id=?`)
-        .bind(f.kind, f.parent, f.name, f.tag, f.world || String(team.world), f.motto, f.about, f.color1, f.color2, f.icon, f.recruiting, f.wins, f.losses, f.draws, now(), id).run();
+      await env.DB.prepare(`UPDATE teams SET kind=?, focus=?, focus2=?, focus_other=?, parent_id=?, name=?, tag=?, world=?, motto=?, about=?, color1=?, color2=?, icon=?, recruiting=?, wins=?, losses=?, draws=?, updated=? WHERE id=?`)
+        .bind(f.kind, f.focus, f.focus2, f.focusOther, f.parent, f.name, f.tag, f.world || String(team.world), f.motto, f.about, f.color1, f.color2, f.icon, f.recruiting, f.wins, f.losses, f.draws, now(), id).run();
       return json(await teamDetail(env, id, account));
     }
     if (m === "DELETE") {
@@ -1175,7 +1184,7 @@ async function mapRoutes(req: Request, env: Env, m: string, path: string, url: U
   // where I am (sent every minute while sharing)
   if (m === "POST" && path === "/map") {
     const account = await auth(req, env);
-    await limit(env, `map:${account}`, 400, HOUR, "Slow down a little.");
+    throttle(`map:${account}`, 12, 60_000);   // in memory: this comes in every minute from everyone, so it mustn't cost a write
     const b = await body<{ characterId?: unknown; world?: unknown; territory?: unknown; map?: unknown; zone?: unknown; ward?: unknown; plot?: unknown; x?: unknown; z?: unknown }>(req);
     const cid = Math.floor(Number(b.characterId));
     if (!Number.isFinite(cid) || cid <= 0) throw new HttpError(400, "Which character?");
@@ -1190,6 +1199,11 @@ async function mapRoutes(req: Request, env: Env, m: string, path: string, url: U
     if (!dc) throw new HttpError(400, "Unknown world.");
     const int = (v: unknown, lo: number, hi: number) => Math.max(lo, Math.min(hi, Math.floor(Number(v) || 0)));
     const num = (v: unknown) => (v === null || v === undefined || !Number.isFinite(Number(v)) ? null : Math.round(Number(v) * 10) / 10);
+    // standing still: writing every other time is enough to stay on the map
+    const last = await env.DB.prepare("SELECT world, territory, ward, plot, x, z, updated FROM rpmap WHERE character_id = ?").bind(c.id).first<Record<string, unknown>>();
+    if (last && now() - Number(last.updated) < 100_000 && last.world === world && last.territory === int(b.territory, 0, 100000)
+      && Number(last.ward) === int(b.ward, 0, 60) && Number(last.plot) === int(b.plot, 0, 99)
+      && Math.hypot(Number(last.x ?? 0) - Number(num(b.x) ?? 0), Number(last.z ?? 0) - Number(num(b.z) ?? 0)) < 5) return json({ ok: true, shown: true });
     await env.DB.prepare(
       `INSERT INTO rpmap (character_id, world, dc, territory, map, zone, ward, plot, x, z, updated) VALUES (?,?,?,?,?,?,?,?,?,?,?)
        ON CONFLICT(character_id) DO UPDATE SET world=excluded.world, dc=excluded.dc, territory=excluded.territory, map=excluded.map,
@@ -1275,6 +1289,8 @@ export default {
     } catch (e) {
       if (e instanceof HttpError) return json({ error: e.message }, e.status);
       console.error(e);
+      if (/free tier|daily row|row (read|write) limit/i.test(String((e as Error)?.message ?? e)))
+        return json({ error: "The Commsphere server is out of saves for today. It works again at midnight UTC." }, 503);
       return json({ error: "Server error." }, 500);
     }
   },
