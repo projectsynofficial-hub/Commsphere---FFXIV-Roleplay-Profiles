@@ -296,7 +296,7 @@ public sealed partial class MainWindow
                 ImGui.SetNextItemWidth(w - 32 * S - lw - 10 * S - 40 * S);
                 var val = r.Value; if (ImGui.InputTextWithHint("##v", "What it says (Plays dead on command)", ref val, 160)) r.Value = val;
                 ImGui.SameLine();
-                var remove = ImGui.Button("X");
+                var remove = Options.Btn("X");
                 if (ImGui.IsItemHovered()) ImGui.SetTooltip("Remove this row");
                 ImGui.PopID();
                 if (remove) { d.Rows.RemoveAt(i); break; }

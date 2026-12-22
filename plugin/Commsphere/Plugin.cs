@@ -101,6 +101,7 @@ public sealed class Plugin : IDalamudPlugin
         Pi.UiBuilder.OpenMainUi += OpenMain;
         Pi.UiBuilder.OpenConfigUi += OpenSettings;
         Cs.Login += OnLogin;
+        Cs.Logout += OnLogout;
         Framework.Update += Main.TakeKeys;
         Framework.Update += Doc.TakeKeys;
         Framework.Update += Talk.TakeKeys;
@@ -125,6 +126,8 @@ public sealed class Plugin : IDalamudPlugin
         Main.Page = Page.Settings;
         Main.IsOpen = true;
     }
+
+    private void OnLogout(int type, int code) => Beat.Bye();
 
     private void OnLogin()
     {
@@ -319,6 +322,7 @@ public sealed class Plugin : IDalamudPlugin
         Pi.UiBuilder.OpenMainUi -= OpenMain;
         Pi.UiBuilder.OpenConfigUi -= OpenSettings;
         Cs.Login -= OnLogin;
+        Cs.Logout -= OnLogout;
         RollCommand.Dispose();
         RollStats.Dispose();
         Cmd.RemoveHandler("/commsphere");

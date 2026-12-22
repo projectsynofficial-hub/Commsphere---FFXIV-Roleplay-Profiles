@@ -16,6 +16,21 @@ public static class Beat
 
     public static void Now() => next = DateTime.MinValue;
 
+    private static long last;   // the character the last check-in was for
+
+    /// <summary>Logged out: tells the server, so this character shows as offline right away.</summary>
+    public static void Bye()
+    {
+        var id = last;
+        (last, place, next) = (0, "", DateTime.MinValue);
+        if (id == 0 || string.IsNullOrEmpty(Plugin.Config.Token)) return;
+        Task.Run(async () =>
+        {
+            try { await Plugin.Api.Beat(new { characterId = id, off = true }); }
+            catch (Exception e) { Plugin.Log.Debug("Commsphere: signing off failed: " + e.Message); }
+        });
+    }
+
     /// <summary>Once a second, on the game's thread.</summary>
     public static void Tick()
     {
@@ -25,6 +40,7 @@ public static class Beat
         var walked = Plugin.Config.MapShare && (DateTime.UtcNow - sent).TotalSeconds >= 30 && Vector3.Distance(w.Pos, spot) > 8f;
         if (key == place && DateTime.UtcNow < next && !walked) return;
         (place, spot, sent) = (key, w.Pos, DateTime.UtcNow);
+        last = c.Id;
         next = DateTime.UtcNow.AddSeconds(Scenes.WindowOpen ? 5 : Scenes.Current != null ? 20 : 120);
         var share = Plugin.Config.MapShare;
         busy = true;

@@ -207,7 +207,7 @@ public sealed partial class MainWindow
             Options.VioletTitle($"Thank {prof.Card?.DisplayName(prof.Name) ?? prof.Name}");
             ImGui.TextColored(Soft, "For a good scene. Only they see it, unless they choose to show it on their profile.");
             ImGui.InputTextMultiline("##thanks", ref thankText, 300, new Vector2(460 * S, 80 * S));
-            if (ImGui.Button("Send") && Ses.Current is { } c && thankText.Trim().Length >= 2)
+            if (Options.Btn("Send") && Ses.Current is { } c && thankText.Trim().Length >= 2)
             {
                 var (cid, n, w, t) = (c.Id, prof.Name, prof.World, thankText.Trim());
                 Ses.Act(api => api.Thank(cid, n, w, t), null, "Sent. That'll make their day.");
@@ -240,7 +240,7 @@ public sealed partial class MainWindow
     }
 
     private int pageStep;
-    private bool leftHeld, rightHeld;
+    private bool leftHeld, rightHeld, upHeld, downHeld;
     private bool focusedLastFrame;
 
     /// <summary>
@@ -249,9 +249,9 @@ public sealed partial class MainWindow
     /// </summary>
     public void TakeKeys(Dalamud.Plugin.Services.IFramework _)
     {
-        if (!IsOpen || !focusedLastFrame || !ProfileOpen || typingLastFrame)
+        if (!IsOpen || !focusedLastFrame || !(ProfileOpen || GroupOpen) || typingLastFrame)
         {
-            leftHeld = rightHeld = false;
+            leftHeld = rightHeld = upHeld = downHeld = false;
             return;
         }
         var keys = Plugin.Keys;
@@ -261,6 +261,14 @@ public sealed partial class MainWindow
         if (r) { if (!rightHeld) pageStep = 1; keys[Dalamud.Game.ClientState.Keys.VirtualKey.RIGHT] = false; }
         leftHeld = l;
         rightHeld = r;
+        // Up and Down go through a group's members
+        if (!GroupOpen || groupTab != GroupTab.Members) { upHeld = downHeld = false; return; }
+        var u = keys[Dalamud.Game.ClientState.Keys.VirtualKey.UP];
+        var d = keys[Dalamud.Game.ClientState.Keys.VirtualKey.DOWN];
+        if (u) { if (!upHeld) memberStep = -1; keys[Dalamud.Game.ClientState.Keys.VirtualKey.UP] = false; }
+        if (d) { if (!downHeld) memberStep = 1; keys[Dalamud.Game.ClientState.Keys.VirtualKey.DOWN] = false; }
+        upHeld = u;
+        downHeld = d;
     }
 
     /// <summary>The glyph band under the header, set each frame before any page draws. Help is written in it.</summary>
@@ -341,6 +349,7 @@ public sealed partial class MainWindow
         var cur = Ses.Current;
         var self = cur != null && cur.Name == name && cur.World == world;
         if (self) status = cur!.Status;
+        else if (status is { Online: false }) status = null;   // In Character only counts while they're playing
         var lc = new Vector2(x0 + 20 * S, y + h / 2);
         // red: an 18+ focused player; green: In Character; grey: Out of Character or not online
         var adult = card?.Misc.Adult == true;
@@ -364,7 +373,7 @@ public sealed partial class MainWindow
             if (flip) Plugin.SetOnAir(status!.Ic != 1);
         }
         else if (ImGui.IsMouseHoveringRect(lc - new Vector2(10 * S), lc + new Vector2(10 * S)))
-            ImGui.SetTooltip((adult ? "18+ focused player. " : "") + (status == null ? "Not online" : status.Ic == 1 ? "In Character" : "Out of Character"));
+            ImGui.SetTooltip((adult ? "18+ focused player. " : "") + (status == null ? "Offline" : status.Ic == 1 ? "In Character" : "Out of Character"));
 
         // laid out like the game's bar: the name on the blue part; a lighter plate from a slanted edge holding HP and MP;
         // the level badge; then Next, with "Next" on a dark band along the top and the number underneath

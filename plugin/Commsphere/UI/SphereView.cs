@@ -187,7 +187,7 @@ public sealed partial class MainWindow
                 var tx = l.Text;
                 if (ImGui.InputTextWithHint("##said", "What they say", ref tx, 400)) l.Text = tx;
                 ImGui.SetCursorScreenPos(new Vector2(x1 - 32 * S, y));
-                if (ImGui.Button("X")) drop = i;
+                if (Options.Btn("X")) drop = i;
                 ImGui.PopID();
                 y += 36 * S;
             }
@@ -382,7 +382,7 @@ public sealed class SphereWindow : Window
                 if (r.Mine || s.Mine)
                 {
                     ImGui.SameLine();
-                    if (ImGui.SmallButton($"Remove##{r.Id}"))
+                    if (Options.SmallBtn($"Remove##{r.Id}"))
                         Plugin.Session.Act(api => api.RemoveReply(s.Id, r.Id), _ => s.Said.Remove(r), "Removed.");
                 }
                 UText(White, r.Text);
@@ -393,23 +393,23 @@ public sealed class SphereWindow : Window
         }
         ImGui.EndChild();
         ImGui.InputTextMultiline("##reply", ref text, 300, new Vector2(w, 54 * S));
-        if (ImGui.Button("Leave a reply") && text.Trim().Length >= 2 && Plugin.Session.Current is { } c && RpMap.Where() is { } p)
+        if (Options.Btn("Leave a reply") && text.Trim().Length >= 2 && Plugin.Session.Current is { } c && RpMap.Where() is { } p)
         {
             var t = text.Trim();
             Plugin.Session.Act(api => api.ReplySphere(s.Id, c.Id, p, t), full => { sphere = full; text = ""; }, "Left in the sphere.");
         }
         ImGui.SameLine();
-        if (ImGui.Button("Play again")) { IsOpen = false; Plugin.Talk.PlayMemory(s.Title, s.Lines, () => Show(s)); }
+        if (Options.Btn("Play again")) { IsOpen = false; Plugin.Talk.PlayMemory(s.Title, s.Lines, () => Show(s)); }
         if (!s.Mine)
         {
             ImGui.SameLine();
-            if (ImGui.Button("Report")) ImGui.OpenPopup("spherereport");
+            if (Options.Btn("Report")) ImGui.OpenPopup("spherereport");
         }
         if (ImGui.BeginPopup("spherereport"))
         {
             Options.VioletTitle("Report this sphere");
             ImGui.InputTextMultiline("##spreason", ref report, 500, new Vector2(420 * S, 80 * S));
-            if (ImGui.Button("Send report") && report.Trim().Length >= 3)
+            if (Options.Btn("Send report") && report.Trim().Length >= 3)
             {
                 var why = report.Trim();
                 Plugin.Session.Act(api => api.ReportSphere(s, why), null, "Report sent. Thank you.");

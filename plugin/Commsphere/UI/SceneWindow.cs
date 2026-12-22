@@ -49,7 +49,7 @@ public sealed class SceneWindow : Window
             ImGui.SetNextItemWidth(w - 90 * S);
             ImGui.InputTextWithHint("##scenetitle", "Smugglers at the Goblet...", ref title, 60);
             ImGui.SameLine();
-            if (ImGui.Button("Start")) { Scenes.Start(title.Trim() == "" ? "A scene" : title.Trim(), cfg.SceneListed); title = ""; }
+            if (Options.Btn("Start")) { Scenes.Start(title.Trim() == "" ? "A scene" : title.Trim(), cfg.SceneListed); title = ""; }
             var listed = cfg.SceneListed;
             if (ImGui.Checkbox("Anyone on your data centre can find it under Tonight", ref listed)) { cfg.SceneListed = listed; cfg.Save(); }
             ImGui.Dummy(new Vector2(1, 10 * S));
@@ -61,7 +61,7 @@ public sealed class SceneWindow : Window
                 ImGui.SameLine();
                 ImGui.TextColored(Soft, $"by {h.Owner}  \u00B7  {h.Count} in it");
                 ImGui.SameLine(w - 60 * S);
-                if (ImGui.SmallButton($"Join##{h.Id}")) Scenes.Act("join", h.Id);
+                if (Options.SmallBtn($"Join##{h.Id}")) Scenes.Act("join", h.Id);
             }
             if (Scenes.Note != "") ImGui.TextColored(Orange, Scenes.Note);
             Options.PopFieldStyle();
@@ -87,10 +87,10 @@ public sealed class SceneWindow : Window
         ImGui.SetNextItemWidth(w - 200 * S);
         ImGui.InputTextWithHint("##rolllabel", "What for (Stealth, Strength...)", ref label, 40);
         ImGui.SameLine();
-        if (ImGui.Button("Roll")) RollCommand.Do($"{dice} {label}".Trim());
+        if (Options.Btn("Roll")) RollCommand.Do($"{dice} {label}".Trim());
         foreach (var q in new[] { "1d20", "1d100", "2d6", "1d6" })
         {
-            if (ImGui.SmallButton(q)) RollCommand.Do($"{q} {label}");
+            if (Options.SmallBtn(q)) RollCommand.Do($"{q} {label}");
             ImGui.SameLine();
         }
         ImGui.NewLine();
@@ -100,7 +100,7 @@ public sealed class SceneWindow : Window
         {
             var text = $"{stats[i].Name} {stats[i].Shown}";
             if (i > 0 && ImGui.GetItemRectMax().X + Measure(text).X + 30 * S < ImGui.GetWindowPos().X + w) ImGui.SameLine();
-            if (ImGui.SmallButton($"{text}##st{i}")) RollCommand.Do(stats[i].Name);
+            if (Options.SmallBtn($"{text}##st{i}")) RollCommand.Do(stats[i].Name);
         }
 
         ImGui.Dummy(new Vector2(1, 6 * S));
@@ -128,16 +128,16 @@ public sealed class SceneWindow : Window
 
         var log = cfg.SceneLog;
         if (ImGui.Checkbox("Keep a log of this scene (on this PC only)", ref log)) { cfg.SceneLog = log; cfg.Save(); }
-        if (ImGui.Button("Open logs folder"))
+        if (Options.Btn("Open logs folder"))
         {
             try { Directory.CreateDirectory(Scenes.LogFolder); Dalamud.Utility.Util.OpenLink(Scenes.LogFolder); } catch { /* no explorer */ }
         }
         ImGui.SameLine();
-        if (ImGui.Button("Leave")) Scenes.Act("leave", cur.Id);
+        if (Options.Btn("Leave")) Scenes.Act("leave", cur.Id);
         if (cur.Owner == c.Name)
         {
             ImGui.SameLine();
-            if (ImGui.Button("End scene")) Scenes.Act("end", cur.Id);
+            if (Options.Btn("End scene")) Scenes.Act("end", cur.Id);
         }
         Options.PopFieldStyle();
     }
@@ -189,7 +189,7 @@ public sealed class ItemViewWindow : Window
         if (d != "") ImGui.TextColored(White, Workshop.Fill(d));
         if (item.Data.Value != "") ImGui.TextColored(Gold, "Value: " + item.Data.Value);
         ImGui.PopTextWrapPos();
-        if (item.Shared && Plugin.Session.Current is { } c && ImGui.Button("Take a copy"))
+        if (item.Shared && Plugin.Session.Current is { } c && Options.Btn("Take a copy"))
         {
             var (id, cid) = (item.Id, c.Id);
             Plugin.Session.Act(api => api.ImportItem(id, cid), _ => Workshop.Load(), "It's in your bag.");

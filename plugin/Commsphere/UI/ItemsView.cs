@@ -108,7 +108,7 @@ public sealed partial class MainWindow
                 Options.VioletTitle($"Report {it.Name}");
                 ImGui.TextColored(White, $"Made by {it.Maker} @ {it.MakerWorld}. For things that break the rules, not things you just don't like.");
                 ImGui.InputTextMultiline("##itemreason", ref reportText, 500, new Vector2(460 * S, 90 * S));
-                if (ImGui.Button("Send report") && reportText.Trim().Length >= 3)
+                if (Options.Btn("Send report") && reportText.Trim().Length >= 3)
                 {
                     var (n, w, id, r) = (it.Maker, it.MakerWorld, it.Id, reportText);
                     Ses.Act(api => api.ReportThing(n, w, id, null, r), null, "Report sent. Thank you.");
@@ -667,7 +667,7 @@ public sealed partial class MainWindow
                 name = at[0].Trim();
                 world = at.Length > 1 ? at[1].Trim() : Plugin.Ot.LocalPlayer?.HomeWorld.Value.Name.ExtractText() ?? "";
             }
-            if (ImGui.Button("Give") && name != "")
+            if (Options.Btn("Give") && name != "")
             {
                 var (n, w, cnt, msg, id) = (name, world, Math.Clamp(giveCount, 1, e.Count), giveMsg, e.Id);
                 var delay = e.Item.IsDoc ? DelayMinutes[Math.Clamp(giveDelay, 0, DelayMinutes.Length - 1)] : 0;
@@ -677,7 +677,7 @@ public sealed partial class MainWindow
                 ImGui.CloseCurrentPopup();
             }
             ImGui.SameLine();
-            if (ImGui.Button("Cancel")) ImGui.CloseCurrentPopup();
+            if (Options.Btn("Cancel")) ImGui.CloseCurrentPopup();
             ImGui.EndPopup();
         }
         Options.PopFieldStyle();
@@ -698,7 +698,7 @@ public sealed partial class MainWindow
                 ImGui.TextColored(Soft, "Only on this copy. It goes with it if you give it away.");
                 ImGui.SetNextItemWidth(420 * S);
                 ImGui.InputText("##notetext", ref noteText, 200);
-                if (ImGui.Button("Save"))
+                if (Options.Btn("Save"))
                 {
                     var (id, t) = (e.Id, noteText);
                     Ses.Act(api => api.SetNote(id, t), _ => Workshop.Load(), "Note saved.");
@@ -725,7 +725,7 @@ public sealed partial class MainWindow
             else if (near.Count == 0)
             {
                 ImGui.TextColored(Soft, "No stash you can use within reach.");
-                if (ImGui.Button("Place a new stash here...")) { ImGui.CloseCurrentPopup(); OpenPlaceStash(); }
+                if (Options.Btn("Place a new stash here...")) { ImGui.CloseCurrentPopup(); OpenPlaceStash(); }
             }
             else
             {
@@ -844,14 +844,14 @@ public sealed partial class MainWindow
             ImGui.Checkbox("Hide it from Scan (people find it only by walking up to it)", ref stashHidden);
             ImGui.Checkbox("Only I can put things in", ref stashLocked);
             ImGui.TextColored(Soft, "Anyone with Commsphere standing within 15 yalms can open it and take what's inside.");
-            if (here != null && Ses.Current is { } c && ImGui.Button("Place it"))
+            if (here != null && Ses.Current is { } c && Options.Btn("Place it"))
             {
                 var (cid, n, i, h, l, p) = (c.Id, stashName.Trim() == "" ? "Stash" : stashName.Trim(), stashIcon, stashHidden, stashLocked, here.Value);
                 Ses.Act(api => api.PlaceStash(cid, n, i, h, l, p), _ => { Workshop.LookAround(true); Workshop.LoadMyStashes(); }, $"{n} placed. Put things in it from your bag.");
                 ImGui.CloseCurrentPopup();
             }
             ImGui.SameLine();
-            if (ImGui.Button("Cancel")) ImGui.CloseCurrentPopup();
+            if (Options.Btn("Cancel")) ImGui.CloseCurrentPopup();
             ImGui.EndPopup();
         }
         Options.PopFieldStyle();
@@ -1069,7 +1069,7 @@ public sealed partial class MainWindow
                 ImGui.SetNextItemWidth(260 * S);
                 ImGui.InputTextWithHint("##importcode", "IT-...", ref importCode, 40);
                 ImGui.SameLine();
-                if (ImGui.Button("Import") && Ses.Current is { } c && importCode.Trim() != "")
+                if (Options.Btn("Import") && Ses.Current is { } c && importCode.Trim() != "")
                 {
                     var (code, cid) = (importCode.Trim(), c.Id);
                     Ses.Act(api => api.ImportItem(code, cid), _ => { importCode = ""; Workshop.Load(); }, "Imported into your bag.");
@@ -1132,7 +1132,7 @@ public sealed partial class MainWindow
                     var an = ab.Name; ImGui.SetNextItemWidth(o.ValueW - 90 * S);
                     if (ImGui.InputTextWithHint("##abn", "Piercing, Strength +5%, First Strike...", ref an, 40)) ab.Name = an;
                     ImGui.SameLine();
-                    var gone = ImGui.SmallButton("Remove");
+                    var gone = Options.SmallBtn("Remove");
                     var at = ab.Text; ImGui.SetCursorScreenPos(new Vector2(o.ValueX, ImGui.GetCursorScreenPos().Y)); ImGui.SetNextItemWidth(o.ValueW);
                     if (ImGui.InputTextWithHint("##abt", "What it does", ref at, 160)) ab.Text = at;
                     o.Finish();
@@ -1142,7 +1142,7 @@ public sealed partial class MainWindow
                 if (d.Abilities.Count < MaxAbilities)
                 {
                     ImGui.SetCursorScreenPos(new Vector2(o.ValueX, o.Y));
-                    if (ImGui.Button("+ Ability")) d.Abilities.Add(new ItemAbility());
+                    if (Options.Btn("+ Ability")) d.Abilities.Add(new ItemAbility());
                     o.Y = ImGui.GetCursorScreenPos().Y + 10 * S;
                 }
 
@@ -1223,7 +1223,7 @@ public sealed partial class MainWindow
             if (Options.Dropdown("##ri", "Ingredient", ref sel, names, 240 * S)) r.Item = mine[sel].Id;
             if (r.Item == "") r.Item = mine[sel].Id;
             ImGui.SameLine();
-            var remove = ImGui.SmallButton("Remove");
+            var remove = Options.SmallBtn("Remove");
             o.Finish();
             ImGui.PopID();
             if (remove) { d.Recipe.RemoveAt(i); break; }
@@ -1231,7 +1231,7 @@ public sealed partial class MainWindow
         if (d.Recipe.Count < 6)
         {
             ImGui.SetCursorScreenPos(new Vector2(o.ValueX, o.Y));
-            if (ImGui.Button("+ Ingredient")) d.Recipe.Add(new Ingredient { Item = mine[0].Id, Count = 1 });
+            if (Options.Btn("+ Ingredient")) d.Recipe.Add(new Ingredient { Item = mine[0].Id, Count = 1 });
             o.Y = ImGui.GetCursorScreenPos().Y + 10 * S;
         }
     }
@@ -1272,9 +1272,9 @@ public sealed partial class MainWindow
         ImGui.SameLine();
         if (ImGui.ArrowButton("##pgnext", ImGuiDir.Right) && wsPage < d.Pages.Count - 1) wsPage++;
         ImGui.SameLine();
-        if (d.Pages.Count < 30 && ImGui.Button("Add page")) { d.Pages.Insert(wsPage + 1, ""); wsPage++; }
+        if (d.Pages.Count < 30 && Options.Btn("Add page")) { d.Pages.Insert(wsPage + 1, ""); wsPage++; }
         ImGui.SameLine();
-        if (d.Pages.Count > 1 && ImGui.Button("Remove page")) { d.Pages.RemoveAt(wsPage); wsPage = Math.Max(0, wsPage - 1); }
+        if (d.Pages.Count > 1 && Options.Btn("Remove page")) { d.Pages.RemoveAt(wsPage); wsPage = Math.Max(0, wsPage - 1); }
         o.Finish();
         o.Begin("Text", "{h1}Title{/h1}, {h2}Heading{/h2}, {col:FFC83A}colour{/col}, {icon:60001:24} work here like on About pages. {me} becomes the reader's name.");
         var t = d.Pages[wsPage];
@@ -1308,9 +1308,9 @@ public sealed partial class MainWindow
         var names = d.Steps.Select((s, i) => $"{i + 1}. {(s.Title == "" ? "(untitled)" : s.Title)}").ToArray();
         Options.Dropdown("##wsstep", "Step", ref wsStep, names, Math.Min(o.ValueW, 320 * S));
         ImGui.SameLine();
-        if (d.Steps.Count < 30 && ImGui.Button("Add step")) { d.Steps.Insert(wsStep + 1, new QuestStep { Title = "Next step" }); wsStep++; }
+        if (d.Steps.Count < 30 && Options.Btn("Add step")) { d.Steps.Insert(wsStep + 1, new QuestStep { Title = "Next step" }); wsStep++; }
         ImGui.SameLine();
-        if (d.Steps.Count > 1 && ImGui.Button("Remove step")) { d.Steps.RemoveAt(wsStep); wsStep = Math.Max(0, wsStep - 1); }
+        if (d.Steps.Count > 1 && Options.Btn("Remove step")) { d.Steps.RemoveAt(wsStep); wsStep = Math.Max(0, wsStep - 1); }
         o.Finish();
         var st = d.Steps[wsStep];
         var ti = st.Title; o.TextField("Title", ref ti, 80, "The objective, e.g. \"Speak to the innkeeper\"."); st.Title = ti;
@@ -1333,7 +1333,7 @@ public sealed partial class MainWindow
                 o.Begin("The place", "");
                 ImGui.TextColored(st.Goal.Territory > 0 ? White : Soft, st.Goal.Territory > 0 ? $"{st.Goal.Zone}{(st.Goal.Ward > 0 ? $", Ward {st.Goal.Ward}" : "")} ({st.Goal.X:0}, {st.Goal.Z:0})" : "Not set yet");
                 ImGui.SameLine();
-                if (ImGui.SmallButton("Use where I'm standing") && RpMap.Where() is { } wh)
+                if (Options.SmallBtn("Use where I'm standing") && RpMap.Where() is { } wh)
                 {
                     st.Goal.Territory = wh.Territory; st.Goal.Ward = wh.Ward; st.Goal.Zone = wh.Zone; st.Goal.X = wh.Pos.X; st.Goal.Z = wh.Pos.Z;
                 }
@@ -1370,9 +1370,9 @@ public sealed partial class MainWindow
             ImGui.SetNextItemWidth(160 * S);
             ImGui.InputTextWithHint("##sp", "Who speaks", ref sp, 40); ln.Speaker = sp;
             ImGui.SameLine();
-            if (ImGui.SmallButton("Up") && li > 0) { (st.Dialogue[li - 1], st.Dialogue[li]) = (st.Dialogue[li], st.Dialogue[li - 1]); }
+            if (Options.SmallBtn("Up") && li > 0) { (st.Dialogue[li - 1], st.Dialogue[li]) = (st.Dialogue[li], st.Dialogue[li - 1]); }
             ImGui.SameLine();
-            if (ImGui.SmallButton("Remove")) { st.Dialogue.RemoveAt(li); ImGui.PopID(); o.Finish(); break; }
+            if (Options.SmallBtn("Remove")) { st.Dialogue.RemoveAt(li); ImGui.PopID(); o.Finish(); break; }
             o.Finish();
             ImGui.SetCursorScreenPos(new Vector2(o.ValueX, o.Y - 6 * S));
             var lt = ln.Text;
@@ -1394,7 +1394,7 @@ public sealed partial class MainWindow
                 Options.Dropdown("##cg", "Then", ref gi, gotoNames, 240 * S);
                 ch.Goto = gi < 3 ? -(gi + 1) : gi - 3;
                 ImGui.SameLine();
-                var remove = ImGui.SmallButton("x");
+                var remove = Options.SmallBtn("x");
                 o.Y = ImGui.GetCursorScreenPos().Y + 2 * S;
                 ImGui.PopID();
                 if (remove) { ln.Choices.RemoveAt(ci); break; }
@@ -1402,7 +1402,7 @@ public sealed partial class MainWindow
             if (ln.Choices.Count < 4)
             {
                 ImGui.SetCursorScreenPos(new Vector2(o.ValueX + 20 * S, o.Y));
-                if (ImGui.SmallButton("+ Answer")) ln.Choices.Add(new DlgChoice { Text = "", Goto = -1 });
+                if (Options.SmallBtn("+ Answer")) ln.Choices.Add(new DlgChoice { Text = "", Goto = -1 });
                 o.Y = ImGui.GetCursorScreenPos().Y + 10 * S;
             }
             ImGui.PopID();
@@ -1410,7 +1410,7 @@ public sealed partial class MainWindow
         if (st.Dialogue.Count < 40)
         {
             ImGui.SetCursorScreenPos(new Vector2(o.ValueX, o.Y));
-            if (ImGui.Button("+ Line")) st.Dialogue.Add(new DlgLine { Speaker = st.Dialogue.LastOrDefault()?.Speaker ?? "" });
+            if (Options.Btn("+ Line")) st.Dialogue.Add(new DlgLine { Speaker = st.Dialogue.LastOrDefault()?.Speaker ?? "" });
             o.Y = ImGui.GetCursorScreenPos().Y + 10 * S;
         }
     }

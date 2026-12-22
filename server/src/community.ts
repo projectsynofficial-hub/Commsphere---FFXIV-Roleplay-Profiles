@@ -2,7 +2,7 @@
  * Community features: scenes (with server-rolled dice), thank-you notes, team banks, event pins on the
  * map, crafting, and the public web page for a profile (with a preview card for Discord).
  */
-import {
+import { ONLINE_MS, isOn,
   Env, HttpError, json, now, randomToken, nameKey, body, str, auth, limit, HOUR, ownCharacter, optionalAuth, throttle, liveAuras,
 } from "./core";
 import { SCENE_IDLE_MS, SCENE_MAX_MS, bondsWaiting, closeScene } from "./story";
@@ -80,7 +80,14 @@ async function leaveOthers(env: Env, cid: unknown, except: string) {
 /** The scene a character is in, the open ones around them, and that they're playing right now. */
 export async function scenesFor(env: Env, c: Obj, q: { world?: unknown; territory?: unknown; ward?: unknown; since?: unknown }) {
   // the plugin asks this every minute while you play, so it's also how "playing now" is known
-  if (Number(c.seen ?? 0) < now() - 5 * 60_000) await env.DB.prepare("UPDATE characters SET seen = ? WHERE id = ?").bind(now(), c.id).run();
+  if (Number(c.seen ?? 0) < now() - 5 * 60_000) {
+    // one player, one character at a time: whoever they were on before has logged out
+    const gone = now() - ONLINE_MS;
+    await env.DB.batch([
+      env.DB.prepare("UPDATE characters SET seen = ? WHERE id = ?").bind(now(), c.id),
+      env.DB.prepare("UPDATE characters SET seen = ? WHERE account_id = ? AND id <> ? AND seen > ?").bind(gone, c.account_id, c.id, gone),
+    ]);
+  }
   const mine = await env.DB.prepare(
     `SELECT s.*, ch.name AS owner_name, ch.world AS owner_world FROM scene_members m JOIN scenes s ON s.id = m.scene_id AND s.open = 1
      JOIN characters ch ON ch.id = s.character_id WHERE m.character_id = ? AND s.updated > ? LIMIT 1`)
@@ -332,11 +339,12 @@ export async function communityRoutes(req: Request, env: Env, m: string, path: s
     const display = `${c.first ?? ""} ${c.last ?? ""}`.trim() || String(ch?.name ?? name);
     const title = String(c.title ?? "");
     const pic = ch?.picture && !ch.picture_hidden ? `${base}/img/${ch.picture}` : String(ch?.portrait ?? "");
-    const ic = ch?.ic === 1;
+    const on = isOn(ch?.seen);
+    const ic = ch?.ic === 1 && on;
     const facts = [["Race", c.race], ["Job", c.job], ["Age", c.age], ["Pronouns", c.pronouns], ["Height", c.height], ["Residence", c.residence]]
       .filter(([, v]) => String(v ?? "").trim() !== "");
     const blurb = adult ? "This profile is marked 18+. Open it in game with Commsphere." : aboutText(about).replace(/\{[^}]*\}/g, "").slice(0, 900);
-    const desc = ch ? `${title ? title + " \u00B7 " : ""}${ic ? "In Character" : "Out of Character"}${ch.currently ? " \u00B7 " + String(ch.currently).slice(0, 120) : ""}` : "Not on the Commsphere RP Network.";
+    const desc = ch ? `${title ? title + " \u00B7 " : ""}${ic ? "In Character" : on ? "Out of Character" : "Offline"}${ch.currently ? " \u00B7 " + String(ch.currently).slice(0, 120) : ""}` : "Not on the Commsphere RP Network.";
     const color = typeof c.nameColor === "string" && /^#?[0-9a-fA-F]{6}$/.test(c.nameColor) ? "#" + String(c.nameColor).replace("#", "") : "#ffc23a";
     const auras = ch ? liveAuras(ch.auras) : [];
     // the picture's frame and background, as near as a web page needs
@@ -366,7 +374,7 @@ body{margin:0;font-family:"Exo 2",system-ui,sans-serif;background:linear-gradien
 .aura{display:inline-block;border:1px solid #5fe0c8;color:#5fe0c8;padding:2px 10px;margin:8px 6px 0 0;font-size:14px}
 .foot{margin-top:24px;color:#a9d8ee;font-size:13px}a{color:#8fe6ff}
 </style></head><body><div class="wrap">
-${ch ? `<div class="bar"><div><div class="name">${esc(display)}</div><div class="sub">${title ? esc(title) + " \u00B7 " : ""}${esc(ch.name)} @ ${esc(ch.world)}</div></div><div class="badge">${ic ? "IC" : "OOC"}</div></div>
+${ch ? `<div class="bar"><div><div class="name">${esc(display)}</div><div class="sub">${title ? esc(title) + " \u00B7 " : ""}${esc(ch.name)} @ ${esc(ch.world)}</div></div><div class="badge"${on ? "" : ' style="font-size:12px"'}>${ic ? "IC" : on ? "OOC" : "Offline"}</div></div>
 ${ch.currently ? `<p class="sub" style="margin:10px 2px">Currently: <span style="color:#fff">${esc(ch.currently)}</span></p>` : ""}
 ${auras.map((a) => `<span class="aura">${esc(a.name)}</span>`).join("")}
 <div class="row">${pic && !adult ? `<img class="pic" src="${esc(pic)}" alt="">` : ""}<div class="facts">${facts.map(([k, v]) => `<div class="f"><b>${esc(k)}</b><span>${esc(v)}</span></div>`).join("")}</div></div>

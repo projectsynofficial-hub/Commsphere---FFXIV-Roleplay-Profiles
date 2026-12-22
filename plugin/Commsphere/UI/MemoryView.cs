@@ -203,7 +203,7 @@ public sealed partial class MainWindow
         Options.VioletTitle($"Thank {p.Display}");
         ImGui.TextColored(Soft, "Only they see it, unless they choose to show it on their profile.");
         ImGui.InputTextMultiline("##memthanks", ref thankText, 300, new Vector2(460 * S, 80 * S));
-        if (ImGui.Button("Send") && Ses.Current is { } c && thankText.Trim().Length >= 2)
+        if (Options.Btn("Send") && Ses.Current is { } c && thankText.Trim().Length >= 2)
         {
             var t = thankText.Trim();
             Ses.Act(api => api.Thank(c.Id, p.Name, p.World, t), _ => p.Thanked = true, "Sent. That'll make their day.");

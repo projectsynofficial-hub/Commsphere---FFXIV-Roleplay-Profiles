@@ -97,7 +97,7 @@ public sealed class Options
         ImGui.PushStyleColor(ImGuiCol.SliderGrab, Orange);
         ImGui.PushStyleColor(ImGuiCol.SliderGrabActive, Gold);
         ImGui.PushStyleColor(ImGuiCol.CheckMark, Gold);
-        ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.36f, 0.2f, 0.85f, 0.85f));
+        ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.31f, 0.15f, 0.78f, 0.93f));
         ImGui.PushStyleColor(ImGuiCol.ButtonHovered, new Vector4(0.45f, 0.3f, 0.95f, 1f));
         ImGui.PushStyleColor(ImGuiCol.ButtonActive, new Vector4(0.95f, 0.6f, 0.2f, 1f));
         ImGui.PushStyleColor(ImGuiCol.PopupBg, new Vector4(0.30f, 0.15f, 0.78f, 0.96f));
@@ -108,13 +108,14 @@ public sealed class Options
         ImGui.PushStyleColor(ImGuiCol.ScrollbarBg, new Vector4(0, 0, 0, 0));
         ImGui.PushStyleColor(ImGuiCol.ScrollbarGrab, new Vector4(0.55f, 0.9f, 1f, 0.5f));
         ImGui.PushStyleColor(ImGuiCol.ChildBg, new Vector4(0, 0, 0, 0));
-        ImGui.PushStyleVar(ImGuiStyleVar.FrameRounding, 3f);
+        ImGui.PushStyleVar(ImGuiStyleVar.FrameRounding, 0f);    // square, like the game's windows
+        ImGui.PushStyleVar(ImGuiStyleVar.PopupRounding, 0f);
         ImGui.PushStyleVar(ImGuiStyleVar.PopupBorderSize, 1f);
     }
 
     public static void PopFieldStyle()
     {
-        ImGui.PopStyleVar(2);
+        ImGui.PopStyleVar(3);
         ImGui.PopStyleColor(19);
     }
 
@@ -233,20 +234,20 @@ public sealed class Options
         ImGui.Dummy(new Vector2(90 * S, 22 * S));
         ImGui.SameLine();
         ImGui.TextColored(new Vector4(0.75f, 0.86f, 0.95f, 0.85f), "before / after");
-        if (ImGui.Button("Use this colour"))
+        if (Btn("Use this colour"))
         {
             hex = draft;
             Sfx.Request(Sfx.Kind.Move);
             ImGui.CloseCurrentPopup();
         }
         ImGui.SameLine();
-        if (ImGui.Button("Cancel"))
+        if (Btn("Cancel"))
         {
             Sfx.Request(Sfx.Kind.Back);
             ImGui.CloseCurrentPopup();
         }
         ImGui.SameLine();
-        if (ImGui.Button("Default"))
+        if (Btn("Default"))
         {
             hex = "";
             ImGui.CloseCurrentPopup();
@@ -297,13 +298,54 @@ public sealed class Options
         ImGui.Separator();
     }
 
-    /// <summary>A value that opens a Blitzball violet list when clicked.</summary>
+    /// <summary>A button that sits in a line with other things, looking like Plate does: violet, square, gold words.</summary>
+    public static bool Btn(string label, Vector2 size = default) => Dressed(() => ImGui.Button(label, size));
+
+    /// <summary>The same, no taller than the text beside it.</summary>
+    public static bool SmallBtn(string label) => Dressed(() => ImGui.SmallButton(label));
+
+    private static bool Dressed(Func<bool> button)
+    {
+        var dl = DL;
+        dl.ChannelsSplit(2);
+        dl.ChannelsSetCurrent(1);
+        ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0, 0, 0, 0));
+        ImGui.PushStyleColor(ImGuiCol.ButtonHovered, new Vector4(0, 0, 0, 0));
+        ImGui.PushStyleColor(ImGuiCol.ButtonActive, new Vector4(0.95f, 0.6f, 0.2f, 0.5f));
+        ImGui.PushStyleColor(ImGuiCol.Text, Gold);
+        var clicked = button();
+        ImGui.PopStyleColor(4);
+        dl.ChannelsSetCurrent(0);
+        var (a, b) = (ImGui.GetItemRectMin(), ImGui.GetItemRectMax());
+        VioletBox(a, b);
+        if (ImGui.IsItemHovered()) dl.AddRect(a, b, U(Gold), 0, ImDrawFlags.None, 1.5f);
+        dl.ChannelsMerge();
+        return clicked;
+    }
+
+    /// <summary>A value that opens a Blitzball violet list when clicked. The value is a plain field, like the ones you
+    /// type in: in the game only the window that opens is violet.</summary>
     public static bool Dropdown(string id, string title, ref int value, string[] options, float width)
     {
         var changed = false;
         var preview = value >= 0 && value < options.Length ? options[value] : options[0];
+        var room = width - 34 * S;
+        if (ImGui.CalcTextSize(preview).X > room)
+        {
+            while (preview.Length > 1 && ImGui.CalcTextSize(preview + "...").X > room) preview = preview[..^1];
+            preview += "...";
+        }
+        ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.02f, 0.10f, 0.25f, 0.45f));
+        ImGui.PushStyleColor(ImGuiCol.ButtonHovered, new Vector4(0.25f, 0.55f, 1f, 0.30f));
+        ImGui.PushStyleColor(ImGuiCol.ButtonActive, new Vector4(0.25f, 0.55f, 1f, 0.45f));
+        ImGui.PushStyleVar(ImGuiStyleVar.ButtonTextAlign, new Vector2(0f, 0.5f));
         if (ImGui.Button($"{preview}{id}", new Vector2(width, 0)))
             ImGui.OpenPopup($"dd{id}");
+        ImGui.PopStyleVar();
+        ImGui.PopStyleColor(3);
+        var (fa, fb) = (ImGui.GetItemRectMin(), ImGui.GetItemRectMax());
+        var tip = new Vector2(fb.X - 15 * S, (fa.Y + fb.Y) / 2 + 3 * S);
+        DL.AddTriangleFilled(tip, tip + new Vector2(-5.5f * S, -7 * S), tip + new Vector2(5.5f * S, -7 * S), U(Gold));
         if (ImGui.BeginPopup($"dd{id}"))
         {
             VioletTitle(title);

@@ -427,15 +427,15 @@ public sealed partial class MainWindow
             ImGui.TextColored(Soft, "What your character is up to, or a hook for people to walk up to.");
             ImGui.SetNextItemWidth(480 * S);
             var enter = ImGui.InputTextWithHint("##curedit", "Tending the bar at the Goblet...", ref currentlyEdit, 200, ImGuiInputTextFlags.EnterReturnsTrue);
-            if (ImGui.Button("Save") || enter)
+            if (Options.Btn("Save") || enter)
             {
                 Ses.SaveStatus(c, c.Status.Ic, c.Status.Pstatus, currentlyEdit.Trim(), c.Status.Ooc);
                 ImGui.CloseCurrentPopup();
             }
             ImGui.SameLine();
-            if (ImGui.Button("Clear")) { Ses.SaveStatus(c, c.Status.Ic, c.Status.Pstatus, "", c.Status.Ooc); ImGui.CloseCurrentPopup(); }
+            if (Options.Btn("Clear")) { Ses.SaveStatus(c, c.Status.Ic, c.Status.Pstatus, "", c.Status.Ooc); ImGui.CloseCurrentPopup(); }
             ImGui.SameLine();
-            if (ImGui.Button("More (OOC note, mode)...")) { Page = Page.Broadcast; ImGui.CloseCurrentPopup(); }
+            if (Options.Btn("More (OOC note, mode)...")) { Page = Page.Broadcast; ImGui.CloseCurrentPopup(); }
             ImGui.EndPopup();
         }
         Options.PopFieldStyle();
@@ -527,7 +527,7 @@ public sealed partial class MainWindow
             ImGui.SetNextItemWidth(300 * S);
             var enter = ImGui.InputTextWithHint("##auraname", "Something else...", ref auraName, 32, ImGuiInputTextFlags.EnterReturnsTrue);
             ImGui.SameLine();
-            if (ImGui.Button("Add") || enter) PutCondition(auraName);
+            if (Options.Btn("Add") || enter) PutCondition(auraName);
             ImGui.EndPopup();
         }
         else if (auraShown && !ImGui.IsPopupOpen("aurapop"))

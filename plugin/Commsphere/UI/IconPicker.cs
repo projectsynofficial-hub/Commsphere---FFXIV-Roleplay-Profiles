@@ -171,7 +171,7 @@ public static class IconPicker
                 ImGui.TextColored(Soft, "Nothing by that name. Try another word.");
         }
         ImGui.EndChild();
-        if (ImGui.Button("No icon"))
+        if (Options.Btn("No icon"))
         {
             icon = 0;
             picked = true;
@@ -180,7 +180,7 @@ public static class IconPicker
         if (allowUpload)
         {
             ImGui.SameLine();
-            if (ImGui.Button("Upload my own..."))
+            if (Options.Btn("Upload my own..."))
             {
                 UploadWanted = true;
                 ImGui.CloseCurrentPopup();

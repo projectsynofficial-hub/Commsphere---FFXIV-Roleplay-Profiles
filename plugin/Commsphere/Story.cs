@@ -395,6 +395,19 @@ public static class Story
         bondsWaiting = n;
     }
 
+    private static int groupInvites, groupAsks;
+
+    /// <summary>Also from the check-in: says it once in chat when a group invites you, or someone asks to join yours.</summary>
+    public static void GroupNews(int invites, int asks)
+    {
+        if (invites > groupInvites) Plugin.Chat.Print("[Commsphere] A group has invited your character. Directory, FCs.");
+        if (asks > groupAsks) Plugin.Chat.Print("[Commsphere] Someone is asking to join your group. Directory, FCs.");
+        if (invites > groupInvites || asks > groupAsks) NewsFresh = true;
+        (groupInvites, groupAsks) = (invites, asks);
+    }
+
+    public static bool NewsFresh;                 // the FC list should look again
+
     // ---------- tonight ----------
 
     public static TonightData? Tonight;

@@ -241,6 +241,14 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        // and so does a Free Company's or a team's page
+        if (GroupOpen)
+        {
+            GroupScreen(min, max, top);
+            StatusLine(min, max);
+            return;
+        }
+
         // one menu, like the game's, on Home. Every other page has Back in the header, and HELP says where you are
         var home = Page == Page.Party && itemsFor == null && giveTo == null && bankFor == null;
         var wide = home || Page is Page.Items or Page.Workshop;
@@ -647,6 +655,7 @@ public sealed partial class MainWindow : Window
                 break;
             case Page.Directory when dirTab == 2:   // Free Companies
                 if (teamEdit != null) { if (!dry) teamEdit = null; return true; }
+                if (picTeam != null && picTeam == teamSel?.Id) { if (!dry) picTeam = null; return true; }
                 if (teamSel != null) { if (!dry) teamSel = null; return true; }
                 break;
             case Page.Directory:                    // Players, Nearby
@@ -861,7 +870,7 @@ public sealed partial class MainWindow : Window
             ImGui.TextColored(White, "Paste a code that starts with COMMSPHERE1:");
             ImGui.SetNextItemWidth(420 * S);
             ImGui.InputText("##importtext", ref importText, 60000);
-            if (ImGui.Button("Import"))
+            if (Options.Btn("Import"))
             {
                 Ses.Import(importText, made => selCard = made.Id);
                 importText = "";
@@ -1112,7 +1121,7 @@ public sealed partial class MainWindow : Window
         }
 
         var listH = FillList(top + 56 * S, pMax, 314 * S, 5);
-        ColumnHeader(lx, lw, top + 30 * S, "Name", "World", "IC");
+        ColumnHeader(lx, lw, top + 30 * S, "Name", "World", "Status");
         RowLine(lx, lx + lw, top + 50 * S);
         ImGui.SetCursorScreenPos(new Vector2(lx - 40 * S, top + 56 * S));
         Options.PushFieldStyle();
@@ -1128,7 +1137,7 @@ public sealed partial class MainWindow : Window
                     continue;
                 shown++;
                 var sel = viewing != null && Configuration.Key(viewing.Value.Name, viewing.Value.World) == k;
-                if (ListRow($"##net{k}", lx, lw, y, sel, Short(p.Display, 22), White, p.World, Soft, p.Ic == 1 ? "IC" : "-", p.Ic == 1 ? Green : Soft))
+                if (ListRow($"##net{k}", lx, lw, y, sel, Short(p.Display, 22), p.Online ? White : White with { W = 0.5f }, p.World, Soft, !p.Online ? "Offline" : p.Ic == 1 ? "IC" : "OOC", p.Ic == 1 ? Green : p.Online ? White : Soft))
                 {
                     viewing = (p.Name, p.World);
                     show = Show.About;
@@ -1144,7 +1153,7 @@ public sealed partial class MainWindow : Window
             if (netMore && !netLoading)
             {
                 ImGui.SetCursorScreenPos(new Vector2(lx + 14 * S, y + 6 * S));
-                if (ImGui.Button("Load more"))
+                if (Options.Btn("Load more"))
                     LoadDirectory(true);
                 y += 40 * S;
             }
@@ -1242,7 +1251,7 @@ public sealed partial class MainWindow : Window
             Options.VioletTitle($"Report {prof.Name}");
             ImGui.TextColored(White, "For profiles that break the rules (harassment, real-life info, illegal content),\nnot for profiles you just don't like. Moderators will see this.");
             ImGui.InputTextMultiline("##reason", ref reportText, 500, new Vector2(460 * S, 90 * S));
-            if (ImGui.Button("Send report"))
+            if (Options.Btn("Send report"))
             {
                 Ses.Report(prof.Name, prof.World, prof.Card?.Id, reportText);
                 reportText = "";
@@ -1514,12 +1523,12 @@ public sealed partial class MainWindow : Window
             var tx = t.Text; ImGui.SetNextItemWidth(300 * S);
             if (ImGui.InputTextWithHint("##t", "%p's rival", ref tx, 80)) { t.Text = tx; changed = true; }
             ImGui.SameLine();
-            if (ImGui.SmallButton("X")) { Cfg.ChannelTypes.RemoveAt(i); changed = true; ImGui.PopID(); break; }
+            if (Options.SmallBtn("X")) { Cfg.ChannelTypes.RemoveAt(i); changed = true; ImGui.PopID(); break; }
             ImGui.PopID();
             o.Y += 34 * S;
         }
         ImGui.SetCursorScreenPos(new Vector2(pMin.X + 40 * S, o.Y + 4 * S));
-        if (ImGui.Button("+ Add relationship")) { Cfg.ChannelTypes.Add(new ChannelType { Name = "New relationship" }); changed = true; }
+        if (Options.Btn("+ Add relationship")) { Cfg.ChannelTypes.Add(new ChannelType { Name = "New relationship" }); changed = true; }
         o.Y += 44 * S;
         if (changed) Cfg.Save();
     }

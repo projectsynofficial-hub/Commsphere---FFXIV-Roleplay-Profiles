@@ -250,6 +250,10 @@ public sealed class Session
     }, "Report sent. Thank you.");
 
     /// <summary>Runs a server call and hands its result back on the game's thread.</summary>
+    /// <summary>The same, with a message that depends on what came back.</summary>
+    public void Act<T>(Func<Api, Task<T>> call, Action<T> done, Func<T, string> success) =>
+        Act(call, r => { done(r); Note(success(r)); });
+
     public void Act<T>(Func<Api, Task<T>> call, Action<T>? done, string? success = null, int tries = 0)
     {
         if (Busy)
@@ -438,7 +442,7 @@ public sealed class ProfileCache
     }
 
     private static bool Same(PublicProfile p, VersionResult v) =>
-        p.Status.V == v.Status && (p.Card?.Id ?? "") == (v.Card ?? "") && (p.Card == null || p.Card.V.C == v.C && p.Card.V.A == v.A && p.Card.V.M == v.M);
+        p.Status.V == v.Status && (v.Online == null || v.Online == p.Status.Online) && (p.Card?.Id ?? "") == (v.Card ?? "") && (p.Card == null || p.Card.V.C == v.C && p.Card.V.A == v.A && p.Card.V.M == v.M);
 
     /// <summary>Returns what we have (may be null) and starts a fetch if it's missing or old.</summary>
     public PublicProfile? Get(string name, string world)

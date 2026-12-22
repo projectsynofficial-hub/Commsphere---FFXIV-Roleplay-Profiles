@@ -370,3 +370,12 @@ NEW IN 1.1.5 (plugin only, no server update)
 
 NEW IN 1.1.6 (plugin only, no server update)
   Party page: a click picks someone, so the menu stays on them while you move to it. A click on whoever is picked opens their profile. A right-click picks them too.
+
+NEW IN 1.1.7 (server update needed: npx wrangler deploy)
+  The Directory knows who is playing: online people first, everyone else is marked Offline. Swapping characters or logging out counts right away.
+  Free Company rosters, profiles and web pages do the same.
+  Drop-downs are plain fields like the text boxes, and every button matches + New FC. Only what opens is violet, like in Blitzball.
+  Every Free Company and Blitzball team has its own page: About, Members, Board and Blitzball.
+  The logo is the in-game FC crest (read from the Lodestone) unless you upload one. A banner is optional.
+  People get on the roster by asking to join or accepting an invite. Invite lists the members of your in-game FC who use Commsphere.
+  Your own ranks and a title for each member. Leads can invite, answer requests and set ranks; only the creator can edit the page.

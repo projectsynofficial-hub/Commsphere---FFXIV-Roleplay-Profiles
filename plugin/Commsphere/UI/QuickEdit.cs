@@ -72,7 +72,7 @@ public sealed partial class MainWindow
             }
             if (q.Fields.Count > 0)
             {
-                save |= ImGui.Button("Save");
+                save |= Options.Btn("Save");
                 if (save) { ImGui.CloseCurrentPopup(); q.Save?.Invoke(q.Fields); }
             }
             if (q.Picks.Count > 0)

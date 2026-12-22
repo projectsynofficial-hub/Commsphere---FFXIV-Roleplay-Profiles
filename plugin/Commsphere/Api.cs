@@ -131,8 +131,14 @@ public sealed partial class Api : IDisposable
     public Task<Team> CreateTeam(TeamDraft d) => Send<Team>(HttpMethod.Post, "/teams", d);
     public Task<Team> UpdateTeam(string id, TeamDraft d) => Send<Team>(HttpMethod.Put, $"/teams/{id}", d);
     public Task<JsonElement> DeleteTeam(string id) => Send<JsonElement>(HttpMethod.Delete, $"/teams/{id}");
-    public Task<Team> SetMember(string id, long characterId, string position, string role) =>
-        Send<Team>(HttpMethod.Put, $"/teams/{id}/members/{characterId}", new { position, role });
+    public Task<Team> SetMember(string id, long characterId, object change) => Send<Team>(HttpMethod.Put, $"/teams/{id}/members/{characterId}", change);
+    public Task<Team> UploadTeamPicture(string id, bool banner, byte[] image) => Send<Team>(HttpMethod.Post, $"/teams/{id}/picture?kind={(banner ? "banner" : "logo")}", image);
+    public Task<Team> RemoveTeamPicture(string id, bool banner) => Send<Team>(HttpMethod.Delete, $"/teams/{id}/picture?kind={(banner ? "banner" : "logo")}");
+    public Task<Team> ReadCrest(string id) => Send<Team>(HttpMethod.Post, $"/teams/{id}/crest");
+    public Task<Team> AskToJoin(string id, long characterId, string message) => Send<Team>(HttpMethod.Post, $"/teams/{id}/asks", new { characterId, message });
+    public Task<Team> InviteToTeam(string id, string name, string world) => Send<Team>(HttpMethod.Post, $"/teams/{id}/invites", new { name, world });
+    public Task<Team> AnswerAsk(string id, long characterId, bool accept) => Send<Team>(HttpMethod.Post, $"/teams/{id}/asks/{characterId}", new { accept });
+    public Task<Team> TakeBackAsk(string id, long characterId) => Send<Team>(HttpMethod.Delete, $"/teams/{id}/asks/{characterId}");
     public Task<Team> AddOwnCharacter(string id, long characterId) => Send<Team>(HttpMethod.Post, $"/teams/{id}/members/{characterId}");
     public Task<JsonElement> RemoveMember(string id, long characterId) => Send<JsonElement>(HttpMethod.Delete, $"/teams/{id}/members/{characterId}");
 

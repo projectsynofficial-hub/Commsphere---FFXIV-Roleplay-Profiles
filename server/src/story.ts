@@ -3,7 +3,7 @@
  * spheres (a moment left at a spot in the world for others to find), bonds between characters, Blitzball
  * matches between teams, and "Tonight" (what's going on across the data centre, for the Home page).
  */
-import {
+import { ONLINE_MS,
   Env, HttpError, json, now, randomToken, nameKey, body, str, auth, limit, HOUR, ownCharacter, throttle,
 } from "./core";
 import { dcOfWorld } from "./pf";
@@ -27,7 +27,6 @@ const MAX_SPHERES = 50;                      // per character
 const MAX_LINES = 24;
 const MAX_REPLIES = 150;
 const MAX_BONDS = 100;
-const ONLINE_MS = 12 * 60_000;               // seen this recently = playing now
 
 /** The first name / last name a character goes by, with their own name as the fallback. */
 const DISPLAY = `trim(coalesce(json_extract(cd.data_c, '$.first'), '') || ' ' || coalesce(json_extract(cd.data_c, '$.last'), ''))`;

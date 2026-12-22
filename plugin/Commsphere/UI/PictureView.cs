@@ -16,8 +16,13 @@ public sealed partial class MainWindow
     private const int PicW = 600, PicH = 800;
     private const int IconPx = 128;               // uploaded icons are square
     private bool picIcon;                         // cropping a card icon (square) rather than a picture
-    private float PicAspect => picIcon ? 1f : PortraitAspect;
-    private string PicKey => picIcon ? $"icon:{picCard}" : picCard != null ? $"card:{picCard}" : $"char:{picFor}";
+    private string? picTeam;                      // a group's page being given a logo or a banner
+    private bool picBanner;
+    private float picOwnAspect = 1f;              // a logo keeps its own shape
+    private const float BannerAspect = 6f;
+    private const int BannerW = 1500, BannerH = 250, LogoPx = 512;
+    private float PicAspect => picTeam != null ? (picBanner ? BannerAspect : picOwnAspect) : picIcon ? 1f : PortraitAspect;
+    private string PicKey => picTeam != null ? $"team:{picTeam}:{(picBanner ? "banner" : "logo")}" : picIcon ? $"icon:{picCard}" : picCard != null ? $"card:{picCard}" : $"char:{picFor}";
 
     private long? picFor;                        // character id being given a picture
     private string? picCard;                     // ...or a Sphere Card's own picture
@@ -33,6 +38,12 @@ public sealed partial class MainWindow
 
     private static string DefaultShotFolder =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "My Games", "FINAL FANTASY XIV - A Realm Reborn", "screenshots");
+
+    private void StartTeamPicture(Team t, bool banner)
+    {
+        StartPicture(null);
+        (picTeam, picBanner) = (t.Id, banner);
+    }
 
     private void StartCardPicture(Card card, bool icon = false, bool recrop = false)
     {
@@ -68,6 +79,7 @@ public sealed partial class MainWindow
         picFor = c?.Id;
         picCard = null;
         picIcon = false;
+        picTeam = null;
         picPath = null;
         picZoom = 1f;
         picLeft = 50;
@@ -100,7 +112,7 @@ public sealed partial class MainWindow
     private void PicturePanel(Vector2 pMin, Vector2 pMax)
     {
         var x = pMin.X + 26 * S;
-        using (Use(Blitz.Title)) Text(new Vector2(x, pMin.Y + 20 * S), picIcon ? "This profile's icon, from a picture" : picCard != null ? "This profile's picture, from a screenshot" : "Portrait from a screenshot", White);
+        using (Use(Blitz.Title)) Text(new Vector2(x, pMin.Y + 20 * S), picTeam != null ? (picBanner ? "Banner" : "Logo") : picIcon ? "This profile's icon, from a picture" : picCard != null ? "This profile's picture, from a screenshot" : "Portrait from a screenshot", White);
         VioletLine(x - 4 * S, pMax.X - 26 * S, pMin.Y + 60 * S);
 
         // folder
@@ -110,7 +122,7 @@ public sealed partial class MainWindow
         if (ImGui.InputTextWithHint("##picfolder", "Screenshot folder", ref picFolder, 400, ImGuiInputTextFlags.EnterReturnsTrue))
             ScanShots();
         ImGui.SameLine();
-        if (ImGui.Button("Look here"))
+        if (Options.Btn("Look here"))
         {
             Cfg.PictureFolder = picFolder.Trim() == DefaultShotFolder ? "" : picFolder.Trim();
             Cfg.Save();
@@ -154,7 +166,9 @@ public sealed partial class MainWindow
         {
             ImGui.SetCursorScreenPos(new Vector2(rx, listTop));
             WrapAt(rx + rw);
-            UText(White, picIcon
+            UText(White, picTeam != null
+                ? (picBanner ? "Pick a wide picture on the left, then place it. It runs across the top of the page." : "Pick a picture on the left. Any shape works, and see-through parts stay see-through.") + "\n\nTo use your own art, put the file in this folder (or point the box above at its folder). Keep it SFW: moderators can remove it."
+                : picIcon
                 ? "Pick a picture on the left, then crop a square for the icon. It shows small, so a face or a simple symbol works best.\n\n" +
                   "To use your own art, put the file in this folder (or point the box above at its folder). Keep it SFW: moderators can remove it."
                 : "Pick a screenshot on the left. GPose shots work best: frame your character, then crop here.\n\n" +
@@ -170,6 +184,7 @@ public sealed partial class MainWindow
             return;
         }
 
+        picOwnAspect = (float)tex.Width / tex.Height;
         // whole picture, crop area lit, the rest dimmed. It shrinks to fit the panel, whatever its shape;
         // the preview and controls sit in a column beside it, so nothing runs off the bottom.
         var sideW = 300 * S;
@@ -231,7 +246,7 @@ public sealed partial class MainWindow
 
         // beside it: the result, then the exact numbers, then the button
         var sx = rx + boxW + 24 * S;
-        var pw = picIcon ? 96 * S : 108 * S;
+        var pw = picTeam != null ? (picBanner ? 270 * S : 110 * S * Math.Min(1f, picOwnAspect)) : picIcon ? 96 * S : 108 * S;
         var ph = pw / PicAspect;
         var pp = new Vector2(sx + 4 * S, listTop + 4 * S);
         if (picIcon) DL.AddRectFilled(pp - new Vector2(4 * S), pp + new Vector2(pw, ph) + new Vector2(4 * S), U(0.8f, 0.85f, 0.95f, 1));
@@ -240,7 +255,7 @@ public sealed partial class MainWindow
         {
             ImGui.SetCursorScreenPos(new Vector2(pp.X + pw + 16 * S, pp.Y));
             WrapAt(sx + sideW);
-            UText(Soft, picIcon ? "Your icon. It shows small on profiles." : "How it will look on your profile.");
+            if (picTeam == null) UText(Soft, picIcon ? "Your icon. It shows small on profiles." : "How it will look on your profile.");
             ImGui.PopTextWrapPos();
         }
 
@@ -252,7 +267,7 @@ public sealed partial class MainWindow
         o.Int("Down", ref picTop, 0, 100, "");
 
         var by = o.Y + 10 * S;
-        if (!picUploading && Options.Plate(picIcon ? "Use as this profile's icon" : picCard != null ? "Use for this profile" : "Upload as my portrait", new Vector2(sx, by), Math.Min(sideW, 240 * S)))
+        if (!picUploading && Options.Plate(picTeam != null ? (picBanner ? "Use this banner" : "Use this logo") : picIcon ? "Use as this profile's icon" : picCard != null ? "Use for this profile" : "Upload as my portrait", new Vector2(sx, by), Math.Min(sideW, 240 * S)))
             UploadPicture(picPath);
         if (picUploading)
             using (Use(Small)) Text(new Vector2(sx, by + 8 * S), "Uploading...", Gold);
@@ -265,6 +280,7 @@ public sealed partial class MainWindow
         var charId = picFor;
         var cardId = picCard;
         var isIcon = picIcon;
+        var (teamId, isBanner) = (picTeam, picBanner);
         var aspect = PicAspect;
         var key = PicKey;
         void Remember() { Cfg.PictureSources[key] = new PictureSource { Path = path, Zoom = zoom, Left = left, Top = top }; Cfg.Save(); }
@@ -274,7 +290,8 @@ public sealed partial class MainWindow
             {
                 // crop and shrink with Windows' own image code (no extra libraries)
                 byte[] jpeg;
-                var (ow, oh) = isIcon ? (IconPx, IconPx) : (PicW, PicH);
+                var (ow, oh) = teamId != null ? (isBanner ? (BannerW, BannerH) : aspect >= 1 ? (LogoPx, Math.Max(1, (int)(LogoPx / aspect))) : (Math.Max(1, (int)(LogoPx * aspect)), LogoPx))
+                    : isIcon ? (IconPx, IconPx) : (PicW, PicH);
                 using (var src = new SD.Bitmap(path))
                 using (var dst = new SD.Bitmap(ow, oh))
                 {
@@ -302,7 +319,14 @@ public sealed partial class MainWindow
                 }
                 await Plugin.Framework.RunOnFrameworkThread(() =>
                 {
-                    if (cardId != null && isIcon)
+                    if (teamId != null)
+                        Ses.Act(api => api.UploadTeamPicture(teamId, isBanner, jpeg), r =>
+                        {
+                            Remember();
+                            picTeam = null;
+                            if (teamSel?.Id == r.Id) teamSel = r;
+                        }, isBanner ? "Banner up!" : "Logo up!");
+                    else if (cardId != null && isIcon)
                         Ses.Act(api => api.UploadCardIcon(cardId, jpeg), r =>
                         {
                             if (edit.Card?.Id == cardId && r.TryGetProperty("icon", out var ic)) edit.Card.Icon = ic.GetString() ?? "";

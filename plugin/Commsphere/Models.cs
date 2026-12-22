@@ -198,6 +198,7 @@ public class Status
     public string Picture { get; set; } = "";   // uploaded portrait, a path on the Commsphere server ("" = use the Lodestone one)
     public string Face { get; set; } = "";
     public bool Lfrp { get; set; }                       // looking for RP: open to walk-ups
+    public bool Online { get; set; } = true;             // playing right now
     public List<Aura> Auras { get; set; } = [];          // conditions right now: Injured, Drunk, Soaked...
 }
 
@@ -235,6 +236,7 @@ public class MyCharacter
 /// <summary>One row of the network Directory.</summary>
 public class DirectoryEntry
 {
+    public bool Online { get; set; } = true;
     public string Name { get; set; } = "";
     public string World { get; set; } = "";
     public int Ic { get; set; }
@@ -508,6 +510,7 @@ public static class BoardLabels
 /// <summary>One answer from /versions: is this player on Commsphere, and are they On Air.</summary>
 public class VersionResult
 {
+    public bool? Online { get; set; }
     public string Key { get; set; } = "";
     public bool Found { get; set; }
     public int Ic { get; set; }
@@ -614,8 +617,46 @@ public class TeamRef
 }
 
 /// <summary>A Free Company or Blitzball team page.</summary>
+/// <summary>One of a group's own ranks. Members keep the id, so renaming or reordering ranks doesn't mix anyone up.</summary>
+public class TeamRank
+{
+    public int Id { get; set; }
+    public string Name { get; set; } = "";
+}
+
+/// <summary>Someone asking to join, or someone who's been invited.</summary>
+public class TeamAsk
+{
+    public long Id { get; set; }                        // the character
+    public string Kind { get; set; } = "ask";           // ask | invite
+    public string Message { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string World { get; set; } = "";
+    public string Display { get; set; } = "";
+    public bool Online { get; set; }
+    public bool Me { get; set; }
+}
+
 public class Team
 {
+    public string Base { get; set; } = "";              // where to find them
+    public string Hours { get; set; } = "";             // when they're open, or play
+    public string Join { get; set; } = "";              // how to join
+    public string Known { get; set; } = "";             // what people have heard about them
+    public string Ooc { get; set; } = "";               // what to expect Out of Character
+    public string Link { get; set; } = "";
+    public bool Adult { get; set; }
+    public bool Emblem { get; set; }                    // the icon and colours, even when there's a crest
+    public List<TeamRank> Ranks { get; set; } = [];     // their own ranks, highest first
+    public string Logo { get; set; } = "";              // uploaded, a path on the server
+    public string Banner { get; set; } = "";
+    public List<string> Crest { get; set; } = [];       // the FC crest's layers from the Lodestone, bottom first
+    public long CrestAt { get; set; }
+    public bool Lead { get; set; }                      // you help run it
+    public bool Invited { get; set; }                   // on your own list: they've invited you
+    public int Waiting { get; set; }                    // ...and how many are asking to join
+    public List<TeamAsk> Asks { get; set; } = [];
+    public List<BoardPost> Posts { get; set; } = [];
     public string Id { get; set; } = "";
     public string Kind { get; set; } = "fc";
     public string Focus { get; set; } = "";             // what sort of Free Company (TeamLabels.Types), "" = not said
@@ -643,6 +684,11 @@ public class Team
 
 public class TeamMember
 {
+    public int Rank { get; set; }                       // one of the group's ranks, 0 = none
+    public string Title { get; set; } = "";             // what they do
+    public string Display { get; set; } = "";
+    [System.Text.Json.Serialization.JsonIgnore] public string Shown => Display != "" ? Display : Name;
+    public bool Online { get; set; } = true;
     public long Id { get; set; }
     public string Name { get; set; } = "";
     public string World { get; set; } = "";
@@ -662,6 +708,15 @@ public class TeamList
 /// <summary>What gets sent when making or editing a team.</summary>
 public class TeamDraft
 {
+    public string Base { get; set; } = "";              // where to find them
+    public string Hours { get; set; } = "";             // when they're open, or play
+    public string Join { get; set; } = "";              // how to join
+    public string Known { get; set; } = "";             // what people have heard about them
+    public string Ooc { get; set; } = "";               // what to expect Out of Character
+    public string Link { get; set; } = "";
+    public bool Adult { get; set; }
+    public bool Emblem { get; set; }                    // the icon and colours, even when there's a crest
+    public List<TeamRank> Ranks { get; set; } = [];     // their own ranks, highest first
     public string Kind { get; set; } = "fc";
     public string Focus { get; set; } = "";
     public string Focus2 { get; set; } = "";

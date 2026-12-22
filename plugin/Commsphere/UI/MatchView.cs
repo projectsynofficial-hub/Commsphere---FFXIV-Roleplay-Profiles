@@ -135,7 +135,7 @@ public sealed partial class MainWindow
             ImGui.TextColored(White, "Where");
             ImGui.SetNextItemWidth(420 * S);
             ImGui.InputTextWithHint("##mplace", "The Goblet, Ward 4 Plot 12", ref matchPlace, 80);
-            if (ImGui.Button(matchEditId == null ? "Set it up" : "Save"))
+            if (Options.Btn(matchEditId == null ? "Set it up" : "Save"))
             {
                 if (!DateTime.TryParseExact($"{matchDate.Trim()} {matchTime.Trim()}", ["yyyy-MM-dd H:mm", "yyyy-MM-dd HH:mm", "yyyy-M-d H:mm"],
                         System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var dt))
@@ -219,25 +219,25 @@ public sealed class ScoreWindow : Window
             ImGui.Dummy(new Vector2(1, 2 * S));
             var (h, a) = (m.HomeScore, m.AwayScore);
             var busy = Plugin.Session.Busy;
-            if (ImGui.Button($"+1 {m.Home}##hp") && !busy) Do("score", h + 1, a, "");
+            if (Options.Btn($"+1 {m.Home}##hp") && !busy) Do("score", h + 1, a, "");
             ImGui.SameLine();
-            if (ImGui.Button("-1##hm") && h > 0 && !busy) Do("score", h - 1, a, "");
+            if (Options.Btn("-1##hm") && h > 0 && !busy) Do("score", h - 1, a, "");
             ImGui.SameLine(0, 24 * S);
-            if (ImGui.Button($"+1 {m.Away}##ap") && !busy) Do("score", h, a + 1, "");
+            if (Options.Btn($"+1 {m.Away}##ap") && !busy) Do("score", h, a + 1, "");
             ImGui.SameLine();
-            if (ImGui.Button("-1##am") && a > 0 && !busy) Do("score", h, a - 1, "");
+            if (Options.Btn("-1##am") && a > 0 && !busy) Do("score", h, a - 1, "");
             ImGui.SetNextItemWidth(w - 130 * S);
             ImGui.InputTextWithHint("##mnote", "A line about how it went (optional)", ref note, 400);
             ImGui.SameLine();
             if (m.Status == "final" && m.WaitingOn == m.Side)
             {
-                if (ImGui.Button("Confirm")) Do("confirm", h, a, "Confirmed. It's on both teams' records.");
+                if (Options.Btn("Confirm")) Do("confirm", h, a, "Confirmed. It's on both teams' records.");
             }
-            else if (m.Status != "final" && ImGui.Button("Final score")) ImGui.OpenPopup("finalpop");
+            else if (m.Status != "final" && Options.Btn("Final score")) ImGui.OpenPopup("finalpop");
             if (ImGui.BeginPopup("finalpop"))
             {
                 ImGui.TextColored(White, $"{m.Home} {h}, {m.Away} {a}. {(m.AwayTeam == "" ? "It goes on your record." : "The other team confirms it, then it counts for both.")}");
-                if (ImGui.Button("That's the final score")) { Do("final", h, a, "Final score in."); ImGui.CloseCurrentPopup(); }
+                if (Options.Btn("That's the final score")) { Do("final", h, a, "Final score in."); ImGui.CloseCurrentPopup(); }
                 ImGui.EndPopup();
             }
         }

@@ -373,7 +373,7 @@ public sealed partial class MainWindow
             if (boardMore && !boardLoading)
             {
                 ImGui.SetCursorScreenPos(new Vector2(lx + 14 * S, y + 6 * S));
-                if (ImGui.Button("Load more"))
+                if (Options.Btn("Load more"))
                     LoadBoard(true);
                 y += 40 * S;
             }
@@ -522,13 +522,13 @@ public sealed partial class MainWindow
                 UText(White, a.Message == "" ? "(no message)" : a.Message);
                 ImGui.PopTextWrapPos();
                 ImGui.SetCursorScreenPos(new Vector2(x + fs + 14 * S, ImGui.GetCursorScreenPos().Y + 4 * S));
-                if (ImGui.SmallButton($"View profile##v{a.Id}")) { dirTab = 0; ShowPlayerHere(a.Name, a.World); }
+                if (Options.SmallBtn($"View profile##v{a.Id}")) { dirTab = 0; ShowPlayerHere(a.Name, a.World); }
                 ImGui.SameLine();
-                if (ImGui.SmallButton($"Copy /tell##t{a.Id}")) { ImGui.SetClipboardText($"/tell {a.Name}@{a.World} "); Ses.Note("Copied. Paste it in chat to send a tell."); }
+                if (Options.SmallBtn($"Copy /tell##t{a.Id}")) { ImGui.SetClipboardText($"/tell {a.Name}@{a.World} "); Ses.Note("Copied. Paste it in chat to send a tell."); }
                 if (a.Status != "accepted")
                 {
                     ImGui.SameLine();
-                    if (ImGui.SmallButton(p.TeamName != "" ? $"Draft##a{a.Id}" : $"Accept##a{a.Id}"))
+                    if (Options.SmallBtn(p.TeamName != "" ? $"Draft##a{a.Id}" : $"Accept##a{a.Id}"))
                     {
                         if (p.TeamName != "") ImGui.OpenPopup($"draft{a.Id}");
                         else Decide(p, a, "accepted", "");
@@ -537,7 +537,7 @@ public sealed partial class MainWindow
                 if (a.Status == "open")
                 {
                     ImGui.SameLine();
-                    if (ImGui.SmallButton($"Decline##d{a.Id}")) Decide(p, a, "declined", "");
+                    if (Options.SmallBtn($"Decline##d{a.Id}")) Decide(p, a, "declined", "");
                 }
                 if (ImGui.BeginPopup($"draft{a.Id}"))
                 {
@@ -705,7 +705,7 @@ public sealed partial class MainWindow
             Options.Dropdown("##applychar", "Character", ref applyChar, chars.Select(c => $"{c.Name} @ {c.World}").ToArray(), 300 * S);
             ImGui.TextColored(White, "A short message (optional). They'll see your profile too.");
             ImGui.InputTextMultiline("##applytext", ref applyText, 500, new Vector2(460 * S, 80 * S));
-            if (ImGui.Button("Send"))
+            if (Options.Btn("Send"))
             {
                 var ch = chars[applyChar];
                 Ses.Act(api => api.Apply(p.Id, ch.Id, applyText), _ => LoadMyApplications(), "Sent! They'll see you on their list.");
@@ -714,7 +714,7 @@ public sealed partial class MainWindow
             if (myApps.ContainsKey(p.Id))
             {
                 ImGui.SameLine();
-                if (ImGui.Button("Withdraw"))
+                if (Options.Btn("Withdraw"))
                 {
                     Ses.Act(api => api.Withdraw(p.Id), _ => { myApps.Remove(p.Id); }, "Withdrawn.");
                     ImGui.CloseCurrentPopup();
@@ -799,7 +799,7 @@ public sealed partial class MainWindow
             Options.VioletTitle("Report This Listing");
             ImGui.TextColored(White, "It's hidden from Commsphere if moderators agree. To report it to Square Enix, use the game's own report.");
             ImGui.InputTextMultiline("##pfreason", ref reportPfText, 500, new Vector2(460 * S, 90 * S));
-            if (ImGui.Button("Send report"))
+            if (Options.Btn("Send report"))
             {
                 Ses.Report(p.Name, p.HomeWorld, null, reportPfText, null, null, p.Id);
                 reportPfText = "";
@@ -834,7 +834,7 @@ public sealed partial class MainWindow
             Options.VioletTitle("Report This Post");
             ImGui.TextColored(White, "For posts that break the rules (harassment, real-life info, illegal content, spam).");
             ImGui.InputTextMultiline("##postreason", ref reportPostText, 500, new Vector2(460 * S, 90 * S));
-            if (ImGui.Button("Send report"))
+            if (Options.Btn("Send report"))
             {
                 Ses.Report(p.Name, p.HomeWorld, null, reportPostText, p.Id);
                 reportPostText = "";

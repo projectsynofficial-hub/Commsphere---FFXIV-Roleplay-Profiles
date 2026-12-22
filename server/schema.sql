@@ -138,6 +138,11 @@ CREATE TABLE IF NOT EXISTS teams (
   color1      TEXT NOT NULL DEFAULT '#3aa0ff',
   color2      TEXT NOT NULL DEFAULT '#ffc23a',
   icon        INTEGER NOT NULL DEFAULT 0, -- game icon id for the emblem
+  logo        TEXT NOT NULL DEFAULT '',   -- uploaded logo (R2 key), shown instead of the crest
+  banner      TEXT NOT NULL DEFAULT '',   -- uploaded banner (R2 key)
+  crest       TEXT NOT NULL DEFAULT '[]', -- the Free Company's crest from the Lodestone: its layers' image URLs, bottom first
+  crest_at    INTEGER NOT NULL DEFAULT 0, -- when the crest was last read
+  page        TEXT NOT NULL DEFAULT '{}', -- base, hours, joining, rumours, OOC notes, link, 18+, rank names (JSON)
   recruiting  INTEGER NOT NULL DEFAULT 0,
   wins        INTEGER NOT NULL DEFAULT 0,
   losses      INTEGER NOT NULL DEFAULT 0,
@@ -154,9 +159,23 @@ CREATE TABLE IF NOT EXISTS team_members (
   character_id INTEGER NOT NULL,
   position     TEXT NOT NULL DEFAULT '',  -- LF RF MF LD RD GK, or an FC rank
   role         TEXT NOT NULL DEFAULT 'member',  -- captain | member
+  rank         INTEGER NOT NULL DEFAULT 0,  -- one of the ids in the team's rank list, 0 = none
+  title        TEXT NOT NULL DEFAULT '',    -- what they do ("Quartermaster")
   joined       INTEGER NOT NULL,
   PRIMARY KEY (team_id, character_id)
 );
+CREATE INDEX IF NOT EXISTS team_members_char ON team_members(character_id);
+
+-- Joining a group: someone asking, or someone invited. Nobody is listed without both sides saying yes.
+CREATE TABLE IF NOT EXISTS team_asks (
+  team_id      TEXT NOT NULL,
+  character_id INTEGER NOT NULL,
+  kind         TEXT NOT NULL,              -- ask | invite | declined (by the group) | refused (by the player)
+  message      TEXT NOT NULL DEFAULT '',
+  created      INTEGER NOT NULL,
+  PRIMARY KEY (team_id, character_id)
+);
+CREATE INDEX IF NOT EXISTS team_asks_char ON team_asks(character_id, kind);
 CREATE INDEX IF NOT EXISTS team_members_char ON team_members(character_id);
 
 -- "I'm interested" on board posts.

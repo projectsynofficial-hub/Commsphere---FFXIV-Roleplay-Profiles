@@ -55,6 +55,8 @@ public class SceneState
     public Scene? Current { get; set; }
     public List<SceneHere> Here { get; set; } = new();
     public int BondRequests { get; set; }
+    public int GroupInvites { get; set; }           // groups that want you
+    public int GroupAsks { get; set; }              // people asking to join a group you run
     public bool Shown { get; set; }                 // you're on the RP Map
     public int Gifts { get; set; }                  // waiting for you
     public long LastGift { get; set; }
@@ -136,6 +138,7 @@ public static class Scenes
         if ((cur?.Id ?? "") != lastScene) ChatRolls.Clear();
         if (lastScene != "" && cur?.Id != lastScene) Story.SceneOver();
         Story.BondRequests(s.BondRequests);
+        Story.GroupNews(s.GroupInvites, s.GroupAsks);
         lastScene = cur?.Id ?? "";
         lastRoll = cur?.Rolls.Count > 0 ? cur.Rolls.Max(r => r.Id) : lastRoll;
         if (cur == null) lastRoll = 0;

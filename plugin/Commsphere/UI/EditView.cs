@@ -427,7 +427,7 @@ public sealed class EditView
             ImGui.SameLine();
             if (ImGui.ArrowButton("##dn", ImGuiDir.Down) && i < c.Rows.Count - 1) (c.Rows[i + 1], c.Rows[i]) = (c.Rows[i], c.Rows[i + 1]);
             ImGui.SameLine();
-            if (ImGui.Button("X"))
+            if (Options.Btn("X"))
             {
                 var row = r;
                 if (row.Name == "" && row.Value == "") c.Rows.Remove(row);
@@ -528,7 +528,7 @@ public sealed class EditView
             ImGui.SameLine();
             if (ImGui.ArrowButton("##dn", ImGuiDir.Down) && i < c.Stats.Count - 1) (c.Stats[i + 1], c.Stats[i]) = (c.Stats[i], c.Stats[i + 1]);
             ImGui.SameLine();
-            if (ImGui.Button("X")) { c.Stats.RemoveAt(i); ImGui.PopID(); break; }
+            if (Options.Btn("X")) { c.Stats.RemoveAt(i); ImGui.PopID(); break; }
             ImGui.PopID();
             y += rowH;
         }
@@ -616,7 +616,7 @@ public sealed class EditView
             ImGui.SameLine();
             if (ImGui.ArrowButton("##dn", ImGuiDir.Down) && i < c.Traits.Count - 1) (c.Traits[i + 1], c.Traits[i]) = (c.Traits[i], c.Traits[i + 1]);
             ImGui.SameLine();
-            if (ImGui.Button("X"))
+            if (Options.Btn("X"))
             {
                 var tr = t;
                 if (tr.Left == "" && tr.Right == "") c.Traits.Remove(tr);
@@ -754,7 +754,7 @@ public sealed class EditView
                      ("Line", "{img:line:400:3}"), ("Icon", "{icon:60042:20}"), ("Color", "{col:ff9e33}text{/col}"), ("Link", "{link*https://*text}"),
                  })
         {
-            if (ImGui.Button(label)) insert = snippet;
+            if (Options.Btn(label)) insert = snippet;
             if (ImGui.IsItemHovered()) ImGui.SetTooltip(label switch
             {
                 "H1" => "Big centred title", "H2" => "Heading", "H3" => "Small heading", "P" => "A centred line",
@@ -788,15 +788,15 @@ public sealed class EditView
                 Options.Dropdown("##fbg", "Background", ref fb, Backgrounds.Names, 150 * S);
                 f.Background = fb;
                 ImGui.SameLine();
-                if (ImGui.SmallButton("Up") && i > 0) (a.Frames[i - 1], a.Frames[i]) = (a.Frames[i], a.Frames[i - 1]);
+                if (Options.SmallBtn("Up") && i > 0) (a.Frames[i - 1], a.Frames[i]) = (a.Frames[i], a.Frames[i - 1]);
                 ImGui.SameLine();
-                if (ImGui.SmallButton("X")) { a.Frames.RemoveAt(i); ImGui.PopID(); break; }
+                if (Options.SmallBtn("X")) { a.Frames.RemoveAt(i); ImGui.PopID(); break; }
                 var t = f.Text;
                 if (insert != null && i == a.Frames.Count - 1) { t += (t.EndsWith('\n') || t == "" ? "" : "\n") + insert; f.Text = t; insert = null; }
                 if (ImGui.InputTextMultiline("##ft", ref t, 6000, new Vector2(editW, 110 * S))) f.Text = t;
                 ImGui.PopID();
             }
-            if (a.Frames.Count < 12 && ImGui.Button("+ Add frame")) a.Frames.Add(new AboutFrame());
+            if (a.Frames.Count < 12 && Options.Btn("+ Add frame")) a.Frames.Add(new AboutFrame());
         }
         else if (a.Template == 3)
         {
@@ -879,7 +879,7 @@ public sealed class EditView
         ImGui.SetNextItemWidth(200 * S);
         ImGui.InputTextWithHint("##preset", "Name for these five (e.g. In armour)", ref presetName, 40);
         ImGui.SameLine();
-        if (ImGui.Button("Save as preset") && presetName.Trim() != "")
+        if (Options.Btn("Save as preset") && presetName.Trim() != "")
         {
             var cfg = Plugin.Config;
             cfg.GlancePresets.RemoveAll(p => p.Name == presetName.Trim());
@@ -888,7 +888,7 @@ public sealed class EditView
             presetName = "";
         }
         ImGui.SameLine();
-        if (ImGui.Button("Load preset")) ImGui.OpenPopup("loadpreset");
+        if (Options.Btn("Load preset")) ImGui.OpenPopup("loadpreset");
         if (ImGui.BeginPopup("loadpreset"))
         {
             Options.VioletTitle("Glance Presets");

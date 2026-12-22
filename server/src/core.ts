@@ -139,6 +139,12 @@ export function sniffImage(b: Uint8Array): { ext: string; mime: string } | null 
   return null;
 }
 
+/** Checked in this recently = playing right now. (The plugin checks in every 2 minutes and it's written down every 5.) */
+export const ONLINE_MS = 9 * 60_000;
+export const isOn = (seen: unknown) => Number(seen ?? 0) > now() - ONLINE_MS;
+/** In Character only counts while they're actually playing. */
+export const icNow = (r: Record<string, unknown>) => (r.ic === 1 && isOn(r.seen) ? 1 : 0);
+
 export async function ownCharacter(env: Env, account: string, id: number) {
   const c = await env.DB.prepare("SELECT * FROM characters WHERE id = ? AND account_id = ?")
     .bind(id, account).first<Record<string, unknown>>();
@@ -201,12 +207,24 @@ const LATE_COLUMNS = [
   "ALTER TABLE teams ADD COLUMN focus2 TEXT NOT NULL DEFAULT ''",
   "ALTER TABLE teams ADD COLUMN focus_other TEXT NOT NULL DEFAULT ''",
   "ALTER TABLE scene_rolls ADD COLUMN posted INTEGER NOT NULL DEFAULT 0",
+  // a group's own page: pictures, the crest from the Lodestone, and the rest of what it says about itself
+  "ALTER TABLE teams ADD COLUMN logo TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE teams ADD COLUMN banner TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE teams ADD COLUMN crest TEXT NOT NULL DEFAULT '[]'",
+  "ALTER TABLE teams ADD COLUMN crest_at INTEGER NOT NULL DEFAULT 0",
+  "ALTER TABLE teams ADD COLUMN page TEXT NOT NULL DEFAULT '{}'",
+  "ALTER TABLE team_members ADD COLUMN rank INTEGER NOT NULL DEFAULT 0",
+  "ALTER TABLE team_members ADD COLUMN title TEXT NOT NULL DEFAULT ''",
   // so the directory and Tonight stay quick with a lot of people in them
   "CREATE INDEX IF NOT EXISTS characters_lfrp ON characters(seen) WHERE lfrp = 1",
+  "CREATE INDEX IF NOT EXISTS characters_seen ON characters(listed, seen)",
   "CREATE INDEX IF NOT EXISTS characters_world ON characters(listed, lower(world), ic, updated)",
 ];
 // Tables from 1.1.0, also in schema.sql: made here too, so updating a server is just "deploy".
 const LATE_TABLES = [
+  "CREATE TABLE IF NOT EXISTS team_asks ( team_id TEXT NOT NULL, character_id INTEGER NOT NULL, kind TEXT NOT NULL, message TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL, PRIMARY KEY (team_id, character_id) )",
+  "CREATE INDEX IF NOT EXISTS team_asks_char ON team_asks(character_id, kind)",
+  "CREATE INDEX IF NOT EXISTS team_members_char ON team_members(character_id)",
   "CREATE TABLE IF NOT EXISTS scene_people ( scene_id TEXT NOT NULL, character_id INTEGER NOT NULL, PRIMARY KEY (scene_id, character_id) )",
   "CREATE TABLE IF NOT EXISTS memories ( id TEXT PRIMARY KEY, scene_id TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, title TEXT NOT NULL, world TEXT NOT NULL, zone TEXT NOT NULL DEFAULT '', ward INTEGER NOT NULL DEFAULT 0, data TEXT NOT NULL, started INTEGER NOT NULL, ended INTEGER NOT NULL )",
   "CREATE TABLE IF NOT EXISTS memory_people ( memory_id TEXT NOT NULL, character_id INTEGER NOT NULL, note TEXT NOT NULL DEFAULT '', removed INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (memory_id, character_id) )",

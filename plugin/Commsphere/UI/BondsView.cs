@@ -118,7 +118,7 @@ public sealed partial class MainWindow
             var p = ImGui.GetCursorScreenPos();
             BondField("##bondask", ref bondAsk, p, 380 * S);
             ImGui.SetCursorScreenPos(p + new Vector2(0, 38 * S));
-            if (ImGui.Button("Ask them") && bondAsk.Trim() != "" && Ses.Current is { } c)
+            if (Options.Btn("Ask them") && bondAsk.Trim() != "" && Ses.Current is { } c)
             {
                 var (n, w, t) = (prof.Name, prof.World, bondAsk.Trim());
                 Ses.Act(api => api.AskBond(c.Id, n, w, t), r =>
