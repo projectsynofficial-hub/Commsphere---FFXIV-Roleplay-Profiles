@@ -5,7 +5,7 @@ using static Commsphere.UI.Blitz;
 namespace Commsphere.UI;
 
 /// <summary>
-/// Quest Journal: the quests this character has started from quest scrolls in their bag. The list down the
+/// The Journal's Quests: the quests this character has started from quest scrolls in their bag. The list down the
 /// middle, the chosen quest on the right: what it's about, the steps you've cleared, and the one you're on
 /// with its hint. Talk plays that step's conversation; Step done moves you on. Progress stays on this PC.
 /// </summary>
@@ -13,14 +13,13 @@ public sealed partial class MainWindow
 {
     private string? journalSel;
 
-    private void JournalPage(float lx, float lw, float top, Vector2 pMin, Vector2 pMax, Vector2 max)
+    private void QuestsTab(float lx, float lw, float top, Vector2 pMin, Vector2 pMax, Vector2 max)
     {
         var quests = Workshop.MyQuests().ToList();
         if (journalSel == null || quests.All(q => q.ItemId != journalSel))
             journalSel = quests.FirstOrDefault(q => !q.Done)?.ItemId ?? quests.FirstOrDefault()?.ItemId;
 
-        using (Use(Menu)) Text(new Vector2(lx, top - 4 * S), "Quest Journal", Gold);
-        var y = top + 34 * S;
+        var y = top;
         if (quests.Count == 0)
         {
             using (Use(Small))

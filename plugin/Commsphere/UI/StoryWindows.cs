@@ -163,6 +163,8 @@ public sealed class DialogueWindow : Window
     private bool spaceHeld;
     private bool spaceTap;
     private bool focused;
+    private Action? after;        // a memory sphere: what to do once it's played out
+    private bool memory;
 
     /// <summary>Space goes on to the next line while the talk box has focus (taken from the game so you don't jump).</summary>
     public void TakeKeys(Dalamud.Plugin.Services.IFramework _)
@@ -195,6 +197,8 @@ public sealed class DialogueWindow : Window
             return;
         }
         this.quest = progress;
+        after = null;
+        memory = false;
         lines = steps[stepIndex].Dialogue;
         title = quest.Name;
         line = 0;
@@ -205,7 +209,24 @@ public sealed class DialogueWindow : Window
         Sfx.Request(Sfx.Kind.Open);
     }
 
-    public override void OnClose() { lines = new(); }
+    /// <summary>Play a memory sphere: its lines one by one, then whatever comes after.</summary>
+    public void PlayMemory(string name, List<SphereLine> said, Action then)
+    {
+        if (said.Count == 0) { then(); return; }
+        quest = null;
+        after = then;
+        memory = true;
+        lines = said.Select(l => new DlgLine { Speaker = l.Speaker, Text = l.Text, Icon = l.Icon }).ToList();
+        title = name;
+        line = 0;
+        shown = 0;
+        pick = 0;
+        IsOpen = true;
+        BringToFront();
+        Sfx.Request(Sfx.Kind.OnAir);
+    }
+
+    public override void OnClose() { lines = new(); after = null; }
 
     public override void PreDraw()
     {
@@ -236,6 +257,16 @@ public sealed class DialogueWindow : Window
         dl.AddRect(boxMin, max, U(0.6f, 0.92f, 1f, 0.95f), 6 * S, ImDrawFlags.None, 2f * S);
         dl.AddRect(boxMin + new Vector2(5 * S), max - new Vector2(5 * S), U(0.55f, 0.42f, 1f, 0.55f), 4 * S, ImDrawFlags.None, 1f);
         Brackets(boxMin - new Vector2(2 * S), max + new Vector2(2 * S));
+
+        if (memory)
+        {
+            // an old recording: faint lines across it, and a slow band of light passing down
+            for (var sy = boxMin.Y + 8 * S; sy < max.Y - 8 * S; sy += 4 * S)
+                dl.AddLine(new Vector2(boxMin.X + 7 * S, sy), new Vector2(max.X - 7 * S, sy), U(0.6f, 0.95f, 1f, 0.045f), 1f * S);
+            var at = (float)(ImGui.GetTime() * 0.22 % 1.0);
+            var by = boxMin.Y + 8 * S + at * (max.Y - boxMin.Y - 46 * S);
+            dl.AddRectFilledMultiColor(new Vector2(boxMin.X + 7 * S, by), new Vector2(max.X - 7 * S, by + 30 * S), U(0.6f, 0.95f, 1f, 0f), U(0.6f, 0.95f, 1f, 0f), U(0.6f, 0.95f, 1f, 0.07f), U(0.6f, 0.95f, 1f, 0.07f));
+        }
 
         // speaker plate
         var speaker = Workshop.Fill(ln.Speaker).Trim();
@@ -331,7 +362,11 @@ public sealed class DialogueWindow : Window
         shown = 0;
         pick = 0;
         Sfx.Request(Sfx.Kind.Move);
-        if (line >= lines.Count) IsOpen = false;
+        if (line < lines.Count) return;
+        var then = after;
+        after = null;
+        IsOpen = false;
+        then?.Invoke();
     }
 
     private void Choose(DlgChoice c)

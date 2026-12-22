@@ -25,6 +25,7 @@ public sealed class EditView
         var ch = Card.Characteristics;
         if (!ch.Heterochromia && ch.EyeColor2 != "" && ch.EyeColor2 != ch.EyeColor)
             ch.Heterochromia = true;
+        ch.StartStats();
         tab = 0;
         PictureRequested = false;
         IconPicker.UploadWanted = false;
@@ -391,6 +392,7 @@ public sealed class EditView
 
         y += picH + gap;
         y = StatRowsPane(c, new Vector2(o.X, y), w) + gap;
+        y = StatsPane(c, new Vector2(o.X, y), w) + gap;
         y = TraitsPane(c, new Vector2(o.X, y), w);
         return y + 10 * S;
     }
@@ -457,6 +459,87 @@ public sealed class EditView
             ImGui.Separator();
             foreach (var preset in Labels.InfoPresets.Where(p => c.Rows.All(r => r.Name != p)))
                 if (ImGui.Selectable(preset)) c.Rows.Add(new InfoRow { Name = preset });
+            ImGui.EndPopup();
+        }
+        return o.Y + h;
+    }
+
+    // Stats: names with a bonus, rolled with /roll and the name
+    private static float StatsPane(Characteristics c, Vector2 o, float w)
+    {
+        var rowH = 42 * S;
+        var h = 32 * S + Math.Max(1, c.Stats.Count) * rowH + 58 * S;
+        Pane(o, o + new Vector2(w, h), "Stats", "rename them, untick the ones you don't want, or add your own");
+        var y = o.Y + 42 * S;
+        if (c.Stats.Count == 0)
+        {
+            using (Use(Small)) Text(new Vector2(o.X + 16 * S, y + 8 * S), "No stats yet. Add one below.", Soft);
+            y += rowH;
+        }
+        var nameW = Math.Min(260 * S, w * 0.3f);
+        for (var i = 0; i < c.Stats.Count; i++)
+        {
+            var st = c.Stats[i];
+            ImGui.PushID($"stat{i}");
+            var x = o.X + 16 * S;
+            ImGui.SetCursorScreenPos(new Vector2(x, y + 3 * S));
+            var on = !st.Off;
+            if (ImGui.Checkbox("##on", ref on)) st.Off = !on;
+            if (ImGui.IsItemHovered()) ImGui.SetTooltip(on ? "On your profile, and /roll can use it" : "Switched off: not on your profile, can't be rolled");
+            x += 38 * S;
+            ImGui.PushStyleVar(ImGuiStyleVar.Alpha, on ? 1f : 0.45f);
+            ImGui.SetCursorScreenPos(new Vector2(x, y + 3 * S));
+            ImGui.SetNextItemWidth(nameW);
+            var n = st.Name;
+            if (ImGui.InputTextWithHint("##n", "Agility", ref n, 30)) st.Name = n;
+            x += nameW + 16 * S;
+            using (Use(Small)) { Text(new Vector2(x, y + 9 * S), "Bonus", Teal); x += Measure("Bonus").X + 10 * S; }
+            ImGui.SetCursorScreenPos(new Vector2(x, y + 3 * S));
+            ImGui.SetNextItemWidth(120 * S);
+            var b = st.Bonus;
+            if (ImGui.InputInt("##b", ref b, 1, 5)) st.Bonus = Math.Clamp(b, -999, 999);
+            x += 136 * S;
+            using (Use(Small)) { Text(new Vector2(x, y + 9 * S), "Dice", Teal); x += Measure("Dice").X + 10 * S; }
+            ImGui.SetCursorScreenPos(new Vector2(x, y + 3 * S));
+            ImGui.SetNextItemWidth(90 * S);
+            var d = st.Dice;
+            if (ImGui.InputTextWithHint("##d", "1d20", ref d, 20)) st.Dice = d;
+            x += 106 * S;
+            using (Use(Small))
+            {
+                var good = Dice.Make(st.Expr, out _) != null;
+                Text(new Vector2(x, y + 9 * S), !on ? "off" : good ? "rolls " + st.Expr : "that isn't dice", good || !on ? Soft : Orange);
+            }
+            ImGui.PopStyleVar();
+            ImGui.SetCursorScreenPos(new Vector2(o.X + w - 16 * S - 78 * S, y + 3 * S));
+            if (ImGui.ArrowButton("##up", ImGuiDir.Up) && i > 0) (c.Stats[i - 1], c.Stats[i]) = (c.Stats[i], c.Stats[i - 1]);
+            ImGui.SameLine();
+            if (ImGui.ArrowButton("##dn", ImGuiDir.Down) && i < c.Stats.Count - 1) (c.Stats[i + 1], c.Stats[i]) = (c.Stats[i], c.Stats[i + 1]);
+            ImGui.SameLine();
+            if (ImGui.Button("X")) { c.Stats.RemoveAt(i); ImGui.PopID(); break; }
+            ImGui.PopID();
+            y += rowH;
+        }
+        var by = o.Y + h - 48 * S;
+        if (c.Stats.Count < 30 && Options.Plate("+ Add a stat", new Vector2(o.X + 16 * S, by), 200 * S))
+            ImGui.OpenPopup("##addstat");
+        if (ImGui.BeginPopup("##addstat"))
+        {
+            Options.VioletTitle("Add a Stat");
+            if (Labels.StatPresets.Count(n => c.Stats.All(s => s.Name != n)) > 1 && ImGui.Selectable("All eight"))
+                foreach (var n in Labels.StatPresets.Where(n => c.Stats.All(s => s.Name != n)).ToList())
+                    c.Stats.Add(new Stat { Name = n });
+            foreach (var n in Labels.StatPresets.Where(n => c.Stats.All(s => s.Name != n)))
+                if (ImGui.Selectable(n)) c.Stats.Add(new Stat { Name = n });
+            if (Labels.BlitzStatPresets.Any(n => c.Stats.All(s => s.Name != n)))
+            {
+                ImGui.Separator();
+                if (ImGui.Selectable("All the Blitzball ones"))
+                    foreach (var n in Labels.BlitzStatPresets.Where(n => c.Stats.All(s => s.Name != n)).ToList())
+                        c.Stats.Add(new Stat { Name = n });
+            }
+            ImGui.Separator();
+            if (ImGui.Selectable("Your own (empty)")) c.Stats.Add(new Stat());
             ImGui.EndPopup();
         }
         return o.Y + h;

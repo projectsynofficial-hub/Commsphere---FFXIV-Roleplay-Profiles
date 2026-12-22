@@ -19,6 +19,7 @@ public static class MapOverlay
     private static List<MapPerson> found = [];
     private static List<Stash> stashes = [];
     private static List<MapEvent> events = [];
+    private static List<MemorySphere> spheres = [];
     private static uint scannedTerritory;
     private static string scannedWorld = "";
     private static DateTime scannedAt = DateTime.MinValue;
@@ -78,7 +79,7 @@ public static class MapOverlay
         }
 
         var fresh = scannedTerritory == territory && scannedWorld == world && (DateTime.UtcNow - scannedAt).TotalMinutes < 5;
-        if (!fresh || (found.Count == 0 && stashes.Count == 0 && events.Count == 0))
+        if (!fresh || (found.Count == 0 && stashes.Count == 0 && events.Count == 0 && spheres.Count == 0))
             return;
 
         // spheres grow and shrink with the map's zoom, like the game's own markers (within limits, so they stay clickable)
@@ -126,6 +127,28 @@ public static class MapOverlay
                 dl.AddLine(at - new Vector2(h, h * 0.2f), at + new Vector2(h, -h * 0.2f), ImGui.GetColorU32(new Vector4(0.3f, 0.16f, 0.03f, 1f)), 1.2f * scale);
                 if (Vector2.Distance(mouse, at) < h + 3f * scale) { hoveredStash = st; stashAt = at; }
             }
+        }
+
+        // memory spheres: a deep blue orb with a gold rim (pale once you've played it)
+        MemorySphere? hoveredSphere = null;
+        foreach (var sp in spheres)
+        {
+            if (sp.Map != 0 && mapId != 0 && sp.Map != mapId) continue;
+            if (myWard > 0 && sp.Ward != myWard) continue;
+            if (SphereOverlay.Hidden(sp)) continue;
+            var at = ToScreen(sp.X, sp.Z);
+            if (at.X < nodeMin.X || at.Y < nodeMin.Y || at.X > nodeMin.X + nodeSize.X || at.Y > nodeMin.Y + nodeSize.Y) continue;
+            SphereOverlay.Orb(dl, at, r, sp.Mine || Plugin.Config.SpheresPlayed.Contains(sp.Id), 1f);
+            if (Vector2.Distance(mouse, at) < r + 3f * scale) hoveredSphere = sp;
+        }
+        if (hoveredSphere != null && hovered == null && hoveredStash == null)
+        {
+            ImGui.BeginTooltip();
+            ImGui.TextColored(Gold, hoveredSphere.Title);
+            ImGui.TextColored(Soft, hoveredSphere.Mine ? "Your memory sphere" : $"A memory sphere left by {hoveredSphere.Display}");
+            if (hoveredSphere.Ward > 0) ImGui.TextUnformatted($"Ward {hoveredSphere.Ward}{(hoveredSphere.Plot > 0 ? $", Plot {hoveredSphere.Plot}" : "")}");
+            if (hoveredSphere.KeyName != "") ImGui.TextUnformatted($"Needs {hoveredSphere.KeyName}");
+            ImGui.EndTooltip();
         }
 
         // board events happening around now, pinned here: a gold star
@@ -342,6 +365,8 @@ public static class MapOverlay
                 {
                     stashes = [];
                 }
+                try { spheres = Plugin.Config.ShowSpheres && !string.IsNullOrEmpty(Plugin.Config.Token) ? (await Plugin.Api.ZoneSpheres(world, territory)).Results : []; }
+                catch { spheres = []; }
                 spots = r.Spots;
                 scannedTerritory = territory;
                 scannedWorld = world;

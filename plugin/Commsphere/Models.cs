@@ -38,6 +38,41 @@ public class Characteristics
     public uint Icon { get; set; }
     public List<InfoRow> Rows { get; set; } = [];
     public List<Trait> Traits { get; set; } = [];
+    public List<Stat> Stats { get; set; } = [];
+    public bool StatsSet { get; set; }                  // the eight have been put in once (so taking them all out sticks)
+
+    /// <summary>The stats to edit: a profile starts with FFX's eight, to rename, change, switch off or remove.</summary>
+    public void StartStats()
+    {
+        if (StatsSet) return;
+        StatsSet = true;
+        foreach (var n in Labels.StatPresets.Where(n => Stats.All(s => s.Name != n)).Reverse()) Stats.Insert(0, new Stat { Name = n });
+    }
+
+    /// <summary>The ones in use: named, and not switched off.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public List<Stat> LiveStats => (StatsSet || Stats.Count > 0 ? Stats : Labels.StatPresets.Select(n => new Stat { Name = n })).Where(s => !s.Off && s.Name.Trim() != "").ToList();
+
+    /// <summary>What the profile shows: nothing until at least one has been given a number or a name of its own.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public List<Stat> ShownStats => Stats.Any(s => !s.Off && (s.Bonus != 0 || s.Dice.Trim() != "" || !Labels.StatPresets.Contains(s.Name.Trim()))) ? LiveStats : [];
+}
+
+/// <summary>Something they're good (or bad) at: "/roll Agility" rolls its dice with its bonus.</summary>
+public class Stat
+{
+    public string Name { get; set; } = "";
+    public int Bonus { get; set; }
+    public string Dice { get; set; } = "";              // empty = 1d20
+    public bool Off { get; set; }                       // kept, but not on the profile and not rollable
+
+    private string Plus => Bonus > 0 ? $"+{Bonus}" : Bonus < 0 ? Bonus.ToString() : "";
+    /// <summary>What gets rolled: "1d20+5".</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string Expr => (Dice.Trim() == "" ? "1d20" : Dice.Replace(" ", "")) + Plus;
+    /// <summary>What the profile shows: "+5", or the whole roll when it isn't a d20.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string Shown => Dice.Trim() == "" || Dice.Trim().ToLowerInvariant() is "1d20" or "d20" ? (Bonus > 0 ? $"+{Bonus}" : Bonus.ToString()) : Expr;
 }
 
 public class InfoRow
@@ -504,6 +539,8 @@ public class PublicProfile
     public List<TeamRef> Teams { get; set; } = [];
     public List<Pet> Pets { get; set; } = [];
     public List<ThanksNote> Thanks { get; set; } = [];
+    public List<Bond> Bonds { get; set; } = [];
+    public NextMatch? Match { get; set; }
 }
 
 /// <summary>A pet profile: a chocobo companion, minion or mount with its own little profile.</summary>
@@ -551,6 +588,9 @@ public class TeamRef
     public string Tag { get; set; } = "";
     public string Position { get; set; } = "";
     public string Role { get; set; } = "";
+    public int Wins { get; set; }
+    public int Losses { get; set; }
+    public int Draws { get; set; }
 }
 
 /// <summary>A Free Company or Blitzball team page.</summary>
@@ -621,6 +661,13 @@ public static class TeamLabels
     // Blitzball positions, plus bench and coach. Empty = none.
     public static readonly string[] Positions = ["", "LF", "RF", "MF", "LD", "RD", "GK", "Sub", "Coach"];
     public static readonly string[] PositionNames = ["(none)", "LF  Left forward", "RF  Right forward", "MF  Midfielder", "LD  Left defender", "RD  Right defender", "GK  Keeper", "Sub", "Coach"];
+
+    /// <summary>"LF" as "Left forward".</summary>
+    public static string PositionName(string key)
+    {
+        var i = Array.IndexOf(Positions, key);
+        return i <= 0 ? key : PositionNames[i].Length > 4 && PositionNames[i][2] == ' ' ? PositionNames[i][4..] : PositionNames[i];
+    }
 }
 
 /// <summary>Someone who pressed "I'm interested" on your post.</summary>
@@ -752,6 +799,13 @@ public static class Labels
     /// <summary>TRP3's additional-information presets.</summary>
     public static readonly string[] InfoPresets =
         ["Guild name", "Guild rank", "House name", "Motto", "Nickname", "Voice reference", "Facial features", "Team"];
+
+    /// <summary>The eight on FFX's character info screen, in its order (down the left column, then the right).</summary>
+    public static readonly string[] StatPresets =
+        ["Strength", "Defense", "Magic", "Magic Defense", "Agility", "Luck", "Evasion", "Accuracy"];
+
+    /// <summary>What a Blitzball player is measured by.</summary>
+    public static readonly string[] BlitzStatPresets = ["Shot", "Pass", "Attack", "Block", "Catch", "Endurance", "Speed"];
 
     /// <summary>TRP3's default personality traits.</summary>
     public static readonly (string Left, string Right)[] TraitPresets =

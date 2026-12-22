@@ -208,3 +208,125 @@ PARTY FINDER, AUTOMATICALLY
   [triggers]) and keeps the RP / social ones on the LFRP board. Nobody has to open Party Finder.
   Listings shared from players' games still count too; the same listing only shows once.
   Server update: npx wrangler deploy
+
+ITEMS, DOCUMENTS, QUESTS, GIFTS AND STASHES (Items and Quest Journal in the menu)
+  Items is your character's bag, in the game's Item menu style: two columns, the highlighted
+  item's description in the help bar. Click an item to inspect it; right-click for Use / Read /
+  Start quest, Give, Put in a stash, Note, Edit in Workshop, Copy share code, Report, Discard.
+  Tabs:
+    Bag       what you carry (80 stacks).
+    Gifts     things people sent you. Accept or Decline; what you sent can be taken back until
+              they answer. Unanswered gifts go home after a week. A chat line tells you when one
+              arrives (checked once a minute; Settings > RP Map & Items).
+    Stashes   boxes left in the world. "Within reach" lists ones within 15 yalms (hidden ones
+              too). Click to open: take from the left, put in from your bag on the right.
+              "Place a stash here" drops one where you stand. After a map Scan, stashes show
+              as small gold boxes (yours teal).
+    Workshop  make items, documents and quests. Items can have a Use command with a line of
+              text and a fair server-side dice roll, and can be used up. Documents have pages
+              and a paper look, using the About-page formatting. Quests have steps (title, text,
+              hint) and talk: lines with speakers and up to 4 answers each, which can carry on,
+              end the talk, jump to a step or finish the quest. {me} / {first} become the
+              player's name. Save + add to bag, Add to bag, Copy code. Tick "Anyone with the
+              code" so others can Import it. Editing updates every copy out there.
+  Quest Journal: quests you started from a scroll. Talk plays the current step's conversation in
+  a box at the bottom of the screen (click / Space to go on, arrows to pick an answer). Step done
+  moves on. Progress is kept on this PC, per character.
+  Items never send anything to game chat or make you do anything: Use only shows text to you.
+
+  Server update, in the server folder (adds the items, inventory, trades, stashes tables):
+    npx wrangler d1 execute commsphere --remote --yes --file=schema.sql
+    npx wrangler deploy
+  The server code is now three files: src/index.ts, src/core.ts (shared helpers) and
+  src/extended.ts (items, bags, gifts, stashes). All three need to be there.
+
+HOME (your party, like the game's main menu)
+  The window opens on Home. The left menu is now: Home, Items, Quest Journal, Profiles (with tabs
+  for Pets, Characters and Customization), Directory (with a Recently Seen tab), Settings.
+  - You're the gold-edged bar on top. Click your IC/OOC badge to go In or Out of Character.
+    Click the Currently line under it to change it ("More..." opens My status for the OOC note).
+  - Party members are under you. Not in a party: Commsphere players near you fill in instead.
+  - Click a bar to pick it, click it again to open their profile.
+  - The command box on the right says whose commands they are. Yours: Items, Quests, Status,
+    My status, Edit profile, Pets. Someone else's: their Items, Status, Give item..., and more
+    on right-click (Target, profile sections).
+
+SHOWING WHAT YOU CARRY
+  Right-click an item in your bag (or inspect it) and pick "Show to others" (up to 24 things;
+  a teal dot marks them). Others see those in a "Carrying" section on your profile, and in your
+  bag from Home (Items on your bar), drawn in teal with "VIEWING" so it's clearly yours, not
+  theirs. They can only look. Documents and quests show their name but not what's inside.
+  Server update (the new "shown" column):
+    If you have NOT run schema.sql since the Items update:
+      npx wrangler d1 execute commsphere --remote --yes --file schema.sql
+    If you already ran it, run this one line instead:
+      npx wrangler d1 execute commsphere --remote --yes --command "ALTER TABLE inventory ADD COLUMN shown INTEGER NOT NULL DEFAULT 0"
+    Then: npx wrangler deploy
+
+TUTORIAL
+  A guided tour of everything, in ten short lessons with "Show me" buttons. It opens by itself the
+  first time Commsphere opens; after that: /sphere tutorial, Settings > Server, or the link under
+  your commands on Home.
+
+COMMUNITY UPDATE (looking for RP, conditions, chat links, scenes, letters, crafting and more)
+  Server update, in the server folder:
+    npx wrangler d1 execute commsphere --remote --yes --file schema.sql
+    npx wrangler deploy
+  New columns on existing tables are added by the server itself the first time it starts, so
+  there's nothing else to run. The server is now four files in src: index.ts, core.ts,
+  extended.ts, community.ts.
+
+  LOOKING FOR RP (TRP3's "looking for contact")
+    Click the LFRP pill on your bar on Home. Others see "Looking for RP" in green over your head,
+    a green LFRP on your target card, a green ring on the RP Map, and you sort first in Nearby.
+  CONDITIONS (Extended's auras)
+    Home > Conditions...: Injured, Drunk, Soaked, Disguised... or your own, for a while or until you
+    remove them. Shown on your bar, profile and target card. Workshop items can put one on when
+    used (a pint makes you Tipsy for 30 minutes) or take one off (a bandage cures Injured).
+  PROFILE PER GEARSET (TRP3 automation)
+    Profiles > Customization > Automation: pick a profile for each gearset.
+  LINKS IN CHAT (TRP3 chat links)
+    Right-click an item > Link in chat, or on a profile press "Link in chat". It copies a tag like
+    [Healing Drop|IT-abc123]; paste it in any chat line. Commsphere players see a gold [Healing Drop]
+    they can click. Everyone else sees the plain text.
+  WEB PAGE FOR A PROFILE
+    On any profile, "Web link" copies https://<your server>/c/Name-Surname@World. It shows the
+    profile in the Blitzball look and gives Discord a preview card. Hidden characters don't show;
+    18+ profiles show only the name.
+  QUESTS
+    A step can finish by itself when they reach a spot ("Use where I'm standing") or have an
+    item in their bag. Talk lines can have a face (a game icon) for the speaker.
+  LETTERS
+    Giving a document lets you deliver it later (an hour, tomorrow, three days). It arrives as
+    "A letter has arrived from...".
+  CRAFTING
+    In the Workshop an item can have a recipe (ingredients from your other creations). Anyone who
+    carries one can right-click it > Make another, which uses the ingredients from their bag.
+  SCENES (/sphere scene)
+    Start a scene where you are, or join one nearby, party or not. /roll 1d20+5 Perception
+    posts a roll to your current chat channel; the Scene window has buttons for it and lists
+    what everyone in the scene rolled. (If Blitz HUD is on, its /roll is used: same dice.)
+    "Keep a log" writes what scene members say to a text file on your PC (Open logs folder).
+  TEAM BANK
+    On an FC or team page, members get "Team bank": shared items anyone on the roster can take
+    or add to, from anywhere.
+  EVENT PINS
+    On your own event post, "Pin to my spot" puts a gold star there on the RP Map from an hour
+    before it starts until a few hours after.
+  THANKS
+    On someone's profile, "Thank" sends a short note after a scene. You read yours in
+    Profiles > Thanks and can show up to six on your profile.
+
+NEW IN 1.1.0
+  UPDATING THE SERVER: in the server folder run  npx wrangler deploy  . That's all: it adds the new
+  tables by itself the first time it starts. Do it before you release the plugin.
+  STATS       Edit profile > Stats. Starts with FFX's eight; rename, change, switch off, remove or add any.
+              /roll Agility rolls that stat (also when Blitz HUD answers /roll).
+  TONIGHT     On Home while you're not in a party. Scenes only show there if whoever starts one ticks the box.
+              Looking for RP lists people who switched it on and are playing now; their zone shows only if
+              they share it on the RP Map.
+  MEMORIES    Journal > Memories. Written when a scene ends, if two or more characters were in it.
+  SPHERES     Journal > Spheres. 12 each, up to 24 lines. Record only takes what YOU say and emote.
+  BONDS       Profiles > Bonds. Ask from someone's profile. Nothing shows until both say yes.
+  MATCHES     A Blitzball team's page > + Match. Owner and captains keep the score. When both teams are on
+              Commsphere the other side confirms the final score before it counts.

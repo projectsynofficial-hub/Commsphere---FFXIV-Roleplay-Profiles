@@ -100,7 +100,7 @@ public sealed partial class MainWindow
         rosterPick = -1;
         teamLoadingId = id;
         if (teamSel?.Id != id) teamSel = null;
-        Ses.Act(api => api.Team(id), t => { if (teamLoadingId == id) teamSel = t; });
+        Ses.Act(api => api.Team(id), t => { if (teamLoadingId == id) teamSel = t; if (t.Kind == "blitzball" && Ses.SignedIn) Story.LoadMatches(t.Id); });
     }
 
     private void TeamsTab(float lx, float lw, float top, Vector2 pMin, Vector2 pMax, Vector2 max)
@@ -248,7 +248,7 @@ public sealed partial class MainWindow
             TextRight(new Vector2(x + w - 8 * S, y), "IC", Teal);
         }
         y += 22 * S;
-        var subsH = t.SubTeams.Count > 0 ? 34 * S + t.SubTeams.Count * 30 * S : 0;
+        var subsH = t.SubTeams.Count > 0 ? 34 * S + t.SubTeams.Count * 30 * S : MatchesHeight(t);
         var rosterH = Math.Max(80 * S, pMax.Y - y - subsH - 24 * S);
         ImGui.SetCursorScreenPos(new Vector2(x, y));
         Options.PushFieldStyle();
@@ -316,6 +316,8 @@ public sealed partial class MainWindow
             }
         }
 
+        else if (t.Kind == "blitzball") MatchRows(t, x, w, y + rosterH + 10 * S);
+
         TeamReportPopup(t);
         var hints = new List<(string, string, Action)>();
         if (t.About != "") hints.Add(("A", "About", () => ImGui.OpenPopup("teamabout")));
@@ -336,6 +338,7 @@ public sealed partial class MainWindow
         {
             hints.Add(("R", "Report", () => ImGui.OpenPopup("teamreport")));
         }
+        if (t.Kind == "blitzball" && RunsTeam(t)) hints.Add(("M", "+ Match", () => StartMatch(t, null)));
         if (t.Mine || t.Roster.Any(r => r.Me))
             hints.Add(("K", "Team bank", () => OpenBank(t.Id, t.Name)));
         hints.Add(("F", "Refresh", () => OpenTeam(t.Id)));
@@ -343,6 +346,7 @@ public sealed partial class MainWindow
 
         AboutPopup(t);
         AddMePopup(t);
+        MatchPopup(t);
     }
 
     private void AboutPopup(Team t)

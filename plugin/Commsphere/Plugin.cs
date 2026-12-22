@@ -39,6 +39,8 @@ public sealed class Plugin : IDalamudPlugin
     public static UI.DocumentWindow Doc { get; private set; } = null!;
     public static UI.DialogueWindow Talk { get; private set; } = null!;
     public static UI.SceneWindow SceneWin { get; private set; } = null!;
+    public static UI.SphereWindow SphereWin { get; private set; } = null!;
+    public static UI.ScoreWindow Score { get; private set; } = null!;
     public static UI.ItemViewWindow ItemView { get; private set; } = null!;
     public static UI.TutorialWindow Tutorial { get; private set; } = null!;
 
@@ -76,18 +78,23 @@ public sealed class Plugin : IDalamudPlugin
         windows.AddWindow(Talk);
         SceneWin = new UI.SceneWindow();
         windows.AddWindow(SceneWin);
+        SphereWin = new UI.SphereWindow();
+        windows.AddWindow(SphereWin);
+        Score = new UI.ScoreWindow();
+        windows.AddWindow(Score);
         ItemView = new UI.ItemViewWindow();
         windows.AddWindow(ItemView);
         Tutorial = new UI.TutorialWindow();
         windows.AddWindow(Tutorial);
 
         Cmd.AddHandler("/commsphere", new CommandInfo(OnCommand) { HelpMessage = "Open the Commsphere RP Network window." });
-        Cmd.AddHandler("/sphere", new CommandInfo(OnCommand) { HelpMessage = "Open Commsphere. \"/sphere on\" / \"/sphere off\": in or out of character. \"/sphere npc\": NPC speech. \"/sphere scene\": the Scene window. \"/sphere tutorial\": how it all works. \"/sphere roll 2d6\": roll in your scene." });
+        Cmd.AddHandler("/sphere", new CommandInfo(OnCommand) { HelpMessage = "Open Commsphere. \"/sphere on\" / \"/sphere off\": in or out of character. \"/sphere npc\": NPC speech. \"/sphere scene\": the Scene window. \"/sphere tutorial\": how it all works." });
 
         Pi.UiBuilder.Draw += windows.Draw;
         Pi.UiBuilder.Draw += Sfx.Flush;
         Pi.UiBuilder.Draw += ThemeSong.Tick;
         Pi.UiBuilder.Draw += UI.MapOverlay.Draw;
+        Pi.UiBuilder.Draw += UI.SphereOverlay.Draw;
         Pi.UiBuilder.Draw += UI.GameCursor.Apply;
         Pi.UiBuilder.OpenMainUi += OpenMain;
         Pi.UiBuilder.OpenConfigUi += OpenSettings;
@@ -101,6 +108,9 @@ public sealed class Plugin : IDalamudPlugin
         PfWatch.Init();
         ChatNames.Init();
         NamePlates.Init();
+        RollCommand.Init();
+        RollStats.Init();
+        Story.Init();
 
         if (Session.SignedIn && !string.IsNullOrEmpty(Config.ServerUrl))
             Session.Refresh();
@@ -118,6 +128,7 @@ public sealed class Plugin : IDalamudPlugin
     {
         Cache.Forget();
         Workshop.Reset();
+        Story.Reset();
         welcomed = false;
         if (Session.SignedIn && !string.IsNullOrEmpty(Config.ServerUrl))
             Session.Refresh();
@@ -145,13 +156,6 @@ public sealed class Plugin : IDalamudPlugin
         if (a == "scene")
         {
             SceneWin.IsOpen = !SceneWin.IsOpen;
-            return;
-        }
-        if (a.StartsWith("roll"))
-        {
-            var spec = a.Length > 4 ? a[4..].Trim() : "1d20";
-            if (Scenes.Current is { } sc) Scenes.Act("roll", sc.Id, spec == "" ? "1d20" : spec);
-            else Chat.Print("[Commsphere] Join a scene to roll (/sphere scene).");
             return;
         }
         Main.IsOpen = !Main.IsOpen;
@@ -224,6 +228,8 @@ public sealed class Plugin : IDalamudPlugin
         nextTick = DateTime.UtcNow.AddSeconds(1);
         PfWatch.Tick();
         NamePlates.Tick();
+        RollCommand.Tick();
+        Story.Tick();
         RpMap.Tick();
         Workshop.Tick();
         Workshop.CheckGoals();
@@ -300,6 +306,7 @@ public sealed class Plugin : IDalamudPlugin
         Pi.UiBuilder.Draw -= Sfx.Flush;
         Pi.UiBuilder.Draw -= ThemeSong.Tick;
         Pi.UiBuilder.Draw -= UI.MapOverlay.Draw;
+        Pi.UiBuilder.Draw -= UI.SphereOverlay.Draw;
         ThemeSong.Stop();
         RpMap.Dispose();
         Pi.UiBuilder.Draw -= UI.GameCursor.Apply;
@@ -308,6 +315,8 @@ public sealed class Plugin : IDalamudPlugin
         Pi.UiBuilder.OpenMainUi -= OpenMain;
         Pi.UiBuilder.OpenConfigUi -= OpenSettings;
         Cs.Login -= OnLogin;
+        RollCommand.Dispose();
+        RollStats.Dispose();
         Cmd.RemoveHandler("/commsphere");
         Cmd.RemoveHandler("/sphere");
         windows.RemoveAllWindows();

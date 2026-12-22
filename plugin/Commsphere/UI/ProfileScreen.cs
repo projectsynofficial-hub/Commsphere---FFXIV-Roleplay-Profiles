@@ -123,6 +123,7 @@ public sealed partial class MainWindow
                 if (!Cfg.FlaggedMature.Remove(key)) { Cfg.FlaggedMature.Add(key); Cfg.MatureAllowed.Remove(key); }
                 Cfg.Save();
             }),
+            ("B", "Bond", () => { bondAsk = ""; ImGui.OpenPopup("bondpop"); }),
             ("T", "Thank", () => { thankText = ""; ImGui.OpenPopup("thankpop"); }),
             ("W", "Web link", () =>
             {
@@ -137,6 +138,7 @@ public sealed partial class MainWindow
             ("R", "Report", () => ImGui.OpenPopup("reportpop")),
             ("F", "Refresh", () => Plugin.Cache.Forget()));
         ThankPopup(prof);
+        BondPopup(prof);
         BigPortrait(min, max);
     }
 
@@ -627,6 +629,61 @@ public sealed partial class MainWindow
                 using (Use(Small))
                     Text(new Vector2(sx0, cy), "No details filled in yet.", Soft);
             cy += Math.Max(1, perCol) * (pillH + 10 * S) + 10 * S;
+
+            // stats: what they roll with. On your own profile a click rolls it
+            var stats = c.ShownStats;
+            if (stats.Count > 0)
+            {
+                cy = SubHeading(sx0, sx1, cy, "Stats");
+                var own = Ses.Current is { } mc && mc.Name == prof.Name && mc.World == prof.World;
+                // two columns, down the left then the right, like the game's
+                var down = (stats.Count + 1) / 2;
+                for (var i = 0; i < stats.Count; i++)
+                {
+                    var p = new Vector2(sx0 + i / down * (colW + 28 * S), cy + i % down * (pillH + 10 * S));
+                    StatPill(p, colW, pillH, Fit(stats[i].Name.Trim(), colW * 0.62f), stats[i].Shown);
+                    if (!own) continue;
+                    var (roll, over) = Hit($"##stat{i}", p, new Vector2(colW, pillH));
+                    if (over) { DL.AddRect(p, p + new Vector2(colW, pillH), U(Gold), 0, ImDrawFlags.None, 1.6f * S); ImGui.SetTooltip($"/roll {stats[i].Name.Trim()}   {stats[i].Expr}"); }
+                    if (roll) RollCommand.Do(stats[i].Name);
+                }
+                cy += down * (pillH + 10 * S) + 10 * S;
+            }
+
+            // Blitzball: their team, position and record, and the next match
+            var blitz = prof.Teams.Where(t => t.Kind == "blitzball").Take(3).ToList();
+            if (blitz.Count > 0)
+            {
+                cy = SubHeading(sx0, sx1, cy, "Blitzball");
+                foreach (var t in blitz)
+                {
+                    StatPill(new Vector2(sx0, cy), colW, pillH, Fit(t.Name, colW * 0.55f), t.Position == "" ? "On the roster" : TeamLabels.PositionName(t.Position));
+                    StatPill(new Vector2(sx0 + colW + 28 * S, cy), colW, pillH, "Record", $"{t.Wins} - {t.Losses} - {t.Draws}");
+                    cy += pillH + 10 * S;
+                }
+                if (prof.Match is { } nm)
+                {
+                    StatPill(new Vector2(sx0, cy), sx1 - sx0, pillH, "Next match", $"{nm.Home} vs {nm.Away}, {(nm.Status == "live" ? "playing now" : DateTimeOffset.FromUnixTimeMilliseconds(nm.Starts).ToLocalTime().ToString("ddd d MMM h:mm tt"))}");
+                    cy += pillH + 10 * S;
+                }
+                cy += 10 * S;
+            }
+
+            // bonds: people who are something to them (both sides agreed)
+            if (prof.Bonds.Count > 0)
+            {
+                cy = SubHeading(sx0, sx1, cy, "Bonds");
+                for (var i = 0; i < prof.Bonds.Count; i++)
+                {
+                    var bd = prof.Bonds[i];
+                    var p = new Vector2(sx0 + i % 2 * (colW + 28 * S), cy + i / 2 * (pillH + 10 * S));
+                    StatPill(p, colW, pillH, Fit(bd.Label, colW * 0.5f), bd.Display);
+                    var (go, over) = Hit($"##pbond{i}", p, new Vector2(colW, pillH));
+                    if (over) DL.AddRect(p, p + new Vector2(colW, pillH), U(Gold), 0, ImDrawFlags.None, 1.6f * S);
+                    if (go) { var back = profileReturn; ShowPlayer(bd.Name, bd.World); profileReturn = back; }
+                }
+                cy += (prof.Bonds.Count + 1) / 2 * (pillH + 10 * S) + 10 * S;
+            }
 
             // personality meters
             var traits = c.Traits.Where(t => t.Left.Trim() != "" || t.Right.Trim() != "").ToList();

@@ -80,10 +80,10 @@ public sealed partial class MainWindow
         var bx1 = x1 - cmdW - 24 * S;
         var members = PartyMembers();
         var solo = members.Count <= 1;
-        var others = solo ? NearbyMembers(6) : members.Skip(1).ToList();
-        // alone with nobody around: your other characters fill the space instead
+        var others = solo ? NearbyMembers(3) : members.Skip(1).ToList();
+        // alone: Tonight fills the space (your other characters, if the server can't say what's on)
         var alts = false;
-        if (solo && others.Count == 0 && Ses.Me != null && members.Count > 0)
+        if (solo && others.Count == 0 && Ses.Me != null && members.Count > 0 && (Ses.Current == null || Story.TonightFailed))
         {
             others = Ses.Me.Characters.Where(ch => ch.Name != members[0].Name)
                 .Select(ch => new Member(ch.Name, ch.World, "", 0, null)).Take(6).ToList();
@@ -115,6 +115,7 @@ public sealed partial class MainWindow
 
         for (var i = 0; i < everyone.Count || i < slots + 1; i++)
         {
+            if (solo && i >= everyone.Count) break;
             if (i == 1 && solo)
             {
                 // a clear band saying this isn't a party: who these people are instead
@@ -189,6 +190,7 @@ public sealed partial class MainWindow
                 y += curH;
             }
         }
+        if (solo && !alts && c != null) TonightBlock(x0 + 6 * S, bx1, y + 6 * S, footY - 8 * S);
         CurrentlyPopup();
         if (pendingHomePopup != null) { ImGui.OpenPopup(pendingHomePopup); pendingHomePopup = null; }
         AuraPopup();
@@ -251,8 +253,8 @@ public sealed partial class MainWindow
         "Items" => "The bag: things you carry, gifts waiting, stashes.",
         "Give item..." => "Hand them something from your bag.",
         "Workshop" => "Make your own items, letters, books and quests.",
-        "Quest Journal" => "Quests you're on, and where each one stands.",
-        "Profiles" => "Your profiles, pets, linked characters and look.",
+        "Journal" => "Your quests, memories of your scenes, and memory spheres.",
+        "Profiles" => "Your profiles, pets, bonds, linked characters and look.",
         "Directory" => "Everyone on Commsphere: look people up, see who's around.",
         "Config" => "Settings: windows, sounds, filters, the RP map.",
         "Help" => "The tutorial: how everything here works.",
@@ -328,8 +330,8 @@ public sealed partial class MainWindow
         {
             new("Items", () => { itemsFor = null; giveTo = null; itemsTab = waiting > 0 ? 1 : 0; Page = Page.Items; Workshop.Load(); }, Badge: waiting),
             new("Workshop", () => { itemsFor = null; giveTo = null; Page = Page.Workshop; if (!Workshop.MineLoaded) Workshop.LoadCreations(); }),
-            new("Quest Journal", () => Page = Page.Journal),
-            new("Profiles", () => { show = Show.Profile; Page = Page.Cards; }),
+            new("Journal", () => { Page = Page.Journal; if (Story.NewMemories > 0) journalTab = 1; }, Badge: Story.NewMemories),
+            new("Profiles", () => { show = Show.Profile; Page = Story.BondsWaiting > 0 ? Page.Bonds : Page.Cards; }, Badge: Story.BondsWaiting),
             new("Directory", () => { show = Show.Profile; Page = Page.Directory; }),
             new("Config", () => Page = Page.Settings),
             new("Help", () => Plugin.Tutorial.Open(0)),

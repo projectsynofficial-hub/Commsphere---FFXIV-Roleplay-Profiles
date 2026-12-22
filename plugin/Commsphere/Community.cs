@@ -54,6 +54,7 @@ public class SceneState
 {
     public Scene? Current { get; set; }
     public List<SceneHere> Here { get; set; } = new();
+    public int BondRequests { get; set; }
 }
 
 public class TeamBank
@@ -68,8 +69,8 @@ public sealed partial class Api
     public Task<JsonElement> SetLfrp(long characterId, bool lfrp) => UpdateCharacter(characterId, new { lfrp });
     public Task<JsonElement> SetAuras(long characterId, List<Aura> auras) => UpdateCharacter(characterId, new { auras });
 
-    public Task<Created> StartScene(long characterId, string title, RpMap.Place p) =>
-        Send<Created>(HttpMethod.Post, "/scenes", new { characterId, title, world = p.World, territory = p.Territory, ward = p.Ward, zone = p.Zone });
+    public Task<Created> StartScene(long characterId, string title, RpMap.Place p, bool listed) =>
+        Send<Created>(HttpMethod.Post, "/scenes", new { characterId, title, world = p.World, territory = p.Territory, ward = p.Ward, zone = p.Zone, listed });
     public Task<SceneState> Scenes(long characterId, RpMap.Place? p) =>
         Send<SceneState>(HttpMethod.Get, $"/scenes?characterId={characterId}&world={Uri.EscapeDataString(p?.World ?? "")}&territory={p?.Territory ?? 0}&ward={p?.Ward ?? 0}");
     public Task<JsonElement> SceneAction(string id, string what, long characterId, string spec = "", string label = "") =>
@@ -95,8 +96,8 @@ public sealed partial class Api
 }
 
 /// <summary>
-/// Scenes: a group roleplaying together right now, party or not. Dice rolled in the scene are rolled by the
-/// server, so nobody can fake them, and everyone in it sees them in chat. While you're in a scene Commsphere
+/// Scenes: a group roleplaying together right now, party or not. Dice are the ordinary /roll in
+/// chat; the Scene window keeps a list of what its members rolled. While you're in a scene Commsphere
 /// can keep a log of what its members say (on this PC only), to read back or share afterwards.
 /// </summary>
 public static class Scenes
@@ -145,7 +146,7 @@ public static class Scenes
         var cur = s.Current;
         if (cur != null && cur.Id == lastScene)
         {
-            // new rolls go to chat (yours included, so everyone reads the same thing)
+            // rolls from someone still on 1.0.0 (its dice went through the server): show them in chat
             foreach (var r in cur.Rolls.Where(r => r.Id > lastRoll))
                 Plugin.Chat.Print(new XivChatEntry
                 {
@@ -158,6 +159,9 @@ public static class Scenes
                     }),
                 });
         }
+        if ((cur?.Id ?? "") != lastScene) ChatRolls.Clear();
+        if (lastScene != "" && cur?.Id != lastScene) Story.SceneOver();
+        Story.BondRequests(s.BondRequests);
         lastScene = cur?.Id ?? "";
         lastRoll = cur?.Rolls.Count > 0 ? cur.Rolls.Max(r => r.Id) : lastRoll;
         if (cur == null) lastRoll = 0;
@@ -165,10 +169,10 @@ public static class Scenes
         Note = "";
     }
 
-    public static void Start(string title)
+    public static void Start(string title, bool listed)
     {
         if (Plugin.Session.Current is not { } c || RpMap.Where() is not { } p) { Plugin.Session.Note("Step into the world first.", true); return; }
-        Plugin.Session.Act(api => api.StartScene(c.Id, title, p), _ => { next = DateTime.MinValue; Refresh(); }, "Scene started. People nearby can join it from their Scene window.");
+        Plugin.Session.Act(api => api.StartScene(c.Id, title, p, listed), _ => { next = DateTime.MinValue; Refresh(); }, "Scene started. People nearby can join it from their Scene window.");
     }
 
     public static void Act(string what, string id, string spec = "", string label = "")
@@ -176,6 +180,27 @@ public static class Scenes
         if (Plugin.Session.Current is not { } c) return;
         var msg = what switch { "join" => "You joined the scene.", "leave" => "You left the scene.", "end" => "Scene ended.", _ => null };
         Plugin.Session.Act(api => api.SceneAction(id, what, c.Id, spec, label), _ => { next = DateTime.MinValue; Refresh(); }, msg);
+    }
+
+    // ---------- rolls: /roll lines in chat from people in the scene ----------
+
+    public record ChatRoll(string Name, Dice.Roll Roll, long At);
+
+    public static readonly List<ChatRoll> ChatRolls = new();
+
+    /// <summary>Called for every chat line, before names are swapped for RP names.</summary>
+    public static void OnRoll(XivChatType type, string sender, string text)
+    {
+        var cur = Current;
+        if (cur == null || type == XivChatType.TellOutgoing || !LogTypes.Contains(type) || !text.Contains("[Roll]")) return;
+        if (Dice.Parse(text) is not { } r) return;
+        var member = cur.Members.FirstOrDefault(m => sender.Contains(m.Name));
+        if (member == null) return;
+        ChatRolls.Add(new ChatRoll(member.Display != "" ? member.Display : member.Name, r, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
+        if (ChatRolls.Count > 60) ChatRolls.RemoveAt(0);
+        // your own go to the server as well, so the scene's memory can recall the best ones
+        if (member.Name == Plugin.Ot.LocalPlayer?.Name.TextValue && Plugin.Session.Current is { } c)
+            Story.Quietly(() => Plugin.Api.SceneRolled(cur.Id, c.Id, r));
     }
 
     // ---------- the scene log (this PC only) ----------

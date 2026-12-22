@@ -116,7 +116,8 @@ public sealed partial class MainWindow
     private List<Applicant> applicants = [];
     private string applyText = "";
     private int applyChar;
-    private List<Team> myTeams = [];
+    private List<Team> myTeams = [];        // the ones you run
+    private List<Team> joinedTeams = [];    // and every one you're in
     private int editTeam;
     private string editDate = "", editTime = "";
     private int editZone;   // 0 = my local time, 1 = server time (UTC)
@@ -189,7 +190,7 @@ public sealed partial class MainWindow
             try
             {
                 var res = await Plugin.Api.Teams("", "", false, true, 0);
-                await Plugin.Framework.RunOnFrameworkThread(() => myTeams = res.Results.Where(t => t.Mine).ToList());
+                await Plugin.Framework.RunOnFrameworkThread(() => { myTeams = res.Results.Where(t => t.Mine).ToList(); joinedTeams = res.Results; });
             }
             catch (Exception e)
             {
@@ -237,6 +238,7 @@ public sealed partial class MainWindow
                     if (!more) board.Clear();
                     board.AddRange(res.Results);
                     boardMore = res.More;
+                    if (boardOpenId != null) { boardSel = board.FirstOrDefault(p => p.Id == boardOpenId) ?? boardSel; boardOpenId = null; }
                     if (boardSel != null)
                         boardSel = board.FirstOrDefault(p => p.Id == boardSel.Id);
                 });

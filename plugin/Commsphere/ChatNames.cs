@@ -40,6 +40,8 @@ public static class ChatNames
         {
             // the scene log, and item / profile links (both work whatever the name settings are)
             Scenes.OnChat(kind, m.Sender.TextValue, m.Message.TextValue);
+            Scenes.OnRoll(kind, m.Sender.TextValue, m.Message.TextValue);
+            Story.Record(kind, m.Sender.TextValue, m.Message.TextValue);
             if (cfg.ChatLinks && ChatLinks.Has(m.Message.TextValue))
                 m.Message = ChatLinks.Rewrite(m.Message);
         }

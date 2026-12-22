@@ -7,8 +7,8 @@ using static Commsphere.UI.Blitz;
 namespace Commsphere.UI;
 
 /// <summary>
-/// The Scene window: start a scene where you are, or join one nearby; see who's in it; roll dice the server
-/// rolls for you (everyone in the scene sees the result in chat); and keep a log of the scene on this PC.
+/// The Scene window: start a scene where you are, or join one nearby; see who's in it; roll dice
+/// into chat (the same as /roll) and look back over what everyone rolled; and keep a log of the scene on this PC.
 /// </summary>
 public sealed class SceneWindow : Window
 {
@@ -45,11 +45,13 @@ public sealed class SceneWindow : Window
         if (cur == null)
         {
             using (Use(Menu)) ImGui.TextColored(Gold, "Start a scene here");
-            ImGui.TextColored(Soft, "A group roleplaying together, party or not. Dice in a scene are rolled by\nthe server and everyone in it sees them.");
+            ImGui.TextColored(Soft, "A group roleplaying together, party or not. When it ends,\neveryone who was there gets a page about it in their Journal.");
             ImGui.SetNextItemWidth(w - 90 * S);
             ImGui.InputTextWithHint("##scenetitle", "Smugglers at the Goblet...", ref title, 60);
             ImGui.SameLine();
-            if (ImGui.Button("Start")) { Scenes.Start(title.Trim() == "" ? "A scene" : title.Trim()); title = ""; }
+            if (ImGui.Button("Start")) { Scenes.Start(title.Trim() == "" ? "A scene" : title.Trim(), cfg.SceneListed); title = ""; }
+            var listed = cfg.SceneListed;
+            if (ImGui.Checkbox("Anyone on your data centre can find it under Tonight", ref listed)) { cfg.SceneListed = listed; cfg.Save(); }
             ImGui.Dummy(new Vector2(1, 10 * S));
             using (Use(Menu)) ImGui.TextColored(Gold, "Scenes where you are");
             if (Scenes.State.Here.Count == 0) ImGui.TextColored(Soft, "None right now.");
@@ -77,35 +79,50 @@ public sealed class SceneWindow : Window
 
         ImGui.Dummy(new Vector2(1, 8 * S));
         ImGui.TextColored(Teal, "Roll");
+        ImGui.SameLine();
+        ImGui.TextColored(Soft, "into your current chat channel");
         ImGui.SetNextItemWidth(90 * S);
-        ImGui.InputText("##dice", ref dice, 20);
+        ImGui.InputText("##dice", ref dice, 60);
         ImGui.SameLine();
         ImGui.SetNextItemWidth(w - 200 * S);
         ImGui.InputTextWithHint("##rolllabel", "What for (Stealth, Strength...)", ref label, 40);
         ImGui.SameLine();
-        if (ImGui.Button("Roll")) Scenes.Act("roll", cur.Id, dice, label);
+        if (ImGui.Button("Roll")) RollCommand.Do($"{dice} {label}".Trim());
         foreach (var q in new[] { "1d20", "1d100", "2d6", "1d6" })
         {
-            if (ImGui.SmallButton(q)) Scenes.Act("roll", cur.Id, q, label);
+            if (ImGui.SmallButton(q)) RollCommand.Do($"{q} {label}");
             ImGui.SameLine();
         }
         ImGui.NewLine();
+        // your profile's stats, one button each
+        var stats = RollStats.Mine;
+        for (var i = 0; i < stats.Count; i++)
+        {
+            var text = $"{stats[i].Name} {stats[i].Shown}";
+            if (i > 0 && ImGui.GetItemRectMax().X + Measure(text).X + 30 * S < ImGui.GetWindowPos().X + w) ImGui.SameLine();
+            if (ImGui.SmallButton($"{text}##st{i}")) RollCommand.Do(stats[i].Name);
+        }
 
         ImGui.Dummy(new Vector2(1, 6 * S));
         var listH = ImGui.GetContentRegionAvail().Y - 74 * S;
         if (ImGui.BeginChild("##rolls", new Vector2(w, Math.Max(60 * S, listH))))
         {
-            foreach (var r in cur.Rolls.AsEnumerable().Reverse())
+            // chat rolls, plus any from people still on 1.0.0, newest first
+            var rolls = Scenes.ChatRolls
+                .Select(r => (r.At, r.Name, r.Roll.Label, r.Roll.Expr, r.Roll.Total, Dice: r.Roll.Dice + (r.Roll.Mod != 0 ? $" {r.Roll.Mod:+0;-0}" : ""), Col: r.Roll.Nat1 ? Orange : Gold))
+                .Concat(cur.Rolls.Select(r => (At: r.Created, r.Name, r.Label, Expr: r.Spec, r.Total, Dice: "[" + string.Join(",", r.Rolls) + "]", Col: Gold)))
+                .OrderByDescending(r => r.At).ToList();
+            foreach (var r in rolls)
             {
                 ImGui.TextColored(White, r.Name);
                 ImGui.SameLine();
-                ImGui.TextColored(Soft, (r.Label != "" ? r.Label + ": " : "") + r.Spec);
+                ImGui.TextColored(Soft, (r.Label != "" ? r.Label + ": " : "") + r.Expr);
                 ImGui.SameLine();
-                ImGui.TextColored(Gold, r.Total.ToString());
+                ImGui.TextColored(r.Col, r.Total.ToString());
                 ImGui.SameLine();
-                ImGui.TextColored(Dim, "(" + string.Join(" + ", r.Rolls) + ")");
+                ImGui.TextColored(Dim, r.Dice);
             }
-            if (cur.Rolls.Count == 0) ImGui.TextColored(Soft, "No rolls yet.");
+            if (rolls.Count == 0) ImGui.TextColored(Soft, "No rolls yet.");
         }
         ImGui.EndChild();
 

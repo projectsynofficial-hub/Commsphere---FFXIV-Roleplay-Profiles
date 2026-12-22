@@ -110,7 +110,7 @@ public sealed partial class MainWindow
             UText(col, value);
             yy += 26 * S;
         }
-        Row("Reported", rep.What switch { "post" => "A board post", "team" => "An FC or team page", "pf" => "A Party Finder listing", "card" => "A profile", "item" => "A Workshop item, document or quest", "stash" => "A stash", _ => "The character" }, White);
+        Row("Reported", rep.What switch { "post" => "A board post", "team" => "An FC or team page", "pf" => "A Party Finder listing", "card" => "A profile", "item" => "A Workshop item, document or quest", "stash" => "A stash", "sphere" => "A memory sphere", _ => "The character" }, White);
         if (rep.Title != "") Row("Title", rep.Title, Orange);
         Row("State", rep.Hidden ? "Hidden" : "Visible", rep.Hidden ? Soft : Green);
         Row("Account", rep.Account == "" ? "(character not found)" : rep.Banned ? "Suspended" : "Active", rep.Banned ? Red : White);

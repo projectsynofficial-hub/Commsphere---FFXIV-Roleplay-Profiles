@@ -81,6 +81,10 @@ public class Configuration : IPluginConfiguration
     public bool DialogueTypewriter { get; set; } = true; // quest talk appears letter by letter
     public bool TutorialSeen { get; set; }               // the tutorial opens by itself until it's been closed once
     public bool ChatLinks { get; set; } = true;          // [Item|IT-...] tags in chat become gold clickable links
+    public bool SceneListed { get; set; }                // your scenes show under Tonight on other people's Home
+    public bool ShowSpheres { get; set; } = true;        // memory spheres float where they were left
+    public HashSet<string> SpheresPlayed { get; set; } = new();
+    public Dictionary<long, long> MemorySeen { get; set; } = new();   // character id -> the newest memory they've looked at
     public bool SceneLog { get; set; }                   // write what scene members say to a text file on this PC
     public Dictionary<int, string> GearsetCards { get; set; } = new();   // gearset number -> card id
     // quest progress, per character: "<characterId>:<itemId>"

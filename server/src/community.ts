@@ -5,6 +5,7 @@
 import {
   Env, HttpError, json, now, randomToken, nameKey, body, str, auth, limit, HOUR, ownCharacter, optionalAuth, throttle, liveAuras,
 } from "./core";
+import { SCENE_IDLE_MS, SCENE_MAX_MS, bondsWaiting, closeScene } from "./story";
 import { addToBag, ownStack, takeFromStack, itemOut, ITEM_COLS, rollDice } from "./extended";
 
 type Obj = Record<string, unknown>;
@@ -13,7 +14,6 @@ const int = (v: unknown, lo: number, hi: number, d = lo) => {
   const n = Math.floor(Number(v));
   return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : d;
 };
-const SCENE_IDLE_MS = 4 * HOUR;       // a scene nobody's touched in 4 hours is over
 const MAX_SCENE_MEMBERS = 40;
 const DICE = /^\s*(\d{1,2})d(\d{1,3})\s*([+-]\s*\d{1,3})?\s*$/i;
 
@@ -33,7 +33,7 @@ async function memberDisplay(env: Env, sceneId: string) {
 async function sceneOut(env: Env, s: Obj, since = 0) {
   const rolls = await env.DB.prepare(
     `SELECT r.*, ch.name FROM scene_rolls r JOIN characters ch ON ch.id = r.character_id
-     WHERE r.scene_id = ? AND r.id > ? ORDER BY r.id DESC LIMIT 60`).bind(s.id, since).all<Obj>();
+     WHERE r.scene_id = ? AND r.id > ? AND r.posted = 0 ORDER BY r.id DESC LIMIT 60`).bind(s.id, since).all<Obj>();
   return {
     id: s.id, title: s.title, world: s.world, territory: s.territory, ward: s.ward, zone: s.zone, open: s.open === 1,
     owner: s.owner_name ?? "", ownerWorld: s.owner_world ?? "", created: s.created, updated: s.updated,
@@ -67,6 +67,16 @@ function aboutText(a: Obj): string {
 
 const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
 
+/** You're in one scene at a time: step out of any other, and close it if you were the last one there. */
+async function leaveOthers(env: Env, cid: unknown, except: string) {
+  const r = await env.DB.prepare("SELECT s.* FROM scene_members m JOIN scenes s ON s.id = m.scene_id WHERE m.character_id = ? AND m.scene_id <> ?").bind(cid, except).all<Obj>();
+  for (const s of r.results) {
+    await env.DB.prepare("DELETE FROM scene_members WHERE scene_id = ? AND character_id = ?").bind(s.id, cid).run();
+    const left = await env.DB.prepare("SELECT 1 AS x FROM scene_members WHERE scene_id = ? LIMIT 1").bind(s.id).first();
+    if (!left) await closeScene(env, s);
+  }
+}
+
 export async function communityRoutes(req: Request, env: Env, m: string, path: string, url: URL): Promise<Response | null> {
   // ===== scenes =====
   if (m === "POST" && path === "/scenes") {
@@ -78,10 +88,11 @@ export async function communityRoutes(req: Request, env: Env, m: string, path: s
     const id = "SC-" + randomToken(9).replace(/[-_]/g, "x");
     const t = now();
     // you're in one scene at a time
-    await env.DB.prepare("DELETE FROM scene_members WHERE character_id = ?").bind(c.id).run();
-    await env.DB.prepare("INSERT INTO scenes (id, account_id, character_id, title, world, territory, ward, zone, created, updated) VALUES (?,?,?,?,?,?,?,?,?,?)")
-      .bind(id, account, c.id, title, String(b.world ?? "").slice(0, 20), int(b.territory, 0, 100000), int(b.ward, 0, 60), String(b.zone ?? "").slice(0, 60), t, t).run();
+    await leaveOthers(env, c.id, id);
+    await env.DB.prepare("INSERT INTO scenes (id, account_id, character_id, title, world, territory, ward, zone, created, updated, listed) VALUES (?,?,?,?,?,?,?,?,?,?,?)")
+      .bind(id, account, c.id, title, String(b.world ?? "").slice(0, 20), int(b.territory, 0, 100000), int(b.ward, 0, 60), String(b.zone ?? "").slice(0, 60), t, t, b.listed === true ? 1 : 0).run();
     await env.DB.prepare("INSERT INTO scene_members (scene_id, character_id, joined) VALUES (?,?,?)").bind(id, c.id, t).run();
+    await env.DB.prepare("INSERT OR IGNORE INTO scene_people (scene_id, character_id) VALUES (?,?)").bind(id, c.id).run();
     return json({ ok: true, id });
   }
 
@@ -91,22 +102,28 @@ export async function communityRoutes(req: Request, env: Env, m: string, path: s
     throttle(`scenes:${account}`, 60, 60_000);
     const cid = int(url.searchParams.get("characterId"), 0, 1e12);
     const c = await ownCharacter(env, account, cid);
+    // the plugin asks this every minute while you play, so it's also how "playing now" is known
+    if (Number(c.seen ?? 0) < now() - 5 * 60_000) await env.DB.prepare("UPDATE characters SET seen = ? WHERE id = ?").bind(now(), c.id).run();
     const mine = await env.DB.prepare(
       `SELECT s.*, ch.name AS owner_name, ch.world AS owner_world FROM scene_members m JOIN scenes s ON s.id = m.scene_id AND s.open = 1
        JOIN characters ch ON ch.id = s.character_id WHERE m.character_id = ? AND s.updated > ? LIMIT 1`)
       .bind(c.id, now() - SCENE_IDLE_MS).first<Obj>();
+    // someone's still in it: keep it from going idle
+    if (mine && Number(mine.updated) < now() - 10 * 60_000 && Number(mine.created) > now() - SCENE_MAX_MS)
+      await env.DB.prepare("UPDATE scenes SET updated = ? WHERE id = ?").bind(now(), mine.id).run();
     const here = await env.DB.prepare(
       `SELECT s.*, ch.name AS owner_name, ch.world AS owner_world, (SELECT COUNT(*) FROM scene_members m WHERE m.scene_id = s.id) AS n
        FROM scenes s JOIN characters ch ON ch.id = s.character_id
        WHERE lower(s.world) = lower(?) AND s.territory = ? AND s.ward = ? AND s.open = 1 AND s.updated > ? ORDER BY s.updated DESC LIMIT 20`)
       .bind(String(url.searchParams.get("world") ?? ""), int(url.searchParams.get("territory"), 0, 100000), int(url.searchParams.get("ward"), 0, 60), now() - SCENE_IDLE_MS).all<Obj>();
     return json({
+      bondRequests: await bondsWaiting(env, c.id),
       current: mine ? await sceneOut(env, mine, int(url.searchParams.get("since"), 0, 1e15)) : null,
       here: here.results.map((s) => ({ id: s.id, title: s.title, owner: s.owner_name, ownerWorld: s.owner_world, zone: s.zone, count: s.n, updated: s.updated })),
     });
   }
 
-  const scm = path.match(/^\/scenes\/(SC-[A-Za-z0-9]{6,20})\/(join|leave|roll|end)$/);
+  const scm = path.match(/^\/scenes\/(SC-[A-Za-z0-9]{6,20})\/(join|leave|roll|rolled|end)$/);
   if (m === "POST" && scm) {
     const account = await auth(req, env);
     const b = await body<Obj>(req);
@@ -117,17 +134,26 @@ export async function communityRoutes(req: Request, env: Env, m: string, path: s
     if (what === "join") {
       const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM scene_members WHERE scene_id = ?").bind(s.id).first<{ n: number }>();
       if ((n?.n ?? 0) >= MAX_SCENE_MEMBERS) throw new HttpError(400, "That scene is full.");
-      await env.DB.prepare("DELETE FROM scene_members WHERE character_id = ?").bind(c.id).run();
+      await leaveOthers(env, c.id, String(s.id));
+      await env.DB.prepare("INSERT OR IGNORE INTO scene_people (scene_id, character_id) VALUES (?,?)").bind(s.id, c.id).run();
       await env.DB.prepare("INSERT OR IGNORE INTO scene_members (scene_id, character_id, joined) VALUES (?,?,?)").bind(s.id, c.id, now()).run();
     } else if (what === "leave") {
       await env.DB.prepare("DELETE FROM scene_members WHERE scene_id = ? AND character_id = ?").bind(s.id, c.id).run();
       const left = await env.DB.prepare("SELECT COUNT(*) AS n FROM scene_members WHERE scene_id = ?").bind(s.id).first<{ n: number }>();
-      if ((left?.n ?? 0) === 0) await env.DB.prepare("UPDATE scenes SET open = 0 WHERE id = ?").bind(s.id).run();
+      if ((left?.n ?? 0) === 0) return json({ ok: true, memory: await closeScene(env, s) });
     } else if (what === "end") {
       if (s.account_id !== account) throw new HttpError(403, "Only whoever started the scene can end it.");
-      await env.DB.prepare("UPDATE scenes SET open = 0 WHERE id = ?").bind(s.id).run();
-      await env.DB.prepare("DELETE FROM scene_members WHERE scene_id = ?").bind(s.id).run();
-      return json({ ok: true });
+      return json({ ok: true, memory: await closeScene(env, s) });
+    } else if (what === "rolled") {
+      // a /roll already posted in chat, sent along by whoever rolled it so the scene's memory can recall it
+      await limit(env, `rolled:${account}`, 400, HOUR);
+      const inIt = await env.DB.prepare("SELECT 1 AS x FROM scene_members WHERE scene_id = ? AND character_id = ?").bind(s.id, c.id).first();
+      if (!inIt) throw new HttpError(403, "You aren't in that scene.");
+      const spec = String(b.spec ?? "").slice(0, 60);
+      if (!/^[0-9dD+\-]{2,60}$/.test(spec)) throw new HttpError(400, "That isn't a roll.");
+      const dice = (Array.isArray(b.rolls) ? b.rolls : []).slice(0, 50).map((x) => int(x, 0, 1000, 0));
+      await env.DB.prepare("INSERT INTO scene_rolls (scene_id, character_id, label, spec, rolls, total, created, posted) VALUES (?,?,?,?,?,?,?,1)")
+        .bind(s.id, c.id, str(b.label, 40, "label").trim(), spec, JSON.stringify(dice), int(b.total, -1_000_000, 1_000_000, 0), now()).run();
     } else {
       await limit(env, `roll:${account}`, 300, HOUR, "That's a lot of rolling. Take a breath.");
       const inIt = await env.DB.prepare("SELECT 1 AS x FROM scene_members WHERE scene_id = ? AND character_id = ?").bind(s.id, c.id).first();

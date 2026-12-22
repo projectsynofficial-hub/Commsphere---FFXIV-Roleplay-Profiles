@@ -8,7 +8,12 @@ An FFXIV roleplay profile plugin for Dalamud: TRP3-style RP profiles, items and 
 - In Character status, Looking for RP, conditions (auras)
 - Profiles on your target, names over heads, RP names in chat
 - Items, letters and quests you make yourself; gifts, trades, stashes in the world, team banks
-- Scenes with shared dice rolls, an RP map, a board, teams and events, thank-you notes
+- Dice in chat (`/roll 1d20+5`, or `/roll Agility` for a stat on your profile), scenes, an RP map, a board, teams and events, thank-you notes
+- Tonight: who's looking for RP, open scenes, events and matches on your data centre
+- Memory spheres: leave a moment in the world for others to find, play and answer
+- Scene memories: a Journal page for everyone who was there, once a scene ends
+- Bonds on both characters' profiles, once both agree
+- Blitzball teams: positions, matches, a hand-kept scoreboard, records
 
 ## Install (players)
 1. In game, `/xlsettings` > Experimental > Custom Plugin Repositories, add

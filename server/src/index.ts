@@ -10,6 +10,7 @@ import { pullXivpf } from "./xivpf";
 import { CODE_TTL_MS, Env, HOUR, HttpError, LODESTONE, MAX_BATCH, MAX_CARDS, MAX_CHARACTERS, MAX_ICON, MAX_PETS, MAX_PICTURE, MAX_SECTION_BYTES, PET_KINDS, auth, body, hits, isAdmin, json, limit, nameKey, now, optionalAuth, ownCharacter, randomCode, randomToken, requireAdmin, section, sha256, sniffImage, str, throttle, validName, cleanAuras, liveAuras, ensureColumns } from "./core";
 import { extendedRoutes, expireTrades } from "./extended";
 import { communityRoutes } from "./community";
+import { storyRoutes, bondsFor, closeIdleScenes, forgetCharacters } from "./story";
 // ---------- Lodestone ----------
 
 async function lodestoneFetch(url: string): Promise<string> {
@@ -203,6 +204,12 @@ async function route(req: Request, env: Env, ctx?: ExecutionContext): Promise<Re
   }
 
 
+  // Memories, spheres, bonds, matches and Tonight.
+  if (/^\/(memories|spheres|bonds|matches|tonight)(\/|$)/.test(path)) {
+    const r = await storyRoutes(req, env, m, path, url);
+    if (r) return r;
+  }
+
   // Step 1: get a code to put in your Lodestone profile.
   if (m === "POST" && path === "/auth/start") {
     throttle(`start:${ip}`, 10, 60_000);
@@ -301,6 +308,8 @@ async function route(req: Request, env: Env, ctx?: ExecutionContext): Promise<Re
       env.DB.prepare("DELETE FROM team_members WHERE character_id IN (SELECT id FROM characters WHERE account_id = ?)").bind(account),
       env.DB.prepare("DELETE FROM cards WHERE account_id = ?").bind(account),
       env.DB.prepare("DELETE FROM pets WHERE account_id = ?").bind(account),
+      env.DB.prepare("DELETE FROM matches WHERE home_team IN (SELECT id FROM teams WHERE account_id = ?) AND status <> 'done'").bind(account),
+      ...forgetCharacters(env, "SELECT id FROM characters WHERE account_id = ?", account),
       env.DB.prepare("DELETE FROM characters WHERE account_id = ?").bind(account),
       env.DB.prepare("DELETE FROM tokens WHERE account_id = ?").bind(account),
       env.DB.prepare("DELETE FROM accounts WHERE id = ?").bind(account),
@@ -462,6 +471,7 @@ async function route(req: Request, env: Env, ctx?: ExecutionContext): Promise<Re
       env.DB.prepare("DELETE FROM applications WHERE character_id = ?").bind(c.id),
       env.DB.prepare("DELETE FROM team_members WHERE character_id = ?").bind(c.id),
       env.DB.prepare("DELETE FROM pets WHERE character_id = ?").bind(c.id),
+      ...forgetCharacters(env, "?", c.id),
     ]);
     await env.DB.prepare("DELETE FROM characters WHERE id = ?").bind(c.id).run();
     return json({ ok: true });
@@ -530,13 +540,13 @@ async function route(req: Request, env: Env, ctx?: ExecutionContext): Promise<Re
   if (m === "POST" && path === "/report") {
     throttle(`report:${ip}`, 5, 60_000);
     await limit(env, `report:${ip}`, 20, 24 * HOUR, "You've sent a lot of reports today. Thank you; try again tomorrow.");
-    const b = await body<{ name: string; world: string; cardId?: string; postId?: string; teamId?: string; pfId?: number; itemId?: string; stashId?: string; reason: string }>(req);
+    const b = await body<{ name: string; world: string; cardId?: string; postId?: string; teamId?: string; pfId?: number; itemId?: string; stashId?: string; sphereId?: string; reason: string }>(req);
     const reason = str(b.reason, 500, "reason").trim();
     if (reason.length < 3) throw new HttpError(400, "Say briefly what's wrong.");
     let reporter: string | null = null;
     if (req.headers.get("authorization")) { try { reporter = await auth(req, env); } catch { reporter = null; } }
     await env.DB.prepare("INSERT INTO reports (reporter, name_key, card_id, reason, created) VALUES (?,?,?,?,?)")
-      .bind(reporter, nameKey(String(b.name ?? ""), String(b.world ?? "")), b.cardId ?? (b.itemId ? `item:${String(b.itemId).slice(0, 40)}` : b.stashId ? `stash:${String(b.stashId).slice(0, 40)}` : b.postId ? `post:${String(b.postId).slice(0, 40)}` : b.teamId ? `team:${String(b.teamId).slice(0, 40)}` : b.pfId ? `pf:${Math.floor(Number(b.pfId))}` : null), reason, now()).run();
+      .bind(reporter, nameKey(String(b.name ?? ""), String(b.world ?? "")), b.cardId ?? (b.itemId ? `item:${String(b.itemId).slice(0, 40)}` : b.stashId ? `stash:${String(b.stashId).slice(0, 40)}` : b.sphereId ? `sphere:${String(b.sphereId).slice(0, 40)}` : b.postId ? `post:${String(b.postId).slice(0, 40)}` : b.teamId ? `team:${String(b.teamId).slice(0, 40)}` : b.pfId ? `pf:${Math.floor(Number(b.pfId))}` : null), reason, now()).run();
     return json({ ok: true });
   }
 
@@ -753,7 +763,7 @@ async function route(req: Request, env: Env, ctx?: ExecutionContext): Promise<Re
       ? await env.DB.prepare("SELECT * FROM cards WHERE id = ? AND hidden = 0").bind(c.active_card).first<Record<string, unknown>>()
       : null;
     const teams = await env.DB.prepare(
-      `SELECT t.id, t.name, t.kind, t.tag, m.position, m.role FROM team_members m JOIN teams t ON t.id = m.team_id AND t.hidden = 0
+      `SELECT t.id, t.name, t.kind, t.tag, t.wins, t.losses, t.draws, m.position, m.role FROM team_members m JOIN teams t ON t.id = m.team_id AND t.hidden = 0
        WHERE m.character_id = ? ORDER BY t.kind, t.name`).bind(c.id).all<Record<string, unknown>>();
     const pets = await env.DB.prepare("SELECT * FROM pets WHERE character_id = ? AND hidden = 0 ORDER BY created").bind(c.id).all<Record<string, unknown>>();
     let thanks: Record<string, unknown>[] = [];
@@ -762,9 +772,20 @@ async function route(req: Request, env: Env, ctx?: ExecutionContext): Promise<Re
         `SELECT k.text, k.created, f.name AS from_name, f.world AS from_world FROM kudos k JOIN characters f ON f.id = k.from_char
          WHERE k.to_char = ? AND k.shown = 1 ORDER BY k.created DESC LIMIT 6`).bind(c.id).all<Record<string, unknown>>()).results;
     } catch { thanks = []; }
+    let bonds: Record<string, unknown>[] = [];
+    try { bonds = await bondsFor(env, c.id); } catch { bonds = []; }
+    // the next match of any Blitzball team they're on
+    let match: Record<string, unknown> | null = null;
+    try {
+      match = await env.DB.prepare(
+        `SELECT mt.id, mt.starts, mt.place, mt.status, h.name AS home, coalesce(w.name, mt.away_name) AS away FROM matches mt JOIN teams h ON h.id = mt.home_team AND h.hidden = 0
+         LEFT JOIN teams w ON w.id = mt.away_team JOIN team_members m ON m.team_id IN (mt.home_team, mt.away_team) AND m.character_id = ?
+         WHERE mt.status IN ('planned','live') AND mt.starts > ? ORDER BY mt.starts LIMIT 1`).bind(c.id, now() - 3 * HOUR).first<Record<string, unknown>>();
+    } catch { match = null; }
     return json({
       found: true, name: c.name, world: c.world, status: statusOut(c), card: card ? cardOut(card) : null, teams: teams.results, pets: pets.results.map(petOut),
       thanks: thanks.map((k) => ({ from: k.from_name, fromWorld: k.from_world, text: k.text, created: k.created })),
+      bonds, match,
     });
   }
 
@@ -1013,6 +1034,9 @@ async function teamRoutes(req: Request, env: Env, m: string, path: string, url: 
         env.DB.prepare("UPDATE teams SET parent_id = NULL WHERE parent_id = ?").bind(id),
         env.DB.prepare("UPDATE posts SET team_id = NULL WHERE team_id = ?").bind(id),
         env.DB.prepare("DELETE FROM team_members WHERE team_id = ?").bind(id),
+        env.DB.prepare("DELETE FROM matches WHERE home_team = ? AND status <> 'done'").bind(id),
+        env.DB.prepare("UPDATE matches SET away_team = NULL WHERE away_team = ?").bind(id),
+        env.DB.prepare("UPDATE spheres SET audience = 'bonds', team_id = '' WHERE team_id = ?").bind(id),
         env.DB.prepare("DELETE FROM teams WHERE id = ?").bind(id),
       ]);
       return json({ ok: true });
@@ -1076,6 +1100,11 @@ async function adminRoutes(req: Request, env: Env, m: string, path: string, url:
         what = target.startsWith("item:") ? "item" : "stash"; targetId = target.slice(what.length + 1);
         const t = await env.DB.prepare(`SELECT name, hidden FROM ${what === "item" ? "items" : "stashes"} WHERE id = ?`).bind(targetId).first<Record<string, unknown>>();
         title = String(t?.name ?? `(${what} is gone)`); hidden = t?.hidden === 1;
+      } else if (target.startsWith("sphere:")) {
+        targetId = target.slice(7); what = "sphere";
+        const t = await env.DB.prepare("SELECT title, lines, hidden FROM spheres WHERE id = ?").bind(targetId).first<Record<string, unknown>>();
+        let first = ""; try { first = String(JSON.parse(String(t?.lines ?? "[]"))[0]?.text ?? ""); } catch { first = ""; }
+        title = t ? `${t.title}: ${first}`.slice(0, 120) : "(sphere is gone)"; hidden = t?.hidden === 1;
       } else if (target.startsWith("team:")) {
         targetId = target.slice(5); what = "team";
         const t = await env.DB.prepare("SELECT name, hidden FROM teams WHERE id = ?").bind(targetId).first<Record<string, unknown>>();
@@ -1120,7 +1149,7 @@ async function adminRoutes(req: Request, env: Env, m: string, path: string, url:
       await env.DB.prepare("UPDATE characters SET picture_hidden = ?, v_status = v_status + 1 WHERE id = ?").bind(b.hidden ? 1 : 0, Number(b.id)).run();
       return json({ ok: true });
     }
-    const table = b.what === "card" ? "cards" : b.what === "post" ? "posts" : b.what === "team" ? "teams" : b.what === "pet" ? "pets" : b.what === "item" ? "items" : b.what === "stash" ? "stashes" : null;
+    const table = b.what === "card" ? "cards" : b.what === "post" ? "posts" : b.what === "team" ? "teams" : b.what === "pet" ? "pets" : b.what === "item" ? "items" : b.what === "stash" ? "stashes" : b.what === "sphere" ? "spheres" : null;
     if (!table) throw new HttpError(400, "Hide what?");
     await env.DB.prepare(`UPDATE ${table} SET hidden = ? WHERE id = ?`).bind(b.hidden ? 1 : 0, String(b.id)).run();
     if (table === "cards") await env.DB.prepare("UPDATE cards SET v_c = v_c + 1, v_a = v_a + 1, v_m = v_m + 1 WHERE id = ?").bind(String(b.id)).run();
@@ -1236,6 +1265,7 @@ export default {
     ctx.waitUntil(runPull(env));
     ctx.waitUntil(env.DB.prepare("DELETE FROM rpmap WHERE updated < ?").bind(now() - MAP_STALE_MS).run());
     ctx.waitUntil(expireTrades(env));
+    ctx.waitUntil(closeIdleScenes(env));
   },
 
   async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {

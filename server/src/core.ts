@@ -193,11 +193,36 @@ const LATE_COLUMNS = [
   "ALTER TABLE trades ADD COLUMN deliver_at INTEGER NOT NULL DEFAULT 0",
   "ALTER TABLE inventory ADD COLUMN slot TEXT NOT NULL DEFAULT ''",
   "ALTER TABLE characters ADD COLUMN open_bag INTEGER NOT NULL DEFAULT 0",
+  "ALTER TABLE characters ADD COLUMN seen INTEGER NOT NULL DEFAULT 0",
+  "ALTER TABLE scenes ADD COLUMN listed INTEGER NOT NULL DEFAULT 0",
+  "ALTER TABLE scene_rolls ADD COLUMN posted INTEGER NOT NULL DEFAULT 0",
 ];
-let schemaChecked = false;
-export async function ensureColumns(env: Env) {
-  if (schemaChecked) return;
-  schemaChecked = true;
+// Tables from 1.1.0, also in schema.sql: made here too, so updating a server is just "deploy".
+const LATE_TABLES = [
+  "CREATE TABLE IF NOT EXISTS scene_people ( scene_id TEXT NOT NULL, character_id INTEGER NOT NULL, PRIMARY KEY (scene_id, character_id) )",
+  "CREATE TABLE IF NOT EXISTS memories ( id TEXT PRIMARY KEY, scene_id TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, title TEXT NOT NULL, world TEXT NOT NULL, zone TEXT NOT NULL DEFAULT '', ward INTEGER NOT NULL DEFAULT 0, data TEXT NOT NULL, started INTEGER NOT NULL, ended INTEGER NOT NULL )",
+  "CREATE TABLE IF NOT EXISTS memory_people ( memory_id TEXT NOT NULL, character_id INTEGER NOT NULL, note TEXT NOT NULL DEFAULT '', removed INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (memory_id, character_id) )",
+  "CREATE INDEX IF NOT EXISTS memory_people_char ON memory_people(character_id)",
+  "CREATE TABLE IF NOT EXISTS spheres ( id TEXT PRIMARY KEY, account_id TEXT NOT NULL, character_id INTEGER NOT NULL, title TEXT NOT NULL, lines TEXT NOT NULL, world TEXT NOT NULL, territory INTEGER NOT NULL, map INTEGER NOT NULL DEFAULT 0, zone TEXT NOT NULL, ward INTEGER NOT NULL DEFAULT 0, plot INTEGER NOT NULL DEFAULT 0, x REAL NOT NULL, y REAL NOT NULL, z REAL NOT NULL, audience TEXT NOT NULL DEFAULT 'anyone', team_id TEXT NOT NULL DEFAULT '', key_item TEXT NOT NULL DEFAULT '', hidden_scan INTEGER NOT NULL DEFAULT 0, mature INTEGER NOT NULL DEFAULT 0, plays INTEGER NOT NULL DEFAULT 0, hidden INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL, updated INTEGER NOT NULL )",
+  "CREATE INDEX IF NOT EXISTS spheres_spot ON spheres(territory, world)",
+  "CREATE INDEX IF NOT EXISTS spheres_owner ON spheres(account_id)",
+  "CREATE TABLE IF NOT EXISTS sphere_replies ( id INTEGER PRIMARY KEY AUTOINCREMENT, sphere_id TEXT NOT NULL, account_id TEXT NOT NULL, character_id INTEGER NOT NULL, text TEXT NOT NULL, created INTEGER NOT NULL )",
+  "CREATE INDEX IF NOT EXISTS sphere_replies_sphere ON sphere_replies(sphere_id, created)",
+  "CREATE TABLE IF NOT EXISTS bonds ( id INTEGER PRIMARY KEY AUTOINCREMENT, from_char INTEGER NOT NULL, to_char INTEGER NOT NULL, from_label TEXT NOT NULL, to_label TEXT NOT NULL DEFAULT '', from_shown INTEGER NOT NULL DEFAULT 1, to_shown INTEGER NOT NULL DEFAULT 1, status TEXT NOT NULL DEFAULT 'open', created INTEGER NOT NULL, updated INTEGER NOT NULL )",
+  "CREATE INDEX IF NOT EXISTS bonds_from ON bonds(from_char)",
+  "CREATE INDEX IF NOT EXISTS bonds_to ON bonds(to_char)",
+  "CREATE TABLE IF NOT EXISTS matches ( id TEXT PRIMARY KEY, home_team TEXT NOT NULL, away_team TEXT, away_name TEXT NOT NULL DEFAULT '', stage TEXT NOT NULL DEFAULT '', place TEXT NOT NULL DEFAULT '', starts INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'planned', final_by TEXT NOT NULL DEFAULT '', home_score INTEGER NOT NULL DEFAULT 0, away_score INTEGER NOT NULL DEFAULT 0, note TEXT NOT NULL DEFAULT '', created_by TEXT NOT NULL, created INTEGER NOT NULL, updated INTEGER NOT NULL )",
+  "CREATE INDEX IF NOT EXISTS matches_home ON matches(home_team, starts)",
+  "CREATE INDEX IF NOT EXISTS matches_away ON matches(away_team, starts)",
+  "CREATE INDEX IF NOT EXISTS matches_when ON matches(status, starts)",
+];
+let schemaReady: Promise<void> | null = null;
+export function ensureColumns(env: Env): Promise<void> {
+  return (schemaReady ??= addMissing(env));
+}
+async function addMissing(env: Env) {
+  try { await env.DB.batch(LATE_TABLES.map((sql) => env.DB.prepare(sql))); }
+  catch (e) { console.error("tables", e); }
   for (const sql of LATE_COLUMNS) {
     try { await env.DB.prepare(sql).run(); }
     catch { /* already there, or the table doesn't exist yet (run schema.sql) */ }

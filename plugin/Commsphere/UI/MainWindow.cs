@@ -9,7 +9,7 @@ using static Commsphere.UI.Blitz;
 
 namespace Commsphere.UI;
 
-public enum Page { Broadcast, Cards, Pets, Items, Journal, Thanks, TunedIn, Directory, Party, Characters, Customize, Settings, Moderation, Workshop }
+public enum Page { Broadcast, Cards, Pets, Items, Journal, Thanks, TunedIn, Directory, Party, Characters, Customize, Settings, Moderation, Workshop, Bonds }
 
 /// <summary>
 /// The one Commsphere window, laid out like TRP3 (menu on the left, list in the middle, details on the right)
@@ -26,8 +26,8 @@ public sealed partial class MainWindow : Window
         ("Home", Page.Party, [Page.Broadcast]),
         ("Items", Page.Items, []),
         ("Workshop", Page.Workshop, []),
-        ("Quest Journal", Page.Journal, []),
-        ("Profiles", Page.Cards, [Page.Pets, Page.Characters, Page.Thanks, Page.Customize]),
+        ("Journal", Page.Journal, []),
+        ("Profiles", Page.Cards, [Page.Pets, Page.Characters, Page.Bonds, Page.Thanks, Page.Customize]),
         ("Directory", Page.Directory, [Page.TunedIn]),
         ("Config", Page.Settings, []),
         ("Moderation", Page.Moderation, []),
@@ -49,7 +49,9 @@ public sealed partial class MainWindow : Window
             case "directory": Page = Page.Directory; dirTab = 0; break;
             case "items": Page = Page.Items; itemsTab = 0; Workshop.Load(); break;
             case "workshop": Page = Page.Workshop; itemsTab = 3; if (!Workshop.MineLoaded) Workshop.LoadCreations(); break;
-            case "journal": Page = Page.Journal; break;
+            case "journal": Page = Page.Journal; journalTab = 0; break;
+            case "spheres": Page = Page.Journal; journalTab = 2; break;
+            case "memories": Page = Page.Journal; journalTab = 1; Story.LoadMemories(); break;
             case "scene": Plugin.SceneWin.IsOpen = true; break;
             case "settings4": Page = Page.Settings; settingsSel = 4; break;
             case "settings5": Page = Page.Settings; settingsSel = 5; break;
@@ -57,8 +59,8 @@ public sealed partial class MainWindow : Window
         show = Show.Profile;
     }
 
-    private static readonly string[] ProfileTabs = ["Profiles", "Pets", "Characters", "Thanks", "Customization"];
-    private static readonly Page[] ProfilePages = [Page.Cards, Page.Pets, Page.Characters, Page.Thanks, Page.Customize];
+    private static readonly string[] ProfileTabs = ["Profiles", "Pets", "Characters", "Bonds", "Thanks", "Customization"];
+    private static readonly Page[] ProfilePages = [Page.Cards, Page.Pets, Page.Characters, Page.Bonds, Page.Thanks, Page.Customize];
 
     // where Back goes after a profile opened from somewhere other than Recently Seen (the Party page's Status)
     private Page? profileReturn;
@@ -272,6 +274,7 @@ public sealed partial class MainWindow : Window
             case Page.Workshop: itemsTab = 3; itemsFor = null; bankFor = null; giveTo = null; ItemsPage(lx, top, panelMax, max); break;
             case Page.Journal: JournalPage(lx, lw, top, panelMin, panelMax, max); break;
             case Page.Thanks: ProfileGroupTabs(lx, top, panelMin); ThanksPage(lx, lw, top + 40 * S, panelMin, panelMax, max); break;
+            case Page.Bonds: ProfileGroupTabs(lx, top, panelMin); BondsPage(lx, lw, top + 40 * S, panelMin, panelMax, max); break;
             case Page.Characters: ProfileGroupTabs(lx, top, panelMin); CharactersPage(lx, lw, top + 40 * S, panelMin, panelMax); break;
             case Page.Customize: ProfileGroupTabs(lx, top, panelMin); CustomizePage(lx, lw, top + 40 * S, panelMin, panelMax); break;
             case Page.Settings: SettingsPage(lx, lw, top, panelMin, panelMax); break;
@@ -680,6 +683,9 @@ public sealed partial class MainWindow : Window
                 if (giveTo != null) { if (!dry) { giveTo = null; Page = Page.Party; } return true; }
                 if (bagOpen != null) { if (!dry) bagOpen = null; return true; }
                 if (Workshop.Opened != null) { if (!dry) Workshop.Opened = null; return true; }
+                break;
+            case Page.Journal:
+                if (sphereEdit != null && journalTab == 2) { if (!dry) { sphereEdit = null; Story.Recording = null; } return true; }
                 break;
             case Page.Workshop:
                 if (wsEdit != null) { if (!dry) wsEdit = null; return true; }
@@ -1851,6 +1857,9 @@ public sealed partial class MainWindow : Window
                 var stash = Cfg.MapShowStashes;
                 o.Toggle("Show stashes", ref stash, "After a scan, stashes people have left in the zone show as small gold boxes (yours in teal). Hidden ones only turn up when you walk up to them.");
                 if (stash != Cfg.MapShowStashes) { Cfg.MapShowStashes = stash; save = true; }
+                var sph = Cfg.ShowSpheres;
+                o.Toggle("Show memory spheres", ref sph, "Spheres people have left float where they left them, and show on the map after a scan. Never in combat, duties or cutscenes.");
+                if (sph != Cfg.ShowSpheres) { Cfg.ShowSpheres = sph; save = true; }
                 o.Heading("Items & Quests");
                 bool gn = Cfg.GiftNotify, tw = Cfg.DialogueTypewriter;
                 o.Toggle("Tell me about gifts", ref gn, "A chat line when someone sends you an item. Checked once a minute.");

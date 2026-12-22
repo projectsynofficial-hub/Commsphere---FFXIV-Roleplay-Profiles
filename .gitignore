@@ -1,0 +1,12 @@
+# build output
+bin/
+obj/
+*.zip
+# server
+node_modules/
+.wrangler/
+.dev.vars
+# your own server settings (database id, buckets): copy wrangler.example.toml to wrangler.toml
+server/wrangler.toml
+# your personal sound swaps
+MySounds/

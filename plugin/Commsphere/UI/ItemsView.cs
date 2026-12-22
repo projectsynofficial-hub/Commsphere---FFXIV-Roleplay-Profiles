@@ -387,6 +387,7 @@ public sealed partial class MainWindow
             var p = Workshop.StartQuest(it);
             journalSel = it.Id;
             Page = Page.Journal;
+            journalTab = 0;
             if (already == null || already.Done)
             {
                 Plugin.Chat.Print($"[Commsphere] Quest started: {it.Name}");
@@ -1302,7 +1303,7 @@ public sealed partial class MainWindow
     private void QuestFields(Options o, WsItem e)
     {
         var d = e.Data;
-        o.Begin("Summary", "What the quest is about, shown in the Quest Journal.");
+        o.Begin("Summary", "What the quest is about, shown in the Journal.");
         var sm = d.Summary;
         ImGui.InputTextMultiline("##wssum", ref sm, 600, new Vector2(o.ValueW, 60 * S)); d.Summary = sm;
         o.Finish();
@@ -1363,7 +1364,7 @@ public sealed partial class MainWindow
         }
 
         o.Heading("Talk at this step");
-        o.Note("Played with Talk in the Quest Journal, one line at a time. Give a line answers to choose from; an answer can carry on, end the talk, jump to another step or finish the quest.");
+        o.Note("Played with Talk in the Journal, one line at a time. Give a line answers to choose from; an answer can carry on, end the talk, jump to another step or finish the quest.");
         var gotoNames = GotoNames(d);
         for (var li = 0; li < st.Dialogue.Count; li++)
         {
