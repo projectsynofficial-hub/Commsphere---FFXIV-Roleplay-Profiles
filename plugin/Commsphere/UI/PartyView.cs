@@ -18,6 +18,8 @@ public sealed partial class MainWindow
     private string homeHelp = "";
     private string currentlyEdit = "";
     private bool editCurrently;
+    private PublicProfile? askWho;   // who the Bond and Thank boxes are for, when opened from the menu
+    private string? askPop;
     private static (Vector2 Min, Vector2 Max) myLine;   // the Currently line in your own bar, as last drawn
     private DateTime homeNearbyAt = DateTime.MinValue;
 
@@ -78,7 +80,7 @@ public sealed partial class MainWindow
     {
         var x0 = lx;
         var x1 = pMax.X;
-        var cmdW = 230 * S;
+        var cmdW = 280 * S;
         var bx1 = x1 - cmdW - 24 * S;
         var members = PartyMembers();
         var solo = members.Count <= 1;
@@ -173,7 +175,7 @@ public sealed partial class MainWindow
                 homeHelp = me ? "Your character info." : onNet ? $"{m.Name}'s character info." : $"{m.Name} isn't on Commsphere.";
             if (onBadge && hov) ImGui.SetTooltip(c!.Status.Ic == 1 ? "Click to go Out of Character" : "Click to go In Character");
             var mm = m;
-            RightClickMenu(at, at + new Vector2(w, h), m.Name, () => MemberCommands(mm, mm.Name == members[0].Name).Where(x => x.Label != "Target").Select(x => new MenuItem(x.Label, x.Do, Gap: x.Gap)).Concat(GameMenu.For(mm.Name, mm.World)).ToList());
+            RightClickMenu(at, at + new Vector2(w, h), m.Name, () => MemberCommands(mm, mm.Name == members[0].Name).Where(x => x.Label != "Send Tell" && !GameLabels.Contains(x.Label)).Select(x => new MenuItem(x.Label, x.Do, Gap: x.Gap)).Concat(GameMenu.For(mm.Name, mm.World)).ToList());
             if (hov && !onNet && !me && prof != null) ImGui.SetTooltip($"{m.Name} isn't on Commsphere.");
             MemberBar(at, w, h, m, me ? MyProfile() : prof, sel, hov && !onBadge, me, me || !solo ? BarKind.Party : alts ? BarKind.Alt : BarKind.Nearby);
             y += h + 8 * S;
@@ -181,7 +183,8 @@ public sealed partial class MainWindow
         if (solo && !alts && c != null) TonightBlock(x0 + 6 * S, bx1, y + 6 * S, footY - 8 * S);
         if (editCurrently) { editCurrently = false; ImGui.OpenPopup("curpop"); }
         CurrentlyPopup();
-        if (pendingHomePopup != null) { ImGui.OpenPopup(pendingHomePopup); pendingHomePopup = null; }
+        if (askPop != null) { ImGui.OpenPopup(askPop); askPop = null; }
+        if (askWho != null) { ThankPopup(askWho); BondPopup(askWho); }
         AuraPopup();
 
         // footer, like the game's party menu: a strip with the clock on the left and gil on the right, then
@@ -222,7 +225,7 @@ public sealed partial class MainWindow
 
         // the command box, for whoever's picked
         var pick = everyone.FirstOrDefault(m => Configuration.Key(m.Name, m.World) == partySel);
-        if (pick.Name != null) CommandBox(new Vector2(bx1 + 16 * S, barsTop - 14 * S), cmdW, pick, members.Count > 0 && pick.Name == members[0].Name);
+        if (pick.Name != null) CommandBox(new Vector2(bx1 + 16 * S, barsTop - 14 * S), cmdW, footY - 8 * S, pick, members.Count > 0 && pick.Name == members[0].Name);
     }
 
     /// <summary>Your own profile, as the bar shows it (from your account, so it's right away and always current).</summary>
@@ -238,9 +241,11 @@ public sealed partial class MainWindow
     /// <summary>What a command does, in a line, for the Help strip.</summary>
     private static string CommandHelp(string label) => label switch
     {
-        "Status" => "Character info: their profile, full screen.",
+        "Profile" => "Character info, full screen.",
+        "Send Friend Request" => "Ask to add them to your friend list.",
+        "Kick From Party" => "Remove them from your party.",
         "Items" => "The bag: things you carry, gifts waiting, stashes.",
-        "Give item..." => "Hand them something from your bag.",
+        "Give Item" => "Hand them something from your bag.",
         "Workshop" => "Make your own items, letters, books and quests.",
         "Journal" => "Your quests, memories of your scenes, and memory spheres.",
         "Profiles" => "Your profiles, pets, bonds, linked characters and look.",
@@ -248,12 +253,14 @@ public sealed partial class MainWindow
         "Config" => "Settings: windows, sounds, filters, the RP map.",
         "Help" => "The tutorial: how everything here works.",
         "Moderation" => "Reports and moderation tools.",
-        "Conditions..." => "What's affecting you right now: injured, drunk, soaked...",
+        "Conditions" => "What's affecting you right now: injured, drunk, soaked...",
         "My status" => "In or Out of Character, what you're up to, your OOC note.",
         "Edit profile" => "Change the profile this character uses.",
         "Pick a profile" => "Choose which profile this character uses.",
         "Pets" => "Your pets' profiles.",
-        "Target" => "Target them in game.",
+        "Send Tell" => "Start a tell to them in chat.",
+        "Bond" => "Ask for a bond: rival, sibling, old flame...",
+        "Thank" => "A note after a good scene.",
         _ when label.StartsWith("Scene") => "A scene: shared dice rolls and a log for everyone in it.",
         _ => $"{label}.",
     };
@@ -266,9 +273,9 @@ public sealed partial class MainWindow
         {
             var c = Ses.Current;
             var waiting = Workshop.Gifts.Count(g => g.Incoming && g.Status == "open");
-            list.Add(new Command("Status", () => { if (c != null) { ShowPlayer(c.Name, c.World); profileReturn = Page.Party; } }, Dim: c == null));
-            list.Add(new Command(Scenes.Current != null ? "Scene: " + Scenes.Current.Title : "Scene...", () => Plugin.SceneWin.IsOpen = true, Dim: c == null));
-            list.Add(new Command("Conditions...", () => { auraEdit = c?.Status.Auras.Where(x => x.Live).Select(x => new Aura { Name = x.Name, Icon = x.Icon, Color = x.Color, Until = x.Until, Note = x.Note }).ToList() ?? []; pendingHomePopup = "aurapop"; }, Dim: c == null));
+            list.Add(new Command("Profile", () => { if (c != null) { ShowPlayer(c.Name, c.World); profileReturn = Page.Party; } }, Dim: c == null));
+            list.Add(new Command(Scenes.Current != null ? "Scene: " + Scenes.Current.Title : "Scene", () => Plugin.SceneWin.IsOpen = true, Dim: c == null));
+            list.Add(new Command("Conditions", EditConditions, Dim: c == null));
             list.Add(new Command("My status", () => Page = Page.Broadcast, Dim: c == null));
             var worn = c != null ? Ses.CardById(c.ActiveCard) : null;
             list.Add(new Command(worn != null ? "Edit profile" : "Pick a profile", () => { if (worn != null) edit.Open(worn); else Page = Page.Cards; }));
@@ -279,17 +286,16 @@ public sealed partial class MainWindow
         var onNet = prof?.Found == true && prof.Card != null;
         if (onNet)
         {
-            list.Add(new Command("Items", () => OpenTheirBag(m.Name, m.World, Page.Party)));
-            list.Add(new Command("Status", () => OpenFromParty(m, Show.About)));
-            list.Add(new Command("Give item...", () =>
+            list.Add(new Command("Profile", () => OpenFromParty(m, Show.About)));
+            list.Add(new Command("Give Item", () => GiveTo(m.Name, m.World)));
+            list.Add(new Command("Send Tell", () => GameMenu.Tell(m.Name, m.World)));
+            if (Ses.Current is { } mine)
             {
-                giveTo = (m.Name, m.World);
-                itemsFor = null;
-                itemsTab = 0;
-                bagOpen = null;
-                Page = Page.Items;
-                Workshop.Load();
-            }));
+                if (!prof!.Bonds.Any(b => b.Name == mine.Name && b.World == mine.World))
+                    list.Add(new Command("Bond", () => { bondAsk = ""; askWho = prof; askPop = "bondpop"; }));
+                list.Add(new Command("Thank", () => { thankText = ""; askWho = prof; askPop = "thankpop"; }));
+            }
+            GameOnes(list, m);
             for (var i = 1; i < CardPanel.ShowNames.Length; i++)
             {
                 var section = (Show)i;
@@ -297,8 +303,34 @@ public sealed partial class MainWindow
                 list.Add(new Command(CardPanel.ShowNames[i], () => OpenFromParty(m, section), Gap: i == 1));
             }
         }
-        if (m.Obj != null) list.Add(new Command("Target", () => Plugin.Tm.Target = m.Obj, Gap: onNet));
+        else
+        {
+            list.Add(new Command("Send Tell", () => GameMenu.Tell(m.Name, m.World)));
+            GameOnes(list, m);
+        }
         return list;
+    }
+
+    /// <summary>Friend request and kick, when they apply.</summary>
+    private static void GameOnes(List<Command> list, Member m)
+    {
+        foreach (var label in GameLabels)
+            if (GameMenu.One(m.Name, m.World, label) is { } it) list.Add(new Command(label, it.Do));
+    }
+
+    private static readonly string[] GameLabels = ["Send Friend Request", "Kick From Party"];
+
+    /// <summary>Opens your bag to pick something to hand them.</summary>
+    public void GiveTo(string name, string world)
+    {
+        giveTo = (name, world);
+        itemsFor = null;
+        bankFor = null;
+        itemsTab = 0;
+        bagOpen = null;
+        Page = Page.Items;
+        IsOpen = true;
+        Workshop.Load();
     }
 
     private void OpenTheirBag(string name, string world, Page back)
@@ -333,10 +365,10 @@ public sealed partial class MainWindow
     /// The one menu, on the right like the game's party menu: the picked person's commands first (gold heading
     /// says whose), then a line, then everything else. The hand only shows on the one you point at.
     /// </summary>
-    private void CommandBox(Vector2 p, float w, Member m, bool me)
+    private void CommandBox(Vector2 p, float w, float maxY, Member m, bool me)
     {
         var all = MemberCommands(m, me);
-        var cmds = all.Take(me ? 6 : 4).ToList();   // the rest are on the right-click menu
+        var cmds = (me ? all.Take(6) : all.TakeWhile(x => !x.Gap)).ToList();   // the rest are on the right-click menu
         var rest = MenuCommands();
         var prof = me ? MyProfile() : Plugin.Cache.GetGentle(m.Name, m.World);
         var who = prof?.Card?.DisplayName(m.Name) ?? m.Name;
@@ -344,6 +376,8 @@ public sealed partial class MainWindow
         var rowH = 34 * S;
         var lineH = 16 * S;
         var topRows = Math.Max(1, cmds.Count);
+        // a long list closes up a little rather than running past the bottom
+        rowH = Math.Clamp((maxY - p.Y - 14 * S - lineH - 20 * S) / (topRows + rest.Count), 24 * S, rowH);
         var h = (topRows + rest.Count) * rowH + lineH + 20 * S;
         var a = new Vector2(p.X, p.Y + 14 * S);
         var b = a + new Vector2(w, h);
@@ -361,7 +395,7 @@ public sealed partial class MainWindow
             using (Use(Menu))
             {
                 var tp = new Vector2(rp.X + 42 * S, rp.Y + (rowH - 2 * S - Measure(cmd.Label).Y) / 2);
-                Text(tp, Fit(cmd.Label, w - 90 * S), cmd.Dim ? Soft with { W = 0.6f } : hov ? White : new Vector4(0.88f, 0.86f, 1f, 0.9f));
+                Text(tp, Fit(cmd.Label, w - (cmd.Badge > 0 ? 90 : 62) * S), cmd.Dim ? Soft with { W = 0.6f } : hov ? White : new Vector4(0.88f, 0.86f, 1f, 0.9f));
             }
             if (cmd.Badge > 0)
             {
@@ -414,7 +448,6 @@ public sealed partial class MainWindow
         return (a, a + new Vector2(52 * S, 22 * S));
     }
 
-    private string? pendingHomePopup;
     private List<Aura> auraEdit = [];
     private string auraName = "";
     private uint auraIcon;
@@ -423,57 +456,89 @@ public sealed partial class MainWindow
     private static readonly int[] AuraMinutes = [15, 30, 60, 180, 0];
     private static readonly string[] AuraPresets = ["Injured", "Bleeding", "Drunk", "Tipsy", "Soaked", "Exhausted", "Disguised", "Masked", "Sick", "Armed", "On duty", "Busy working"];
 
-    /// <summary>Your conditions (Extended's auras): what's wrong with or true of your character right now, shown to everyone.</summary>
+    private bool auraOpen, auraShown, auraChanged;
+
+    /// <summary>Opens the Conditions box (from the menu, or by clicking a condition on your own profile).</summary>
+    private void EditConditions()
+    {
+        auraEdit = Ses.Current?.Status.Auras.Where(x => x.Live).Select(x => new Aura { Name = x.Name, Icon = x.Icon, Color = x.Color, Until = x.Until, Note = x.Note }).ToList() ?? [];
+        auraName = ""; auraIcon = 0; auraChanged = false;
+        auraOpen = true;
+    }
+
+    private void PutCondition(string name)
+    {
+        name = name.Trim();
+        if (name == "" || auraEdit.Count >= 8 && auraEdit.All(x => !x.Name.Equals(name, StringComparison.OrdinalIgnoreCase))) return;
+        auraEdit.RemoveAll(x => x.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+        var min = AuraMinutes[Math.Clamp(auraTime, 0, AuraMinutes.Length - 1)];
+        auraEdit.Add(new Aura { Name = name, Icon = auraIcon, Until = min == 0 ? 0 : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + min * 60_000L });
+        auraName = ""; auraIcon = 0; auraChanged = true;
+    }
+
+    /// <summary>
+    /// Your conditions (Extended's auras): what's wrong with or true of your character right now, shown to everyone.
+    /// Picking one puts it on, picking it again takes it off; closing the box saves.
+    /// </summary>
     private void AuraPopup()
     {
+        if (auraOpen) { auraOpen = false; auraShown = true; ImGui.OpenPopup("aurapop"); }
         Options.PushFieldStyle();
         if (ImGui.BeginPopup("aurapop"))
         {
-            var c = Ses.Current;
-            if (c == null) { ImGui.CloseCurrentPopup(); ImGui.EndPopup(); Options.PopFieldStyle(); return; }
+            ImGui.SetWindowFontScale(Blitz.Fs);
             Options.VioletTitle("Conditions");
-            ImGui.TextColored(Soft, "Shown on your bar, profile and target card. Up to 8.");
-            for (var i = 0; i < auraEdit.Count; i++)
+            ImGui.TextColored(Aqua, "Lasts");
+            ImGui.SameLine();
+            Options.Dropdown("##auratime", "For", ref auraTime, AuraTimes, 180 * S);
+            ImGui.Dummy(new Vector2(1, 2 * S));
+            // the usual ones, then any of your own: lit when they're on
+            var names = AuraPresets.Concat(auraEdit.Select(a => a.Name).Where(n => !AuraPresets.Contains(n))).ToList();
+            for (var i = 0; i < names.Count; i++)
             {
-                var a = auraEdit[i];
-                ImGui.TextColored(FromHex(a.Color, Teal), a.Name);
-                ImGui.SameLine();
-                ImGui.TextColored(Soft, a.Until == 0 ? "until removed" : a.Left() != "" ? a.Left() + " left" : "wearing off");
-                ImGui.SameLine();
-                if (ImGui.SmallButton($"Remove##aura{i}")) { auraEdit.RemoveAt(i); break; }
+                if (i % 4 != 0) ImGui.SameLine();
+                var on = auraEdit.FirstOrDefault(a => a.Name == names[i]);
+                var p = ImGui.GetCursorScreenPos();
+                var sz = new Vector2(138, 30) * S;
+                ImGui.Dummy(sz);
+                var (clicked, hov) = Hit($"##aura{i}", p, sz);
+                DL.AddRectFilled(p, p + sz, on != null ? U(0.36f, 0.2f, 0.85f, 0.95f) : U(0.02f, 0.09f, 0.22f, 0.9f), 4 * S);
+                DL.AddRect(p, p + sz, U(hov ? Gold : on != null ? White : Teal with { W = 0.45f }), 4 * S, ImDrawFlags.None, 1.3f * S);
+                using (Use(Small))
+                {
+                    var left = on?.Left() ?? "";
+                    var lw = left != "" ? Measure(left).X + 8 * S : 0;
+                    var ix = on is { Icon: > 0 } ? 24 * S : 0;
+                    if (ix > 0) GameIcon(on!.Icon, p + new Vector2(6 * S, 5 * S), 20 * S);
+                    Text(p + new Vector2(8 * S + ix, (sz.Y - Measure("A").Y) / 2), Fit(names[i], sz.X - 14 * S - ix - lw), on != null ? White : Soft);
+                    if (left != "") Text(p + new Vector2(sz.X - lw, (sz.Y - Measure("A").Y) / 2), left, Gold);
+                }
+                if (!clicked) continue;
+                Sfx.Request(on != null ? Sfx.Kind.Back : Sfx.Kind.Confirm);
+                if (on != null) { auraEdit.Remove(on); auraChanged = true; }
+                else PutCondition(names[i]);
             }
-            ImGui.Separator();
-            ImGui.TextColored(White, "Add");
-            var n = 0;
-            foreach (var pr in AuraPresets)
-            {
-                if (ImGui.SmallButton(pr)) auraName = pr;
-                if (++n % 6 != 0) ImGui.SameLine();
-            }
-            ImGui.NewLine();
+            ImGui.Dummy(new Vector2(1, 2 * S));
             var ic = auraIcon;
             if (IconPicker.Button("auraicon", ref ic, ImGui.GetFrameHeight() + 4 * S, "+")) auraIcon = ic;
             ImGui.SameLine();
-            ImGui.SetNextItemWidth(200 * S);
-            ImGui.InputTextWithHint("##auraname", "Or your own", ref auraName, 32);
+            ImGui.SetNextItemWidth(300 * S);
+            var enter = ImGui.InputTextWithHint("##auraname", "Something else...", ref auraName, 32, ImGuiInputTextFlags.EnterReturnsTrue);
             ImGui.SameLine();
-            Options.Dropdown("##auratime", "For", ref auraTime, AuraTimes, 160 * S);
-            if (ImGui.Button("Add") && auraName.Trim() != "" && auraEdit.Count < 8)
-            {
-                auraEdit.RemoveAll(x => x.Name.Equals(auraName.Trim(), StringComparison.OrdinalIgnoreCase));
-                var min = AuraMinutes[Math.Clamp(auraTime, 0, AuraMinutes.Length - 1)];
-                auraEdit.Insert(0, new Aura { Name = auraName.Trim(), Icon = auraIcon, Until = min == 0 ? 0 : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + min * 60_000L });
-                auraName = "";
-                auraIcon = 0;
-            }
-            ImGui.SameLine();
-            if (ImGui.Button("Save"))
+            if (ImGui.Button("Add") || enter) PutCondition(auraName);
+            ImGui.EndPopup();
+        }
+        else if (auraShown && !ImGui.IsPopupOpen("aurapop"))
+        {
+            auraShown = false;
+            PutCondition(auraName);   // typed but not added yet: they meant it
+            if (auraChanged && Ses.Current is { } c)
             {
                 var (cid, list) = (c.Id, auraEdit.ToList());
+                c.Status.Auras = list;   // on screen at once
+                NamePlates.Bump();
                 Ses.Act(api => api.SetAuras(cid, list), _ => { Ses.Refresh(); Plugin.Cache.Forget(); }, list.Count == 0 ? "No conditions." : "Conditions saved.");
-                ImGui.CloseCurrentPopup();
             }
-            ImGui.EndPopup();
         }
         Options.PopFieldStyle();
     }

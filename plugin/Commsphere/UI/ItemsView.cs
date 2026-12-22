@@ -23,7 +23,7 @@ public sealed partial class MainWindow
     private (string Name, string World)? itemsFor;
     private Page itemsReturn = Page.Party;
     private long? theirOpen;
-    // "Give item..." from Home: pick something from your bag for this person
+    // "Give Item" from Home: pick something from your bag for this person
     private (string Name, string World)? giveTo;
 
     // give

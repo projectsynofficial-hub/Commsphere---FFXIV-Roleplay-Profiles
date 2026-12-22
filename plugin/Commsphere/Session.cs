@@ -373,7 +373,7 @@ public sealed class ProfileCache
     private DateTime nextAsk = DateTime.MinValue;
     private volatile bool askBusy;
 
-    private static bool Stale(Entry e) => DateTime.UtcNow - e.Fetched > (e.Profile is { Found: true } ? TimeSpan.FromMinutes(10) : TimeSpan.FromMinutes(45));
+    private static bool Stale(Entry e) => DateTime.UtcNow - e.Fetched > (e.Profile is { Found: true } ? TimeSpan.FromMinutes(2) : TimeSpan.FromMinutes(45));
 
     /// <summary>
     /// For chat and name tags: what we have. Anyone new, or not checked for a while, goes on a list, and the whole list is

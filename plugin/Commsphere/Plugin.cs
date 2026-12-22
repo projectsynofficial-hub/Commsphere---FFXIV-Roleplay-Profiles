@@ -1,5 +1,6 @@
 using Commsphere.UI;
 using Dalamud.Game.ClientState.Conditions;
+using Dalamud.Game.ClientState.Objects.SubKinds;
 using Dalamud.Game.Command;
 using Dalamud.Game.Gui.ContextMenu;
 using Dalamud.Interface.Windowing;
@@ -95,6 +96,7 @@ public sealed class Plugin : IDalamudPlugin
         Pi.UiBuilder.Draw += ThemeSong.Tick;
         Pi.UiBuilder.Draw += UI.MapOverlay.Draw;
         Pi.UiBuilder.Draw += UI.SphereOverlay.Draw;
+        Pi.UiBuilder.Draw += UI.NativeMenuIcon.Draw;
         Pi.UiBuilder.Draw += UI.GameCursor.Apply;
         Pi.UiBuilder.OpenMainUi += OpenMain;
         Pi.UiBuilder.OpenConfigUi += OpenSettings;
@@ -204,19 +206,17 @@ public sealed class Plugin : IDalamudPlugin
             if (c == null)
                 return;
             var on = c.Status.Ic == 1;
-            args.AddMenuItem(new MenuItem
-            {
-                Name = on ? "Commsphere: go Out of Character" : "Commsphere: go In Character",
-                OnClicked = _ => SetOnAir(!on),
-            });
+            UI.NativeMenuIcon.Begin();
+            args.AddMenuItem(UI.NativeMenuIcon.Line(on ? "Go Out of Character" : "Go In Character", () => SetOnAir(!on)));
             return;
         }
 
-        args.AddMenuItem(new MenuItem
-        {
-            Name = "Open profile",
-            OnClicked = _ => Main.ShowPlayer(name, world),
-        });
+        UI.NativeMenuIcon.Begin();
+        args.AddMenuItem(UI.NativeMenuIcon.Line("Open profile", () => Main.ShowPlayer(name, world)));
+        // someone near you who's on Commsphere: hand them something
+        if (Session.Current != null && Cache.GetGentle(name, world) is { Found: true, Card: not null } &&
+            Ot.OfType<IPlayerCharacter>().Any(p => p.Name.TextValue == name && p.HomeWorld.RowId == t.TargetHomeWorld.RowId))
+            args.AddMenuItem(UI.NativeMenuIcon.Line("Give Item", () => Main.GiveTo(name, world)));
     }
 
     // ---------- automation + login message (checked once a second) ----------
@@ -312,6 +312,7 @@ public sealed class Plugin : IDalamudPlugin
         Pi.UiBuilder.Draw -= UI.SphereOverlay.Draw;
         ThemeSong.Stop();
         RpMap.Dispose();
+        Pi.UiBuilder.Draw -= UI.NativeMenuIcon.Draw;
         Pi.UiBuilder.Draw -= UI.GameCursor.Apply;
         UI.GameCursor.Dispose();
         Sfx.Dispose();

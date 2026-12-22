@@ -167,6 +167,7 @@ public sealed partial class MainWindow
         BondPopup(prof);
         QuickPopup();
         StylePopup();
+        AuraPopup();
         BigPortrait(min, max);
     }
 
@@ -336,7 +337,10 @@ public sealed partial class MainWindow
         DL.AddLine(new Vector2(a.X + 2 * S, a.Y + 2 * S), new Vector2(b.X - 2 * S, a.Y + 2 * S), U(1, 1, 1, 0.35f), 1f);
         var (hp, mp, lv, next) = BarNumbers(card, name, world);
 
-        // the lamp
+        // the lamp; on the character you're playing it's the switch for In / Out of Character
+        var cur = Ses.Current;
+        var self = cur != null && cur.Name == name && cur.World == world;
+        if (self) status = cur!.Status;
         var lc = new Vector2(x0 + 20 * S, y + h / 2);
         // red: an 18+ focused player; green: In Character; grey: Out of Character or not online
         var adult = card?.Misc.Adult == true;
@@ -346,7 +350,20 @@ public sealed partial class MainWindow
         DL.AddCircleFilled(lc, 7.5f * S, U(0.02f, 0.05f, 0.15f, 0.95f), 20);                 // the socket
         DL.AddCircleFilled(lc, 5.5f * S, U(lamp), 20);
         DL.AddCircleFilled(lc - new Vector2(1.8f * S), 1.8f * S, U(1, 1, 1, lit ? 0.7f : 0.25f), 10);
-        if (ImGui.IsMouseHoveringRect(lc - new Vector2(10 * S), lc + new Vector2(10 * S)))
+        if (adult && self && status?.Ic == 1) DL.AddCircle(lc, 9.5f * S, U(0.35f, 1f, 0.45f, 1f), 20, 1.6f * S);   // red already says 18+, so a green ring says IC
+        if (self)
+        {
+            var back = ImGui.GetCursorScreenPos();
+            var (flip, over) = Hit("##lamp_ic", lc - new Vector2(13 * S), new Vector2(26 * S));
+            ImGui.SetCursorScreenPos(back);
+            if (over)
+            {
+                DL.AddCircle(lc, 11.5f * S, U(1, 1, 1, 0.8f), 20, 1.4f * S);
+                ImGui.SetTooltip(status!.Ic == 1 ? "Go Out of Character" : "Go In Character");
+            }
+            if (flip) Plugin.SetOnAir(status!.Ic != 1);
+        }
+        else if (ImGui.IsMouseHoveringRect(lc - new Vector2(10 * S), lc + new Vector2(10 * S)))
             ImGui.SetTooltip((adult ? "18+ focused player. " : "") + (status == null ? "Not online" : status.Ic == 1 ? "In Character" : "Out of Character"));
 
         // laid out like the game's bar: the name on the blue part; a lighter plate from a slanted edge holding HP and MP;
@@ -583,8 +600,8 @@ public sealed partial class MainWindow
             OpenQuick(pp, pp + size, "Picture", null, null,
             [
                 new("View larger", Larger),
-                new("Frame and background...", () => { styleDraft = card.Clone().Characteristics; styleFor = card; styleUrl = url; styleOpen = true; styleChanged = false; }),
-                new("Change picture...", () => { edit.Open(card); edit.AskPicture(false, false); }),
+                new("Frame and background", () => { styleDraft = card.Clone().Characteristics; styleFor = card; styleUrl = url; styleOpen = true; styleChanged = false; }),
+                new("Change picture", () => { edit.Open(card); edit.AskPicture(false, false); }),
             ]);
         else if (bigClick && url != "") Larger();
     }
@@ -852,6 +869,7 @@ public sealed partial class MainWindow
                         DL.AddRect(ca, ca + new Vector2(ts.X + iconW + 16 * S, 24 * S), U(FromHex(a.Color, Teal) with { W = 0.7f }), 0, ImDrawFlags.None, 1f * S);
                         if (a.Icon > 0) GameIcon(a.Icon, ca + new Vector2(6 * S, 2 * S), 20 * S);
                         Text(ca + new Vector2(8 * S + iconW, (24 * S - ts.Y) / 2), t, FromHex(a.Color, Teal), false);
+                        if (MyChar(prof) && QuickRow($"##cond{a.Name}", ca, ca + new Vector2(ts.X + iconW + 16 * S, 24 * S), true)) EditConditions();
                         if (a.Note != "" && ImGui.IsMouseHoveringRect(ca, ca + new Vector2(ts.X + iconW + 16 * S, 24 * S))) ImGui.SetTooltip(a.Note);
                         ax += ts.X + iconW + 28 * S;
                     }

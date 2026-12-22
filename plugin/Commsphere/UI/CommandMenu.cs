@@ -50,6 +50,8 @@ public sealed partial class MainWindow
             if (section == Show.Notes && !notes) continue;
             list.Add(new MenuItem(CardPanel.ShowNames[i], () => { viewing = (name, world); show = section; CardPanel.PetFocus = null; }));
         }
+        if (Ses.Current is { } c && !(c.Name == name && c.World == world) && Plugin.Cache.GetGentle(name, world) is { Found: true, Card: not null })
+            list.Add(new MenuItem("Give Item", () => GiveTo(name, world), Gap: true));
         list.AddRange(GameMenu.For(name, world));
         return list;
     }

@@ -74,7 +74,8 @@ public static class NamePlates
     public static void Tick()
     {
         var myPets = Plugin.Session.Me?.Pets.Sum(p => (int)(p.Updated % 100_000)) ?? 0;   // your pets saved or changed
-        var v = Plugin.Cache.Version + settings * 100_000 + (Plugin.Session.Current?.Status.V ?? 0) * 7 + myPets * 13;
+        var v = Plugin.Cache.Version + settings * 100_000 + (Plugin.Session.Current?.Status.V ?? 0) * 7 + myPets * 13
+            + (int)(DateTimeOffset.UtcNow.ToUnixTimeSeconds() / 60 % 10_000) * 1_000_003;   // once a minute, for conditions wearing off
         if (v == seenVersion || DateTime.UtcNow - lastRedraw < TimeSpan.FromSeconds(2))
             return;
         seenVersion = v;
@@ -145,6 +146,18 @@ public static class NamePlates
         }
     }
 
+    private static void Conditions(List<Payload> parts, List<Aura> auras)
+    {
+        foreach (var a in auras)
+        {
+            var k = ChatNames.ColourKey(a.Color != "" ? a.Color : "5FE0C8");
+            if (parts.Count > 0) parts.Add(new TextPayload(a == auras[0] ? " \u25C6 " : ", "));
+            if (k != 0) parts.Add(new UIForegroundPayload(k));
+            parts.Add(new TextPayload(a.Name));
+            if (k != 0) parts.Add(UIForegroundPayload.UIForegroundOff);
+        }
+    }
+
     private static void OnUpdate(INamePlateUpdateContext context, IReadOnlyList<INamePlateUpdateHandler> handlers)
     {
         var cfg = Plugin.Config;
@@ -166,6 +179,7 @@ public static class NamePlates
                 Card? card;
                 int ic;
                 var lfrp = false;
+                List<Aura> auras;
                 var me = Plugin.Ot.LocalPlayer;
                 if (me != null && me.GameObjectId == pc.GameObjectId)
                 {
@@ -174,6 +188,7 @@ public static class NamePlates
                     card = c == null ? null : Plugin.Session.CardById(c.ActiveCard);
                     ic = c?.Status.Ic ?? 0;
                     lfrp = c?.Status.Lfrp ?? false;
+                    auras = c?.Status.Auras ?? [];
                 }
                 else
                 {
@@ -183,6 +198,7 @@ public static class NamePlates
                     card = p.Card;
                     ic = p.Status.Ic;
                     lfrp = p.Status.Lfrp;
+                    auras = p.Status.Auras;
                 }
                 if (card == null || (cfg.PlateOnlyIc && ic != 1))
                     continue;
@@ -198,7 +214,8 @@ public static class NamePlates
                 }
                 // Honorific: when it has a custom title for this player, that title stays (unless you chose ours)
                 var ours = cfg.PlateTitles && !(cfg.PlateHonorificFirst && Honorific.HasTitle(pc.ObjectIndex));
-                if (ours && (ch.Title.Trim() != "" || (lfrp && cfg.PlateLfrp)))
+                auras = cfg.PlateConditions ? auras.Where(a => a.Live).Take(3).ToList() : [];
+                if (ours && (ch.Title.Trim() != "" || (lfrp && cfg.PlateLfrp) || auras.Count > 0))
                 {
                     // looking for RP: a green "Looking for RP" after the title (or as the title)
                     var parts = new List<Payload>();
@@ -206,14 +223,22 @@ public static class NamePlates
                     if (lfrp && cfg.PlateLfrp)
                     {
                         var g = ChatNames.ColourKey("7FE07A");
-                        if (parts.Count > 0) parts.Add(new TextPayload("  "));
+                        if (parts.Count > 0) parts.Add(new TextPayload(" \u25C6 "));
                         if (g != 0) parts.Add(new UIForegroundPayload(g));
                         parts.Add(new TextPayload("Looking for RP"));
                         if (g != 0) parts.Add(UIForegroundPayload.UIForegroundOff);
                     }
+                    // conditions after that, each in its own colour (teal unless they picked one)
+                    Conditions(parts, auras);
                     h.Title = new SeString(parts);
                     h.DisplayTitle = true;
                     h.IsPrefixTitle = true;   // above the name, like the game's own prefix titles
+                }
+                else if (auras.Count > 0)   // the title line is Honorific's (or off): after the name, then
+                {
+                    var parts = h.Name.Payloads.ToList();
+                    Conditions(parts, auras);
+                    h.Name = new SeString(parts);
                 }
             }
             catch (Exception e)

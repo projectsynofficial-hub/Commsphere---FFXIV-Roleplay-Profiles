@@ -1340,7 +1340,7 @@ public sealed partial class MainWindow : Window
         var cy = top + 40 * S;
         var cmds = new List<(string Label, Action Do, bool Danger, string Tip)>
         {
-            ("Status", () => { ShowPlayer(c.Name, c.World); profileReturn = Page.Characters; }, false, "See this character's profile the way other people see it."),
+            ("Profile", () => { ShowPlayer(c.Name, c.World); profileReturn = Page.Characters; }, false, "See this character's profile the way other people see it."),
             (wornCard != null ? "Edit profile" : "Pick a profile", () => { if (wornCard != null) edit.Open(wornCard); else Page = Page.Cards; }, false, wornCard != null ? $"Edit \"{wornCard.Label}\", the profile this character uses." : "Choose which profile this character uses."),
             ("Profiles", () => Page = Page.Cards, false, "All your profiles: make, edit, and choose which one this character uses."),
             ("Pets", () => Page = Page.Pets, false, "Profiles for your chocobo, minions and mounts."),
@@ -1790,10 +1790,11 @@ public sealed partial class MainWindow : Window
                 o.Toggle("Tell me about gifts", ref gn, "A chat line when someone sends you an item.");
                 o.Toggle("Type out quest talk", ref tw, "Quest conversations appear letter by letter. Click or press Space to show the whole line.");
                 if (gn != Cfg.GiftNotify || tw != Cfg.DialogueTypewriter) { Cfg.GiftNotify = gn; Cfg.DialogueTypewriter = tw; save = true; }
-                bool cl = Cfg.ChatLinks, pl = Cfg.PlateLfrp;
+                bool cl = Cfg.ChatLinks, pl = Cfg.PlateLfrp, pc = Cfg.PlateConditions;
                 o.Toggle("Links in chat", ref cl, "Item and profile tags people paste in chat ([Healing Drop|IT-...]) show as gold names you can click.");
                 o.Toggle("Looking for RP over heads", ref pl, "Shows \"Looking for RP\" in green above people who've switched it on.");
-                if (cl != Cfg.ChatLinks || pl != Cfg.PlateLfrp) { Cfg.ChatLinks = cl; Cfg.PlateLfrp = pl; save = true; }
+                o.Toggle("Conditions over heads", ref pc, "Shows Injured, Drunk and so on after people's titles.");
+                if (cl != Cfg.ChatLinks || pl != Cfg.PlateLfrp || pc != Cfg.PlateConditions) { Cfg.ChatLinks = cl; Cfg.PlateLfrp = pl; Cfg.PlateConditions = pc; save = true; NamePlates.Bump(); }
                 break;
             }
             case 6:

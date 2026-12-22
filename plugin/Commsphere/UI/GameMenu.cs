@@ -21,6 +21,20 @@ public static unsafe class GameMenu
         return list;
     }
 
+    /// <summary>Points your chat line at them, like the game's own Send Tell.</summary>
+    public static void Tell(string name, string world) => Run("Send Tell", () => RpTag.Send($"/tell {name}@{world}"));
+
+    private static (string Who, DateTime At, List<MainWindow.MenuItem> Items) last;
+
+    /// <summary>One of the options for the party page's menu, or null when it doesn't apply. Looked up once a second, as that page draws all the time.</summary>
+    public static MainWindow.MenuItem? One(string name, string world, string label)
+    {
+        var key = $"{name}@{world}";
+        if (last.Who != key || (DateTime.UtcNow - last.At).TotalSeconds > 1) last = (key, DateTime.UtcNow, For(name, world));
+        foreach (var i in last.Items) if (i.Label == label) return i;
+        return null;
+    }
+
     private static void Build(List<MainWindow.MenuItem> list, string name, string world)
     {
         if (Plugin.Ot.LocalPlayer is not IPlayerCharacter me || name == "" || world == "") return;
@@ -33,13 +47,14 @@ public static unsafe class GameMenu
         ulong cid = near != null ? ((FFXIVClientStructs.FFXIV.Client.Game.Character.Character*)near.Address)->ContentId : 0;
 
         // on your friend list?
-        var (friend, online, away) = (false, false, false);
+        var (friend, asked, online, away) = (false, false, false, false);
         var friends = InfoProxyFriendList.Instance();
         if (friends != null)
             foreach (ref readonly var f in friends->CharDataSpan)
             {
                 if (f.HomeWorld != home || f.NameString != name) continue;
-                friend = !f.State.HasFlag(InfoProxyCommonList.CharacterData.OnlineStatus.WaitingForFriendListApproval);
+                asked = f.State.HasFlag(InfoProxyCommonList.CharacterData.OnlineStatus.WaitingForFriendListApproval);   // a request is out already
+                friend = !asked;
                 online = f.State != InfoProxyCommonList.CharacterData.OnlineStatus.Offline && !f.State.HasFlag(InfoProxyCommonList.CharacterData.OnlineStatus.OfflineExd);
                 away = f.CurrentWorld != here;
                 if (cid == 0) cid = f.ContentId;
@@ -80,7 +95,7 @@ public static unsafe class GameMenu
             Add("Invite to Party", () => InfoProxyPartyInvite.Instance()->InviteToPartyContentId(id, 0));   // on another world
 
         if (friend && id != 0 && !duty) Add("Estate Teleportation", () => AgentFriendlist.Instance()->OpenFriendEstateTeleportation(id));
-        if (near != null && !friend)
+        if (near != null && !friend && !asked)
             Add("Send Friend Request", () =>
             {
                 // the game's own command, which wants a target: point at them for a moment, then put your target back
@@ -90,7 +105,13 @@ public static unsafe class GameMenu
                 RpTag.Send("/friendlist add <t>");
                 Plugin.Framework.RunOnTick(() => Plugin.Tm.Target = was, TimeSpan.FromMilliseconds(100));
             });
-        if (near != null) Add("More game options...", () => { if (Find(name, home) is { } o) AgentHUD.Instance()->OpenContextMenuFromTarget((GameObject*)o.Address); });
+        if (inParty && leader && !duty)
+        {
+            var who = partyCid;
+            list.Add(new MainWindow.MenuItem("Kick From Party", () => Confirm.Ask($"Kick {name}?", $"{name} will be removed from your party.", "Kick",
+                () => Run("Kick From Party", () => AgentPartyMember.Instance()->Kick(name, 0, who))), Danger: true));
+        }
+        if (near != null) Add("More game options", () => { if (Find(name, home) is { } o) AgentHUD.Instance()->OpenContextMenuFromTarget((GameObject*)o.Address); });
     }
 
     /// <summary>Whether they're in your party (a cross-world one too), how many are, and whether you lead it.</summary>

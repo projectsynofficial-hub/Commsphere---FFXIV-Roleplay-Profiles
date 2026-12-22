@@ -28,6 +28,7 @@ public class Configuration : IPluginConfiguration
     public bool PlateNames { get; set; } = true;
     public bool PlateTitles { get; set; } = true;
     public bool PlateSelf { get; set; } = true;
+    public bool PlateConditions { get; set; } = true;   // Injured, Drunk... over heads, after the title
     public bool PlateLfrp { get; set; } = true;   // "Looking for RP" over the heads of people who are
     public bool PlateOnlyIc { get; set; }
     public bool PlateHonorificFirst { get; set; } = true;   // a player's Honorific title wins over their Commsphere title

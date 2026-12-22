@@ -362,3 +362,8 @@ NEW IN 1.1.4 (the server update is optional: npx wrangler deploy, so web profile
   What you are up to (Currently) is inside your bar on the party page, and shows on other people too.
   Pictures can have a frame (or none) and a background (or transparent): click your picture, or Edit profile, Frame and background.
   Cut-out pictures keep their see-through parts now. Ones uploaded before this were flattened: upload them again once.
+
+NEW IN 1.1.5 (plugin only, no server update)
+  Conditions work: pick one and it is on, pick it again and it is off. They show on party bars, profiles, the target card and over heads.
+  The menu for a party member: Profile, Give Item, Send Tell, Bond, Thank, and Send Friend Request or Kick From Party when they apply.
+  The right-click menu in game has Give Item for Commsphere players near you, and the little commsphere marks our lines.
