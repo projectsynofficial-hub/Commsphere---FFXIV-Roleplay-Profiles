@@ -114,7 +114,8 @@ public class Configuration : IPluginConfiguration
         new() { Id = "family", Name = "Family", Color = "A07CFF", Text = "%t is family to %p" },
         new() { Id = "love", Name = "Love", Color = "FF8AC8", Text = "%p's beloved" },
     ];
-    public Dictionary<string, string> Channels { get; set; } = new();     // player key -> channel type id
+    public Dictionary<string, string> Channels { get; set; } = new();     // old tags: player key -> channel type id
+    public Dictionary<string, PrivateBond> PrivateBonds { get; set; } = new();
     public HashSet<string> Ignored { get; set; } = new();
     public HashSet<string> FlaggedMature { get; set; } = new();
     public HashSet<string> MatureAllowed { get; set; } = new();           // "show anyway" choices
@@ -131,7 +132,13 @@ public class Configuration : IPluginConfiguration
         var before = ChannelTypes.Count + MatureWords.Count;
         ChannelTypes = ChannelTypes.GroupBy(t => t.Id).Select(g => g.Last()).ToList();
         MatureWords = MatureWords.Select(w => w.Trim()).Where(w => w != "").Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        if (ChannelTypes.Count + MatureWords.Count != before)
+        var old = Channels.Count > 0;
+        // relationship tags became bonds you keep to yourself
+        foreach (var (key, id) in Channels)
+            if (!PrivateBonds.ContainsKey(key) && ChannelTypes.FirstOrDefault(t => t.Id == id) is { } tag && Directory.TryGetValue(key, out var who))
+                PrivateBonds[key] = new PrivateBond { Name = who.Name, World = who.World, Display = who.Display, Word = tag.Name };
+        Channels.Clear();
+        if (old || ChannelTypes.Count + MatureWords.Count != before)
             Save();
     }
 
@@ -152,6 +159,7 @@ public class QuestProgress
 
 public class PictureSource
 {
+    public int Shape { get; set; }                      // a banner: whole (0) or cut to fill the header (1)
     public string Path { get; set; } = "";
     public float Zoom { get; set; } = 1f;
     public int Left { get; set; } = 50;

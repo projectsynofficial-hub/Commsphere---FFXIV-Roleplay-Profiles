@@ -20,8 +20,9 @@ public sealed partial class MainWindow
     private bool picBanner;
     private float picOwnAspect = 1f;              // a logo keeps its own shape
     private const float BannerAspect = 6f;
-    private const int BannerW = 1500, BannerH = 250, LogoPx = 512;
-    private float PicAspect => picTeam != null ? (picBanner ? BannerAspect : picOwnAspect) : picIcon ? 1f : PortraitAspect;
+    private const int BannerW = 1500, BannerH = 600, LogoPx = 512;   // the most a banner is kept at, either way
+    private int picShape;                         // a banner: 0 the whole picture, 1 cut to fill the header
+    private float PicAspect => picTeam != null ? (picBanner && picShape == 1 ? BannerAspect : picOwnAspect) : picIcon ? 1f : PortraitAspect;
     private string PicKey => picTeam != null ? $"team:{picTeam}:{(picBanner ? "banner" : "logo")}" : picIcon ? $"icon:{picCard}" : picCard != null ? $"card:{picCard}" : $"char:{picFor}";
 
     private long? picFor;                        // character id being given a picture
@@ -39,10 +40,15 @@ public sealed partial class MainWindow
     private static string DefaultShotFolder =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "My Games", "FINAL FANTASY XIV - A Realm Reborn", "screenshots");
 
-    private void StartTeamPicture(Team t, bool banner)
+    /// <summary>A logo or banner for the page being edited. It's kept in the editor until the page is saved.</summary>
+    private void StartPagePicture(bool banner, bool recrop = false)
     {
         StartPicture(null);
-        (picTeam, picBanner) = (t.Id, banner);
+        (picTeam, picBanner, picShape) = (teamEditId ?? NewGroup, banner, 0);
+        if (!recrop) return;
+        // chosen just now, or what was used last time
+        if ((banner ? newBanner : newLogo) is { } n) Cfg.PictureSources[PicKey] = n.Source;
+        Reopen();
     }
 
     private void StartCardPicture(Card card, bool icon = false, bool recrop = false)
@@ -72,6 +78,7 @@ public sealed partial class MainWindow
         picZoom = src.Zoom;
         picLeft = src.Left;
         picTop = src.Top;
+        picShape = src.Shape;
     }
 
     private void StartPicture(MyCharacter? c, bool recrop = false)
@@ -167,7 +174,7 @@ public sealed partial class MainWindow
             ImGui.SetCursorScreenPos(new Vector2(rx, listTop));
             WrapAt(rx + rw);
             UText(White, picTeam != null
-                ? (picBanner ? "Pick a wide picture on the left, then place it. It runs across the top of the page." : "Pick a picture on the left. Any shape works, and see-through parts stay see-through.") + "\n\nTo use your own art, put the file in this folder (or point the box above at its folder). Keep it SFW: moderators can remove it."
+                ? (picBanner ? "Pick a picture on the left. Any shape works: it shows whole at the top of the page, or you can cut it to fill the header. See-through parts stay see-through." : "Pick a picture on the left. Any shape works, and see-through parts stay see-through.") + "\n\nTo use your own art, put the file in this folder (or point the box above at its folder). Keep it SFW: moderators can remove it."
                 : picIcon
                 ? "Pick a picture on the left, then crop a square for the icon. It shows small, so a face or a simple symbol works best.\n\n" +
                   "To use your own art, put the file in this folder (or point the box above at its folder). Keep it SFW: moderators can remove it."
@@ -246,7 +253,7 @@ public sealed partial class MainWindow
 
         // beside it: the result, then the exact numbers, then the button
         var sx = rx + boxW + 24 * S;
-        var pw = picTeam != null ? (picBanner ? 270 * S : 110 * S * Math.Min(1f, picOwnAspect)) : picIcon ? 96 * S : 108 * S;
+        var pw = picTeam != null ? (picBanner ? Math.Min(270 * S, 130 * S * PicAspect) : 110 * S * Math.Min(1f, picOwnAspect)) : picIcon ? 96 * S : 108 * S;
         var ph = pw / PicAspect;
         var pp = new Vector2(sx + 4 * S, listTop + 4 * S);
         if (picIcon) DL.AddRectFilled(pp - new Vector2(4 * S), pp + new Vector2(pw, ph) + new Vector2(4 * S), U(0.8f, 0.85f, 0.95f, 1));
@@ -260,6 +267,7 @@ public sealed partial class MainWindow
         }
 
         var o = new Options(sx + 64 * S, sideW - 64 * S - 50 * S, pp.Y + ph + 22 * S, sx);
+        if (picTeam != null && picBanner) o.Choice("Shape", ref picShape, ["Whole picture", "Fill the header"], "");
         var z = picZoom;
         o.Slider("Zoom", ref z, 1f, 4f, "%.2fx", "");
         picZoom = z;
@@ -281,6 +289,7 @@ public sealed partial class MainWindow
         var cardId = picCard;
         var isIcon = picIcon;
         var (teamId, isBanner) = (picTeam, picBanner);
+        var shape = picShape;
         var aspect = PicAspect;
         var key = PicKey;
         void Remember() { Cfg.PictureSources[key] = new PictureSource { Path = path, Zoom = zoom, Left = left, Top = top }; Cfg.Save(); }
@@ -290,7 +299,7 @@ public sealed partial class MainWindow
             {
                 // crop and shrink with Windows' own image code (no extra libraries)
                 byte[] jpeg;
-                var (ow, oh) = teamId != null ? (isBanner ? (BannerW, BannerH) : aspect >= 1 ? (LogoPx, Math.Max(1, (int)(LogoPx / aspect))) : (Math.Max(1, (int)(LogoPx * aspect)), LogoPx))
+                var (ow, oh) = teamId != null ? (isBanner ? (aspect >= (float)BannerW / BannerH ? (BannerW, Math.Max(1, (int)(BannerW / aspect))) : (Math.Max(1, (int)(BannerH * aspect)), BannerH)) : aspect >= 1 ? (LogoPx, Math.Max(1, (int)(LogoPx / aspect))) : (Math.Max(1, (int)(LogoPx * aspect)), LogoPx))
                     : isIcon ? (IconPx, IconPx) : (PicW, PicH);
                 using (var src = new SD.Bitmap(path))
                 using (var dst = new SD.Bitmap(ow, oh))
@@ -320,12 +329,11 @@ public sealed partial class MainWindow
                 await Plugin.Framework.RunOnFrameworkThread(() =>
                 {
                     if (teamId != null)
-                        Ses.Act(api => api.UploadTeamPicture(teamId, isBanner, jpeg), r =>
-                        {
-                            Remember();
-                            picTeam = null;
-                            if (teamSel?.Id == r.Id) teamSel = r;
-                        }, isBanner ? "Banner up!" : "Logo up!");
+                    {
+                        var pic = new PagePicture(jpeg, new PictureSource { Path = path, Zoom = zoom, Left = left, Top = top, Shape = shape }, aspect);
+                        if (isBanner) newBanner = pic; else newLogo = pic;
+                        picTeam = null;
+                    }
                     else if (cardId != null && isIcon)
                         Ses.Act(api => api.UploadCardIcon(cardId, jpeg), r =>
                         {

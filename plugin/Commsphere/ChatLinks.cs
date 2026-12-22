@@ -35,6 +35,7 @@ public static class ChatLinks
     private static void Open(uint cmd)
     {
         if (!targets.TryGetValue(cmd, out var t)) return;
+        if (t.StartsWith('!')) { Plugin.Main.OpenNews(t[1..]); return; }
         if (t.StartsWith('@'))
         {
             var parts = t[1..].Split('@');
@@ -43,6 +44,18 @@ public static class ChatLinks
         }
         Plugin.ItemView.ShowById(t);
     }
+
+    /// <summary>A line of our own in chat, ending in something gold to click: "groups" or "bonds", what's waiting for you there.</summary>
+    public static void Say(string text, string label, string where) =>
+        Plugin.Chat.Print(new Dalamud.Game.Text.XivChatEntry
+        {
+            Type = Dalamud.Game.Text.XivChatType.Echo,
+            Message = new SeString(new List<Payload>
+            {
+                new TextPayload($"[Commsphere] {text} "),
+                LinkFor("!" + where), new UIForegroundPayload(500), new TextPayload($"[{label}]"), UIForegroundPayload.UIForegroundOff, RawPayload.LinkTerminator,
+            }),
+        });
 
     /// <summary>Turn tags in a chat line into gold clickable names.</summary>
     public static SeString Rewrite(SeString msg)

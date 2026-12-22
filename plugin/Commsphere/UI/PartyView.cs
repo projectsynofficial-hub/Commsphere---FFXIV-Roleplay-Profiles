@@ -261,7 +261,7 @@ public sealed partial class MainWindow
         "Pick a profile" => "Choose which profile this character uses.",
         "Pets" => "Your pets' profiles.",
         "Send Tell" => "Start a tell to them in chat.",
-        "Bond" => "Ask for a bond: rival, sibling, old flame...",
+        "Bond" => "What they are to you: rival, sibling, old flame...",
         "Thank" => "A note after a good scene.",
         _ when label.StartsWith("Scene") => "A scene: shared dice rolls and a log for everyone in it.",
         _ => $"{label}.",
@@ -291,10 +291,9 @@ public sealed partial class MainWindow
             list.Add(new Command("Profile", () => OpenFromParty(m, Show.About)));
             list.Add(new Command("Give Item", () => GiveTo(m.Name, m.World)));
             list.Add(new Command("Send Tell", () => GameMenu.Tell(m.Name, m.World)));
-            if (Ses.Current is { } mine)
+            if (Ses.Current != null)
             {
-                if (!prof!.Bonds.Any(b => b.Name == mine.Name && b.World == mine.World))
-                    list.Add(new Command("Bond", () => { bondAsk = ""; askWho = prof; askPop = "bondpop"; }));
+                list.Add(new Command("Bond", () => { askWho = prof; askPop = "bondpop"; }));
                 list.Add(new Command("Thank", () => { thankText = ""; askWho = prof; askPop = "thankpop"; }));
             }
             GameOnes(list, m);
@@ -355,7 +354,7 @@ public sealed partial class MainWindow
             new("Workshop", () => { itemsFor = null; giveTo = null; Page = Page.Workshop; if (!Workshop.MineLoaded) Workshop.LoadCreations(); }),
             new("Journal", () => { Page = Page.Journal; if (Story.NewMemories > 0) journalTab = 1; }, Badge: Story.NewMemories),
             new("Profiles", () => { show = Show.About; Page = Story.BondsWaiting > 0 ? Page.Bonds : Page.Cards; }, Badge: Story.BondsWaiting),
-            new("Directory", () => { show = Show.About; Page = Page.Directory; }),
+            new("Directory", () => { if (Story.GroupsWaiting > 0) OpenNews("groups"); else { show = Show.About; Page = Page.Directory; } }, Badge: Story.GroupsWaiting),
             new("Config", () => Page = Page.Settings),
             new("Help", () => Plugin.Tutorial.Open(0)),
         };

@@ -379,3 +379,9 @@ NEW IN 1.1.7 (server update needed: npx wrangler deploy)
   The logo is the in-game FC crest (read from the Lodestone) unless you upload one. A banner is optional.
   People get on the roster by asking to join or accepting an invite. Invite lists the members of your in-game FC who use Commsphere.
   Your own ranks and a title for each member. Leads can invite, answer requests and set ranks; only the creator can edit the page.
+
+NEW IN 1.1.8 (server update needed: npx wrangler deploy)
+  Relationship tags and Bonds are one thing now: Bonds. Ask someone, or keep one private. It shows on their profile for you right away, with whether they have answered.
+  FC logo and banner are in the setup / edit menu. Logos can be uploaded, banners can be any shape, and both go up when you save.
+  Invite Whole FC sends an invite to everyone in your in-game FC who uses Commsphere. Invites can be answered from chat or the Directory.
+  Messages in the corner of the window clear by themselves.

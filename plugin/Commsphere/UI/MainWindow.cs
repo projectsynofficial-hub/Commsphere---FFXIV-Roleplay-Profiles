@@ -46,7 +46,7 @@ public sealed partial class MainWindow : Window
         show = Show.About;
     }
 
-    private static readonly string[] ProfileTabs = ["Profiles", "Pets", "Characters", "Bonds", "Thanks", "Customization"];
+    private static readonly string[] ProfileTabs = ["Profiles", "Pets", "Characters", "Bonds", "Thanks", "Automation"];
     private static readonly Page[] ProfilePages = [Page.Cards, Page.Pets, Page.Characters, Page.Bonds, Page.Thanks, Page.Customize];
 
     // where Back goes after a profile opened from somewhere other than Recently Seen (the Party page's Status)
@@ -59,7 +59,6 @@ public sealed partial class MainWindow : Window
     private string search = "";
     private int dirFilter;
     private long selChar = -1;
-    private int customSel;
     private int settingsSel;
     private readonly EditView edit = new();
 
@@ -381,7 +380,7 @@ public sealed partial class MainWindow : Window
         Page.Pets => "Profiles for your pets, minions and mounts.",
         Page.Bonds => "Who your character is something to.",
         Page.Thanks => "Notes from people you've played with.",
-        Page.Customize => "Your own relationship tags, and which profile goes on when.",
+        Page.Customize => "Which profile goes on when.",
         Page.TunedIn => "Everyone whose profile you've seen.",
         Page.Directory => dirTab switch
         {
@@ -654,8 +653,8 @@ public sealed partial class MainWindow : Window
                 if (pfSel != null) { if (!dry) pfSel = null; return true; }
                 break;
             case Page.Directory when dirTab == 2:   // Free Companies
+                if (PagePicking) { if (!dry) picTeam = null; return true; }
                 if (teamEdit != null) { if (!dry) teamEdit = null; return true; }
-                if (picTeam != null && picTeam == teamSel?.Id) { if (!dry) picTeam = null; return true; }
                 if (teamSel != null) { if (!dry) teamSel = null; return true; }
                 break;
             case Page.Directory:                    // Players, Nearby
@@ -882,7 +881,7 @@ public sealed partial class MainWindow : Window
 
     // ---------- Tuned In (directory) ----------
 
-    private static readonly string[] DirFilters = ["Everyone", "With notes", "With a relationship", "Ignored"];
+    private static readonly string[] DirFilters = ["Everyone", "With notes", "With a bond", "Ignored"];
 
     private void TunedInPage(float lx, float lw, float top, Vector2 pMin, Vector2 pMax, Vector2 max)
     {
@@ -902,7 +901,7 @@ public sealed partial class MainWindow : Window
                 return dirFilter switch
                 {
                     1 => Cfg.Notes.ContainsKey(k),
-                    2 => Cfg.Channels.ContainsKey(k),
+                    2 => Story.BondWord(p.Name, p.World) != "",
                     3 => Cfg.Ignored.Contains(k),
                     _ => !Cfg.Ignored.Contains(k),
                 };
@@ -910,7 +909,7 @@ public sealed partial class MainWindow : Window
             .OrderByDescending(p => p.LastSeen).ToList();
 
         var listH = FillList(top + 56 * S, pMax, 276 * S, 6);
-        ColumnHeader(lx, lw, top + 30 * S, "Name", "Relationship", "Seen");
+        ColumnHeader(lx, lw, top + 30 * S, "Name", "Bond", "Seen");
         RowLine(lx, lx + lw, top + 50 * S);
         ImGui.SetCursorScreenPos(new Vector2(lx - 40 * S, top + 56 * S));
         Options.PushFieldStyle();
@@ -924,12 +923,12 @@ public sealed partial class MainWindow : Window
             foreach (var p in entries)
             {
                 var k = Configuration.Key(p.Name, p.World);
-                var ch = Cfg.Channels.TryGetValue(k, out var cid) ? Cfg.ChannelTypes.FirstOrDefault(t => t.Id == cid) : null;
+                var tie = Story.BondWord(p.Name, p.World);
                 var ago = DateTime.UtcNow - p.LastSeen;
                 var seen = ago.TotalHours < 1 ? "now" : ago.TotalDays < 1 ? $"{(int)ago.TotalHours}h" : $"{(int)ago.TotalDays}d";
                 var sel = viewing != null && Configuration.Key(viewing.Value.Name, viewing.Value.World) == k;
                 var label = p.Display + (Cfg.Notes.ContainsKey(k) ? "  *" : "");
-                if (ListRow($"##dir{k}", lx, lw, y, sel, label, White, ch?.Name ?? "-", ch == null ? Soft : FromHex(ch.Color, Aqua), seen, Soft))
+                if (ListRow($"##dir{k}", lx, lw, y, sel, label, White, tie == "" ? "-" : tie, tie == "" ? Soft : Gold, seen, Soft))
                 {
                     viewing = (p.Name, p.World);
                     show = Show.About;
@@ -947,7 +946,7 @@ public sealed partial class MainWindow : Window
         if (viewing == null)
         {
             Panel(pMin, pMax);
-            PanelText(pMin, "", "Everyone whose profile you've seen, kept on this PC. Pick someone to read their profile, add notes or a relationship. Right-click a player in game and choose \"Open profile\" to jump here.");
+            PanelText(pMin, "", "Everyone whose profile you've seen, kept on this PC. Pick someone to read their profile, add notes or a bond. Right-click a player in game and choose \"Open profile\" to jump here.");
             return;
         }
         ViewingPanel(pMin, pMax, max);
@@ -998,10 +997,10 @@ public sealed partial class MainWindow : Window
 
         CardPanel.Draw(pMin, pMax, prof.Card, prof.Status, prof.Name, prof.World, show, key, prof.Pets);
         TeamLine(prof, pMin, pMax);
-        ChannelPopup(key);
+        BondPopup(prof);
         ReportPopup(prof);
         Hints(pMin, max,
-            ("C", "Relationship", () => ImGui.OpenPopup("chanpop")),
+            ("B", "Bond", () => ImGui.OpenPopup("bondpop")),
             ("I", "Ignore", () => { Cfg.Ignored.Add(key); Cfg.Save(); }),
             ("M", Cfg.FlaggedMature.Contains(key) ? "Unflag mature" : "Flag mature", () =>
             {
@@ -1218,29 +1217,6 @@ public sealed partial class MainWindow : Window
             return false;
         var text = card.AllText();
         return cfg.MatureWords.Any(w => w.Length > 1 && text.Contains(w, StringComparison.OrdinalIgnoreCase));
-    }
-
-    private static void ChannelPopup(string key)
-    {
-        Options.PushFieldStyle();
-        if (ImGui.BeginPopup("chanpop"))
-        {
-            Options.VioletTitle("Relationship");
-            if (ImGui.Selectable("(none)")) { Cfg.Channels.Remove(key); Cfg.Save(); }
-            Cfg.Channels.TryGetValue(key, out var current);
-            foreach (var t in Cfg.ChannelTypes)
-            {
-                // a coloured diamond, then the name
-                var p = ImGui.GetCursorScreenPos();
-                var h = ImGui.GetTextLineHeight();
-                Diamond(p + new Vector2(6 * S, h / 2 + 1), 4, FromHex(t.Color, Aqua));
-                ImGui.SetCursorScreenPos(p + new Vector2(18 * S, 0));
-                if (ImGui.Selectable($"{t.Name}##{t.Id}", current == t.Id)) { Cfg.Channels[key] = t.Id; Cfg.Save(); }
-            }
-            ImGui.TextColored(Soft, "Relationships are private. Edit them in Customization.");
-            ImGui.EndPopup();
-        }
-        Options.PopFieldStyle();
     }
 
     private void ReportPopup(PublicProfile prof)
@@ -1479,12 +1455,11 @@ public sealed partial class MainWindow : Window
             Ses.StartLink(lodestoneInput);
     }
 
-    // ---------- Customization: Channels, Automation ----------
+    // ---------- Automation ----------
 
     private void CustomizePage(float lx, float lw, float top, Vector2 pMin, Vector2 pMax)
     {
-        if (ListRow("##cu0", lx, lw, top, customSel == 0, "Relationships", White)) customSel = 0;
-        if (ListRow("##cu1", lx, lw, top + 40 * S, customSel == 1, "Automation", White)) customSel = 1;
+        ListRow("##cu1", lx, lw, top, true, "Automation", White);
 
         Panel(pMin, pMax);
         var o = Options.Fit(pMin, pMax, pMin.Y + 24 * S);
@@ -1494,43 +1469,12 @@ public sealed partial class MainWindow : Window
         {
             ImGui.SetWindowFontScale(Blitz.Fs);
             o.Y = ImGui.GetCursorScreenPos().Y + 10 * S;
-            if (customSel == 0) Channels(o, pMin);
-            else Automation(o);
+            Automation(o);
             ImGui.SetCursorScreenPos(new Vector2(pMin.X, o.Y));
             ImGui.Dummy(new Vector2(1, 10 * S));
         }
         ImGui.EndChild();
         Options.PopFieldStyle();
-    }
-
-    private static void Channels(Options o, Vector2 pMin)
-    {
-        o.Heading("Relationships");
-        o.Note("Private tags for people you've met (TRP3 relations). %p is you, %t is them.");
-        var changed = false;
-        for (var i = 0; i < Cfg.ChannelTypes.Count; i++)
-        {
-            var t = Cfg.ChannelTypes[i];
-            ImGui.PushID(t.Id);
-            ImGui.SetCursorScreenPos(new Vector2(pMin.X + 40 * S, o.Y));
-            var tc = t.Color;
-            Options.Swatch($"chan{t.Id}", ref tc, ImGui.GetFrameHeight(), Labels.JobColors, "Click to pick this relationship's colour");
-            if (tc != t.Color) { t.Color = tc; changed = true; }
-            ImGui.SameLine();
-            var n = t.Name; ImGui.SetNextItemWidth(140 * S);
-            if (ImGui.InputTextWithHint("##n", "Name", ref n, 30)) { t.Name = n; changed = true; }
-            ImGui.SameLine();
-            var tx = t.Text; ImGui.SetNextItemWidth(300 * S);
-            if (ImGui.InputTextWithHint("##t", "%p's rival", ref tx, 80)) { t.Text = tx; changed = true; }
-            ImGui.SameLine();
-            if (Options.SmallBtn("X")) { Cfg.ChannelTypes.RemoveAt(i); changed = true; ImGui.PopID(); break; }
-            ImGui.PopID();
-            o.Y += 34 * S;
-        }
-        ImGui.SetCursorScreenPos(new Vector2(pMin.X + 40 * S, o.Y + 4 * S));
-        if (Options.Btn("+ Add relationship")) { Cfg.ChannelTypes.Add(new ChannelType { Name = "New relationship" }); changed = true; }
-        o.Y += 44 * S;
-        if (changed) Cfg.Save();
     }
 
     private static void Automation(Options o)
@@ -1837,7 +1781,7 @@ public sealed partial class MainWindow : Window
                 var days = Cfg.DirectoryKeepDays;
                 o.Toggle("Right-click menu", ref a, "Adds \"Open profile\" when you right-click a player, and In Character / Out of Character on yourself.");
                 o.Toggle("Login message", ref b, "A chat line when you log in saying which profile you're using and whether you're In Character.");
-                o.Int("Keep Recently Seen (days)", ref days, 1, 3650, "Players you haven't seen for this long are forgotten, unless you gave them notes or a relationship.");
+                o.Int("Keep Recently Seen (days)", ref days, 1, 3650, "Players you haven't seen for this long are forgotten, unless you gave them notes or a bond.");
                 if (a != Cfg.ContextMenu || b != Cfg.WelcomeMessage || days != Cfg.DirectoryKeepDays)
                 {
                     Cfg.ContextMenu = a; Cfg.WelcomeMessage = b; Cfg.DirectoryKeepDays = days; save = true;

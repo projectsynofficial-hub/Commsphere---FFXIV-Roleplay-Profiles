@@ -36,16 +36,6 @@ public sealed partial class MainWindow
             FreshCrest(t);
         }
 
-        if (picTeam == t.Id)
-        {
-            HelpStrip(x0, x1, top, picBanner ? "Choose a banner." : "Choose a logo.");
-            var (pa, pb) = (new Vector2(x0, top - 12 * S), new Vector2(x1, max.Y - 70 * S));
-            Panel(pa, pb);
-            PicturePanel(pa, pb);
-            Hints(new Vector2(x0, 0), max, ("F", "Refresh list", ScanShots));
-            return;
-        }
-
         var y = GroupTabs(t, x0, x1, top - 14 * S) + 10 * S;
         HelpStrip(x0, x1, y, groupTab switch
         {
@@ -120,13 +110,14 @@ public sealed partial class MainWindow
         var c1 = FromHex(t.Color1, Aqua);
         var c2 = FromHex(t.Color2, Gold);
         var banner = ImageCache.Get(ServerImage(t.Banner));
-        var h = (t.Banner != "" ? 208 : 122) * S;
+        var h = (t.Banner != "" ? 220 : 122) * S;
+        var wide = banner != null && (float)banner.Width / banner.Height >= 5f;   // cut to fill the header; anything else shows whole
         var (a, b) = (new Vector2(x0, y), new Vector2(x1, y + h));
         // their first colour, going into the navy
         var tint = new Vector4(c1.X * 0.45f, c1.Y * 0.45f, c1.Z * 0.45f, 0.85f);
         var navy = new Vector4(0.02f, 0.08f, 0.24f, 0.85f);
         DL.AddRectFilledMultiColor(a, b, U(tint), U(navy), U(navy), U(tint));
-        if (banner != null)
+        if (banner != null && wide)
         {
             // fills the strip, whatever shape the picture is
             var (iw, ih) = ((float)banner.Width, (float)banner.Height);
@@ -160,6 +151,25 @@ public sealed partial class MainWindow
         if (t.Motto != "")
             using (Use(Small))
                 Text(new Vector2(hx, hy + (t.ParentId != null && t.ParentName != "" ? 80 : 62) * S), Fit(t.Motto, x1 - hx - 260 * S), Soft);
+
+        if (banner != null && !wide)
+        {
+            // the whole picture, in the room between the name and what's on the right
+            float nw;
+            using (Use(Blitz.Title)) nw = Measure(t.Name).X;
+            using (Use(Small)) nw = Math.Max(nw, Measure(t.Motto).X);
+            var left = hx + Math.Min(nw, x1 - hx - 260 * S) + 24 * S;
+            var right = x1 - (t.Kind == "blitzball" ? 230 : 150) * S;
+            var k = Math.Min((right - left) / banner.Width, (h - 20 * S) / banner.Height);
+            if (k > 0)
+            {
+                var sz = new Vector2(banner.Width, banner.Height) * k;
+                // in the middle of the page when it fits there
+                var bx = Math.Clamp((x0 + x1 - sz.X) / 2, left, Math.Max(left, right - sz.X));
+                var at = new Vector2(bx, y + (h - 3 * S - sz.Y) / 2);
+                DL.AddImage(banner.Handle, at, at + sz, Vector2.Zero, Vector2.One, U(1, 1, 1, 1));
+            }
+        }
 
         // on the right: what matters if you're thinking of walking in
         var rx = x1 - 20 * S;
@@ -431,7 +441,7 @@ public sealed partial class MainWindow
         if (ask.Message != "" && ImGui.IsMouseHoveringRect(new Vector2(nameX, y), new Vector2(nameX + room, y + h))) ImGui.SetTooltip($"\"{ask.Message}\"");
         var (clicked, _) = Hit($"##ask{ask.Id}", new Vector2(nameX, y), new Vector2(Math.Max(10 * S, room), h));
         if (clicked) MemberProfile(ask.Name, ask.World);
-        void Answer(bool yes) => Ses.Act(api => api.AnswerAsk(t.Id, ask.Id, yes), r => teamSel = r, yes ? "On the roster." : "Answered.");
+        void Answer(bool yes) => Ses.Act(api => api.AnswerAsk(t.Id, ask.Id, yes), r => { teamSel = r; Story.GroupAnswered(ask.Kind == "invite"); }, yes ? "On the roster." : "Answered.");
         var bx = right - (answer ? 140 : 82) * S;
         ImGui.SetCursorScreenPos(new Vector2(bx, y + 4 * S));
         if (answer)
@@ -603,14 +613,12 @@ public sealed partial class MainWindow
         var invited = t.Asks.FirstOrDefault(k => k.Me && k.Kind == "invite");
         if (invited != null)
         {
-            hints.Add(("Y", "Accept invite", () => Ses.Act(api => api.AnswerAsk(t.Id, invited.Id, true), r => { teamSel = r; LoadMyTeams(); }, $"You're with {t.Name}.")));
-            hints.Add(("N", "Decline", () => Ses.Act(api => api.AnswerAsk(t.Id, invited.Id, false), r => { teamSel = r; LoadMyTeams(); }, "Declined.")));
+            hints.Add(("Y", "Accept invite", () => Ses.Act(api => api.AnswerAsk(t.Id, invited.Id, true), r => { teamSel = r; Story.GroupAnswered(true); LoadMyTeams(); }, $"You're with {t.Name}.")));
+            hints.Add(("N", "Decline", () => Ses.Act(api => api.AnswerAsk(t.Id, invited.Id, false), r => { teamSel = r; Story.GroupAnswered(true); LoadMyTeams(); }, "Declined.")));
         }
         if (t.Mine)
         {
             hints.Add(("E", "Edit", () => StartTeamEdit(t)));
-            hints.Add(("G", "Logo", () => PictureMenu(t, false)));
-            hints.Add(("N", "Banner", () => PictureMenu(t, true)));
         }
         if (t.Lead) hints.Add(("I", "Invite", () => { inviteName = ""; LoadFcMembers(); ImGui.OpenPopup("ginvite"); }));
         var free = (Ses.Me?.Characters ?? []).Where(c => t.Roster.All(r => r.Id != c.Id) && t.Asks.All(k => k.Id != c.Id)).ToList();
@@ -628,15 +636,6 @@ public sealed partial class MainWindow
                 t.Kind == "fc" ? "Delete FC page" : "Delete team",
                 () => Ses.Act(api => api.DeleteTeam(t.Id), _ => { teamSel = null; LoadTeams(false); LoadMyTeams(); }, t.Kind == "fc" ? "Free Company deleted." : "Team deleted."))));
         Hints(new Vector2(x0, 0), max, hints.ToArray());
-    }
-
-    private void PictureMenu(Team t, bool banner)
-    {
-        var has = banner ? t.Banner != "" : t.Logo != "";
-        var l = new List<MenuItem> { new(has ? "Change" : "Choose a Picture", () => StartTeamPicture(t, banner)) };
-        if (!banner && !has && t.Kind == "fc") l.Add(new MenuItem("Read the FC Crest Again", () => Ses.Act(api => api.ReadCrest(t.Id), r => teamSel = r, "Crest read from the Lodestone.")));
-        if (has) l.Add(new MenuItem("Remove", () => Ses.Act(api => api.RemoveTeamPicture(t.Id, banner), r => teamSel = r, banner ? "Banner removed." : "Logo removed."), Danger: true));
-        Plugin.Menu.Open(banner ? "Banner" : "Logo", l, ImGui.GetMousePos());
     }
 
     private void JoinPopup(Team t)
@@ -747,9 +746,12 @@ public sealed partial class MainWindow
             if (ImGui.BeginChild("##ginvlist", new Vector2(360 * S, 260 * S)))
             {
                 ImGui.SetWindowFontScale(Blitz.Fs);
-                Group("In your Free Company, on Commsphere", fcFound.Where(Out).ToList());
+                var ours = fcFound.Where(Out).ToList();
+                if (ours.Count > 0 && Options.Btn($"Invite Whole FC ({ours.Count})"))
+                    Ses.Act(api => api.InviteMany(t.Id, ours), r => teamSel = r, r => r.Sent == 0 ? "Nobody new to invite." : r.Sent == 1 ? "Invited 1 person." : $"Invited {r.Sent} people.");
+                Group("In your Free Company, on Commsphere", ours);
                 if (!fcChecked) ImGui.TextColored(Soft, "Checking your Free Company...");
-                else if (fcFound.Where(Out).ToList().Count == 0)
+                else if (ours.Count == 0)
                     ImGui.TextColored(Soft, fcSize == 0 ? "You're not in a Free Company, or its list hasn't loaded." : "Everyone in your FC who's on Commsphere is here already.");
                 Group("Near you", nearby.Where(p => p.Found).Select(p => (p.Name, p.World)).Where(Out).ToList());
             }
@@ -809,11 +811,18 @@ public sealed partial class MainWindow
         foreach (var t in myTeams.Where(t => t.Invited || t.Waiting > 0).Take(8))
         {
             var (a, b) = (new Vector2(pMin.X + 26 * S, y), new Vector2(pMax.X - 26 * S, y + 58 * S));
-            var (clicked, hov) = Hit($"##gnews{t.Id}", a, b - a);
+            var (clicked, hov) = Hit($"##gnews{t.Id}", a, b - a - new Vector2(t.Invited ? 170 * S : 0, 0));
             if (hov) GlowBar(a, b);
             Emblem2(t, a + new Vector2(6, 6) * S, 46 * S, 1f);
             using (Use(Menu)) Text(a + new Vector2(66, 7) * S, t.Name, hov ? Gold : White);
             using (Use(Small)) Text(a + new Vector2(66, 34) * S, t.Invited ? "Invited you" : t.Waiting == 1 ? "Someone is asking to join" : $"{t.Waiting} people are asking to join", Gold);
+            if (t.Invited)
+            {
+                ImGui.SetCursorScreenPos(new Vector2(b.X - 158 * S, a.Y + 15 * S));
+                if (Options.Btn($"Accept##gy{t.Id}")) AnswerInvite(t, true);
+                ImGui.SameLine();
+                if (Options.Btn($"No##gn{t.Id}")) AnswerInvite(t, false);
+            }
             RowLine(a.X, b.X, b.Y);
             if (clicked) { OpenTeam(t.Id); wantMembers = !t.Invited; }
             y += 62 * S;
@@ -822,6 +831,149 @@ public sealed partial class MainWindow
     }
 
     private bool wantMembers;
+
+    /// <summary>Straight from the list, without opening the page first.</summary>
+    private void AnswerInvite(Team t, bool yes) =>
+        Ses.Act(async api =>
+        {
+            var full = await api.Team(t.Id);
+            var mine = full.Asks.FirstOrDefault(k => k.Me && k.Kind == "invite");
+            return mine == null ? full : await api.AnswerAsk(t.Id, mine.Id, yes);
+        }, r => { Story.GroupAnswered(true); LoadMyTeams(); if (yes) { teamSel = r; Sfx.Request(Sfx.Kind.Open); } }, yes ? $"You're with {t.Name}." : "Declined.");
+
+    /// <summary>From the chat line or the menu on Home: whatever is waiting for an answer.</summary>
+    public void OpenNews(string what)
+    {
+        viewing = null; show = Show.About;
+        IsOpen = true;
+        if (what == "bonds") { Page = Page.Bonds; Story.LoadBonds(); return; }
+        (Page, dirTab, teamSel, teamEdit) = (Page.Directory, 2, null, null);
+        Story.NewsFresh = true;
+    }
+
+    // ---------- editing: the logo and banner ----------
+
+    private const string NewGroup = "new";
+
+    /// <summary>A picture chosen in the editor. It goes up when the page is saved, so Cancel really cancels.</summary>
+    private sealed record PagePicture(byte[] Bytes, PictureSource Source, float Aspect);
+
+    private string teamEditLogo = "", teamEditBanner = "";   // what's up now; "" once it's been taken off here
+    private PagePicture? newLogo, newBanner;
+    private bool HasOwnLogo => teamEditLogo != "" || newLogo != null;
+    private bool PagePicking => teamEdit != null && picTeam != null;
+
+    /// <summary>Draws a picture that's been chosen but isn't up yet, whole, in the middle of the box.</summary>
+    private static void Chosen(PagePicture n, Vector2 p, Vector2 box)
+    {
+        var tex = Plugin.Tp.GetFromFile(n.Source.Path).GetWrapOrEmpty();
+        if (tex.Width <= 1) return;
+        var (cx, cy, cw, ch) = CropRectFor(tex.Width, tex.Height, n.Source.Zoom, n.Source.Left, n.Source.Top, n.Aspect);
+        var h = Math.Min(box.Y, box.X / n.Aspect);
+        var sz = new Vector2(h * n.Aspect, h);
+        var at = p + (box - sz) / 2;
+        DL.AddImage(tex.Handle, at, at + sz, new Vector2((float)cx / tex.Width, (float)cy / tex.Height), new Vector2((float)(cx + cw) / tex.Width, (float)(cy + ch) / tex.Height), U(1, 1, 1, 1));
+    }
+
+    /// <summary>Like a profile's icon: click it for a game icon, or upload a picture of your own, which wins over it.</summary>
+    private void LogoRow(Options o, TeamDraft d)
+    {
+        o.Begin("Logo", "");
+        var size = 72 * S;
+        var p = new Vector2(o.ValueX, o.Y + 5 * S);
+        ImGui.SetCursorScreenPos(p);
+        var icon = d.Icon;
+        if (IconPicker.Button("teamlogo", ref icon, size, "Logo", allowUpload: true))
+        {
+            d.Icon = icon;
+            d.Emblem = icon > 0;
+            (teamEditLogo, newLogo) = ("", null);
+        }
+        if (IconPicker.UploadWanted) { IconPicker.UploadWanted = false; StartPagePicture(false); }
+        var crest = !HasOwnLogo && !d.Emblem && d.Kind == "fc" && teamEditId != null && teamSel?.Id == teamEditId && teamSel.Crest.Count > 0;
+        if (HasOwnLogo || crest)
+        {
+            DL.AddRectFilled(p, p + new Vector2(size), U(0.05f, 0.2f, 0.4f, 1));
+            if (newLogo != null) Chosen(newLogo, p, new Vector2(size));
+            else Emblem2(new Team { Logo = teamEditLogo, Crest = crest ? teamSel!.Crest : [] }, p, size, 1f);
+        }
+        ImGui.SetCursorScreenPos(p + new Vector2(size + 16 * S, 4 * S));
+        if (Options.Btn(HasOwnLogo ? "Change##logo" : "Upload my own##logo")) StartPagePicture(false);
+        if (HasOwnLogo)
+        {
+            ImGui.SameLine();
+            if (Options.Btn("Edit##logo")) StartPagePicture(false, true);
+            ImGui.SameLine();
+            if (Options.Btn("Remove##logo")) (teamEditLogo, newLogo) = ("", null);
+        }
+        else if (d.Kind == "fc" && !d.Emblem && teamEditId is { } id)
+        {
+            ImGui.SameLine();
+            if (Options.Btn("Read the crest again##logo")) Ses.Act(api => api.ReadCrest(id), r => { if (teamSel?.Id == r.Id) teamSel = r; }, "Crest read from the Lodestone.");
+        }
+        using (Use(Small))
+            Text(p + new Vector2(size + 16 * S, 46 * S), HasOwnLogo ? "Your own logo" : d.Icon > 0 && (d.Emblem || d.Kind == "blitzball") ? "A game icon" : d.Kind == "fc" ? "Your in-game FC crest" : "None yet", Soft);
+        o.Y += size + 10 * S - o.RowH;
+        o.Finish();
+    }
+
+    private void BannerRow(Options o)
+    {
+        o.Begin("Banner", "");
+        var has = teamEditBanner != "" || newBanner != null;
+        var box = new Vector2(Math.Min(o.ValueW, 380 * S), has ? 100 * S : 0);
+        var p = new Vector2(o.ValueX, o.Y + 5 * S);
+        if (has)
+        {
+            DL.AddRectFilled(p, p + box, U(0.05f, 0.2f, 0.4f, 0.8f));
+            if (newBanner != null) Chosen(newBanner, p, box);
+            else if (ImageCache.Get(ServerImage(teamEditBanner)) is { Width: > 1 } tex)
+            {
+                var k = Math.Min(box.X / tex.Width, box.Y / tex.Height);
+                var sz = new Vector2(tex.Width, tex.Height) * k;
+                var at = p + (box - sz) / 2;
+                DL.AddImage(tex.Handle, at, at + sz, Vector2.Zero, Vector2.One, U(1, 1, 1, 1));
+            }
+            DL.AddRect(p, p + box, U(BarEdge with { W = 0.6f }), 0, ImDrawFlags.None, 1.2f * S);
+        }
+        ImGui.SetCursorScreenPos(p + new Vector2(0, has ? box.Y + 8 * S : 0));
+        if (Options.Btn(has ? "Change##banner" : "Upload a banner##banner")) StartPagePicture(true);
+        if (has)
+        {
+            ImGui.SameLine();
+            if (Options.Btn("Edit##banner")) StartPagePicture(true, true);
+            ImGui.SameLine();
+            if (Options.Btn("Remove##banner")) (teamEditBanner, newBanner) = ("", null);
+            o.Y += box.Y + 12 * S;
+        }
+        o.Finish();
+    }
+
+    /// <summary>Saves the page, then its pictures: ones chosen go up, ones taken off come down.</summary>
+    private async Task<Team> SaveGroup(Api api, string? id, TeamDraft d, PagePicture? logo, PagePicture? banner, bool noLogo, bool noBanner)
+    {
+        var t = id == null ? await api.CreateTeam(d) : await api.UpdateTeam(id, d);
+        try
+        {
+            foreach (var (pic, off, isBanner) in new[] { (logo, noLogo, false), (banner, noBanner, true) })
+            {
+                if (pic != null)
+                {
+                    t = await api.UploadTeamPicture(t.Id, isBanner, pic.Bytes);
+                    var key = $"team:{t.Id}:{(isBanner ? "banner" : "logo")}";
+                    await Plugin.Framework.RunOnFrameworkThread(() => { Cfg.PictureSources[key] = pic.Source; Cfg.Save(); });
+                }
+                else if (off && (isBanner ? t.Banner : t.Logo) != "") t = await api.RemoveTeamPicture(t.Id, isBanner);
+            }
+        }
+        catch (Exception e)
+        {
+            // the page itself is saved either way
+            Plugin.Log.Warning(e, "Commsphere: a group's picture didn't upload");
+            Plugin.Chat.Print($"[Commsphere] The page is saved, but a picture didn't go up: {e.Message}");
+        }
+        return t;
+    }
 
     // ---------- editing: ranks ----------
 

@@ -1204,6 +1204,32 @@ async function addMember(env: Env, team: string, character: number) {
   ]);
 }
 
+/** A whole Free Company at once: everyone on the list who's on Commsphere and hasn't an answer standing already. */
+async function inviteMany(env: Env, id: string, account: number | string, people: { name: string; world: string }[]): Promise<Response> {
+  await limit(env, `invitemany:${account}`, 10, 24 * HOUR, "You've invited everyone a few times today. Try again tomorrow.");
+  const keys = [...new Set(people.slice(0, MAX_ROSTER).map((p) => nameKey(String(p?.name ?? ""), String(p?.world ?? ""))))];
+  let sent = 0;
+  const t = now();
+  for (let i = 0; i < keys.length; i += 50) {
+    const part = keys.slice(i, i + 50);
+    const rows = await env.DB.prepare(
+      `SELECT ch.id, ch.account_id, k.kind, k.created FROM characters ch JOIN accounts a ON a.id = ch.account_id AND a.banned = 0
+       LEFT JOIN team_asks k ON k.team_id = ? AND k.character_id = ch.id
+       WHERE ch.name_key IN (${part.map(() => "?").join(",")}) AND NOT EXISTS (SELECT 1 FROM team_members m WHERE m.team_id = ? AND m.character_id = ch.id)`)
+      .bind(id, ...part, id).all<Record<string, unknown>>();
+    const put = [];
+    for (const r of rows.results) {
+      if (r.kind === "ask" || r.account_id === account) { await addMember(env, id, Number(r.id)); sent++; continue; }   // they asked already, or it's your own
+      if (r.kind === "invite" || (r.kind === "refused" && Number(r.created) > t - 30 * DAY)) continue;
+      put.push(env.DB.prepare("INSERT INTO team_asks (team_id, character_id, kind, message, created) VALUES (?,?,'invite','',?) ON CONFLICT(team_id, character_id) DO UPDATE SET kind='invite', message='', created=excluded.created")
+        .bind(id, r.id, t));
+    }
+    if (put.length) await env.DB.batch(put);
+    sent += put.length;
+  }
+  return json({ ...(await teamDetail(env, id, String(account))), sent });
+}
+
 async function groupRoutes(req: Request, env: Env, m: string, url: URL, id: string, what: string, charId: number): Promise<Response> {
   const account = await auth(req, env);
   const team = await env.DB.prepare("SELECT * FROM teams WHERE id = ? AND hidden = 0").bind(id).first<Record<string, unknown>>();
@@ -1271,7 +1297,8 @@ async function groupRoutes(req: Request, env: Env, m: string, url: URL, id: stri
   // invite someone who's on Commsphere
   if (what === "invites" && m === "POST") {
     if (!lead) throw new HttpError(403, "Only the people running it can invite.");
-    const b = await body<{ name: string; world: string }>(req);
+    const b = await body<{ name: string; world: string; people?: { name: string; world: string }[] }>(req);
+    if (Array.isArray(b.people)) return inviteMany(env, id, account, b.people);
     const c = await env.DB.prepare("SELECT ch.id, ch.name, ch.account_id FROM characters ch JOIN accounts a ON a.id = ch.account_id AND a.banned = 0 WHERE ch.name_key = ?")
       .bind(nameKey(String(b.name ?? ""), String(b.world ?? ""))).first<Record<string, unknown>>();
     if (!c) throw new HttpError(404, "They're not on Commsphere. They need the plugin and a signed-in character first.");
@@ -1453,7 +1480,9 @@ async function beat(req: Request, env: Env): Promise<Response> {
   const g = await env.DB.prepare(`SELECT (SELECT COUNT(*) FROM team_asks WHERE character_id = ? AND kind = 'invite') AS invites,
       (SELECT COUNT(*) FROM team_asks WHERE kind = 'ask' AND team_id IN (SELECT id FROM teams WHERE account_id = ? UNION SELECT team_id FROM team_members WHERE character_id = ? AND role = 'captain')) AS asks`)
     .bind(c.id, account, c.id).first<{ invites: number; asks: number }>();
-  return json({ groupInvites: g?.invites ?? 0, groupAsks: g?.asks ?? 0, ...(await scenesFor(env, c, b)), shown, gifts: gifts?.n ?? 0, lastGift: gifts?.last ?? 0 });
+  // changes whenever one of their bonds does, so the plugin knows to look again
+  const bm = await env.DB.prepare("SELECT COUNT(*) AS n, coalesce(MAX(updated), 0) AS last FROM bonds WHERE (from_char = ?1 OR to_char = ?1) AND status IN ('open','accepted')").bind(c.id).first<{ n: number; last: number }>();
+  return json({ bondMark: `${bm?.n ?? 0}:${bm?.last ?? 0}`, groupInvites: g?.invites ?? 0, groupAsks: g?.asks ?? 0, ...(await scenesFor(env, c, b)), shown, gifts: gifts?.n ?? 0, lastGift: gifts?.last ?? 0 });
 }
 
 async function mapRoutes(req: Request, env: Env, m: string, path: string, url: URL): Promise<Response> {

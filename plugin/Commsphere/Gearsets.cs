@@ -5,7 +5,7 @@ namespace Commsphere;
 
 /// <summary>
 /// A profile per gearset (TRP3's automation for outfits): switch to your bartender gearset and your
-/// bartender profile goes on. Set it up in Profiles, Customization, Automation. Checked once a second;
+/// bartender profile goes on. Set it up in Profiles, Automation. Checked once a second;
 /// only acts when the gearset changes, so a profile you pick by hand stays on.
 /// </summary>
 public static class Gearsets

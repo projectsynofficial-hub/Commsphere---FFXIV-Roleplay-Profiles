@@ -55,6 +55,7 @@ public class SceneState
     public Scene? Current { get; set; }
     public List<SceneHere> Here { get; set; } = new();
     public int BondRequests { get; set; }
+    public string BondMark { get; set; } = "";      // changes when any of your bonds does
     public int GroupInvites { get; set; }           // groups that want you
     public int GroupAsks { get; set; }              // people asking to join a group you run
     public bool Shown { get; set; }                 // you're on the RP Map
@@ -138,6 +139,7 @@ public static class Scenes
         if ((cur?.Id ?? "") != lastScene) ChatRolls.Clear();
         if (lastScene != "" && cur?.Id != lastScene) Story.SceneOver();
         Story.BondRequests(s.BondRequests);
+        Story.BondsMarked(s.BondMark);
         Story.GroupNews(s.GroupInvites, s.GroupAsks);
         lastScene = cur?.Id ?? "";
         lastRoll = cur?.Rolls.Count > 0 ? cur.Rolls.Max(r => r.Id) : lastRoll;

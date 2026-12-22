@@ -6,7 +6,7 @@ namespace Commsphere.UI;
 
 /// <summary>
 /// Bonds: what two characters are to each other, on both profiles once both have said yes. Each side has its own
-/// word for it. (The Relationship labels on people you've met stay private, on this PC; these are the public ones.)
+/// word for it. One can also be kept private: then it's only on this PC, and they aren't asked.
 /// </summary>
 public sealed partial class MainWindow
 {
@@ -24,13 +24,17 @@ public sealed partial class MainWindow
         ColumnHeader(lx, lw, top, "Name", null, "Status");
         RowLine(lx, lx + lw, top + 20 * S);
         var list = (Story.Bonds ?? []).OrderBy(b => b.Status == "open" && b.Incoming ? 0 : b.Status == "open" ? 1 : 2).ToList();
+        // the ones you keep to yourself, after the shared ones
+        foreach (var (k, p) in Cfg.PrivateBonds)
+            if (list.All(b => Configuration.Key(b.Name, b.World) != k))
+                list.Add(new Bond { Id = -2 - (uint)k.GetHashCode(), Name = p.Name, World = p.World, Display = p.Display != "" ? p.Display : p.Name, Label = p.Word, Status = "private" });
         var y = top + 26 * S;
         foreach (var b in list)
         {
             if (y + 40 * S > pMax.Y) break;
             var wait = b.Status == "open";
-            if (ListRow($"##bond{b.Id}", lx, lw, y, bondSel == b.Id, b.Display, FromHex(b.Color, White), wait ? null : b.Label, LightAqua,
-                    wait ? b.Incoming ? "Asking you" : "Waiting" : b.Shown ? "Shown" : "Hidden", wait ? b.Incoming ? Gold : Soft : b.Shown ? Green : Soft))
+            if (ListRow($"##bond{b.Id}", lx, lw, y, bondSel == b.Id, b.Display, FromHex(b.Color, White), wait && b.Incoming ? null : b.Label, LightAqua,
+                    b.Status == "private" ? "Private" : wait ? b.Incoming ? "Asking you" : "Waiting" : b.Shown ? "Shown" : "Hidden", wait ? b.Incoming ? Gold : Soft : b.Status != "private" && b.Shown ? Green : Soft))
                 bondSel = b.Id;
             y += 40 * S;
         }
@@ -38,7 +42,7 @@ public sealed partial class MainWindow
         if (s == null)
         {
             PanelText(pMin, "", (Story.Bonds == null ? "Loading...\n\n" : list.Count == 0 ? "No bonds yet.\n\n" : "") +
-                "A bond says what someone is to your character: rival, sworn sibling, the captain who found them. It shows on both profiles once you've both agreed, and each of you picks your own word for it.\n\nTo start one, open their profile and press Bond.");
+                "A bond says what someone is to your character: rival, sworn sibling, the captain who found them. It shows on both profiles once you've both agreed, and each of you picks your own word for it. You can also keep one to yourself.\n\nTo start one, open their profile and press Bond.");
             Hints(pMin, max, ("F", "Refresh", Story.LoadBonds));
             return;
         }
@@ -63,7 +67,8 @@ public sealed partial class MainWindow
         BondField("##bondlabel", ref bondText, new Vector2(x, yy + 20 * S), Math.Min(360 * S, right - x));
         yy += 70 * S;
         Options.PopFieldStyle();
-        if (!asking && TickBox("##bondshow", "Show it on my profile", s.Shown, new Vector2(x, yy), 280 * S))
+        if (s.Status == "private") { using (Use(Small)) Text(new Vector2(x, yy), "Only you see this. They haven't been asked.", Soft); }
+        else if (!asking && TickBox("##bondshow", "Show it on my profile", s.Shown, new Vector2(x, yy), 280 * S))
         {
             var on = !s.Shown;
             Ses.Act(api => api.SaveBond(s.Id, c.Id, s.Label, on, false), _ => { s.Shown = on; Plugin.Cache.Forget(); }, on ? "Shown on your profile." : "Hidden from your profile. Theirs is up to them.");
@@ -71,7 +76,13 @@ public sealed partial class MainWindow
         var text = bondText.Trim();
         void Changed() { Story.LoadBonds(); Plugin.Cache.Forget(); }
         var hints = new List<(string, string, Action)>();
-        if (asking)
+        if (s.Status == "private")
+        {
+            if (text != "" && text != s.Label) hints.Add(("S", "Save", () => { Story.KeepPrivate(s.Name, s.World, s.Display, text); bondTextFor = -1; }));
+            hints.Add(("K", "Ask them", () => { if (text != "") SendAsk(s.Name, s.World, s.Display, text); }));
+            hints.Add(("D", "Remove", () => { Story.KeepPrivate(s.Name, s.World, s.Display, ""); bondSel = -1; }));
+        }
+        else if (asking)
         {
             hints.Add(("A", "Accept", () =>
             {
@@ -106,28 +117,95 @@ public sealed partial class MainWindow
         }
     }
 
-    /// <summary>Ask someone for a bond, from their profile.</summary>
+    /// <summary>The Bond row on someone's profile, as you see it. "" when they're nothing to you yet.</summary>
+    private static string BondLine(PublicProfile prof)
+    {
+        if (Ses.Current == null) return "";
+        var first = (prof.Card?.DisplayName(prof.Name) ?? prof.Name).Split(' ')[0];
+        if (Story.BondWith(prof.Name, prof.World) is { } b)
+            return b.Status != "open" ? $"{b.Label}  (you're their {b.Theirs})"
+                : b.Incoming ? $"{first} is asking: you're their {b.Theirs}"
+                : $"{b.Label}  (asked, no answer yet)";
+        var mine = Story.BondWord(prof.Name, prof.World);
+        return mine != "" ? $"{mine}  (private)" : "";
+    }
+
+    private void SendAsk(string name, string world, string display, string word)
+    {
+        if (Ses.Current is not { } c) return;
+        Ses.Act(api => api.AskBond(c.Id, name, world, word), r =>
+        {
+            Ses.Note(r.Accepted ? "They'd asked you too, so it's on both your profiles now." : $"Asked. {display.Split(' ')[0]} has to say yes before others see it.");
+            Story.KeepPrivate(name, world, display, "");   // it's between the two of you now
+            Story.LoadBonds();
+            if (r.Accepted) Plugin.Cache.Forget();
+        });
+    }
+
+    /// <summary>What someone is to you, from their profile: ask, answer, change or end it, all in the one place.</summary>
     private void BondPopup(PublicProfile prof)
     {
         Options.PushFieldStyle();
         if (ImGui.BeginPopup("bondpop"))
         {
             var name = prof.Card?.DisplayName(prof.Name) ?? prof.Name;
-            Options.VioletTitle($"A bond with {name}");
-            ImGui.TextColored(Soft, $"What is {name} to your character? It shows on both profiles once they agree.");
+            var first = name.Split(' ')[0];
+            var (n, w) = (prof.Name, prof.World);
+            var bond = Story.BondWith(n, w);
+            var word = Story.BondWord(n, w);
+            if (ImGui.IsWindowAppearing()) bondAsk = word;
+            Options.VioletTitle($"Bond with {name}");
+            var asking = bond is { Status: "open", Incoming: true };
+            ImGui.TextColored(asking ? Gold : Soft,
+                asking ? $"{first} says you're their {bond!.Theirs}. What is {first} to you?"
+                : bond?.Status == "open" ? $"You've asked. {first} hasn't answered yet, so only the two of you see it."
+                : bond != null ? $"You're their {bond.Theirs}. It's on both your profiles."
+                : $"What is {first} to you? It goes on both profiles once they say yes.");
             var p = ImGui.GetCursorScreenPos();
             BondField("##bondask", ref bondAsk, p, 380 * S);
             ImGui.SetCursorScreenPos(p + new Vector2(0, 38 * S));
-            if (Options.Btn("Ask them") && bondAsk.Trim() != "" && Ses.Current is { } c)
+            var text = bondAsk.Trim();
+            void Changed() { Story.LoadBonds(); Plugin.Cache.Forget(); }
+            if (Ses.Current is { } c)
             {
-                var (n, w, t) = (prof.Name, prof.World, bondAsk.Trim());
-                Ses.Act(api => api.AskBond(c.Id, n, w, t), r =>
+                if (bond == null)
                 {
-                    Ses.Note(r.Accepted ? "They'd asked you too, so it's on both your profiles now." : "Asked. It shows once they say yes.");
-                    Story.LoadBonds();
-                    if (r.Accepted) Plugin.Cache.Forget();
-                });
-                ImGui.CloseCurrentPopup();
+                    if (Options.Btn("Ask them") && text != "") { SendAsk(n, w, name, text); ImGui.CloseCurrentPopup(); }
+                    ImGui.SameLine();
+                    if (Options.Btn("Keep it private") && text != "") { Story.KeepPrivate(n, w, name, text); ImGui.CloseCurrentPopup(); }
+                    if (word != "")
+                    {
+                        ImGui.SameLine();
+                        if (Options.Btn("Remove")) { Story.KeepPrivate(n, w, name, ""); ImGui.CloseCurrentPopup(); }
+                    }
+                }
+                else if (asking)
+                {
+                    if (Options.Btn("Accept") && text != "")
+                    {
+                        Ses.Act(api => api.SaveBond(bond.Id, c.Id, text, true, true), _ => { Story.KeepPrivate(n, w, name, ""); Changed(); }, "It's on both your profiles now.");
+                        ImGui.CloseCurrentPopup();
+                    }
+                    ImGui.SameLine();
+                    if (Options.Btn("No thanks")) { Ses.Act(api => api.EndBond(bond.Id, c.Id), _ => Changed(), "Turned down. They aren't told."); ImGui.CloseCurrentPopup(); }
+                }
+                else
+                {
+                    if (Options.Btn("Save") && text != "")
+                    {
+                        if (text != bond.Label) Ses.Act(api => api.SaveBond(bond.Id, c.Id, text, bond.Shown, false), _ => Changed(), "Saved.");
+                        ImGui.CloseCurrentPopup();
+                    }
+                    ImGui.SameLine();
+                    var open = bond.Status == "open";
+                    if (Options.Btn(open ? "Take it back" : "End it"))
+                    {
+                        void End() => Ses.Act(api => api.EndBond(bond.Id, c.Id), _ => Changed(), "Done.");
+                        if (open) End();
+                        else Confirm.Ask($"End the bond with {name}?", "It comes off both profiles.", "End it", End);
+                        ImGui.CloseCurrentPopup();
+                    }
+                }
             }
             ImGui.EndPopup();
         }

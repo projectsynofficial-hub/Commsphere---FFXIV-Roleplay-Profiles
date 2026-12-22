@@ -137,6 +137,7 @@ public sealed partial class Api : IDisposable
     public Task<Team> ReadCrest(string id) => Send<Team>(HttpMethod.Post, $"/teams/{id}/crest");
     public Task<Team> AskToJoin(string id, long characterId, string message) => Send<Team>(HttpMethod.Post, $"/teams/{id}/asks", new { characterId, message });
     public Task<Team> InviteToTeam(string id, string name, string world) => Send<Team>(HttpMethod.Post, $"/teams/{id}/invites", new { name, world });
+    public Task<Team> InviteMany(string id, IEnumerable<(string Name, string World)> people) => Send<Team>(HttpMethod.Post, $"/teams/{id}/invites", new { people = people.Select(p => new { name = p.Name, world = p.World }) });
     public Task<Team> AnswerAsk(string id, long characterId, bool accept) => Send<Team>(HttpMethod.Post, $"/teams/{id}/asks/{characterId}", new { accept });
     public Task<Team> TakeBackAsk(string id, long characterId) => Send<Team>(HttpMethod.Delete, $"/teams/{id}/asks/{characterId}");
     public Task<Team> AddOwnCharacter(string id, long characterId) => Send<Team>(HttpMethod.Post, $"/teams/{id}/members/{characterId}");

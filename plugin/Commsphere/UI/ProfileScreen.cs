@@ -123,7 +123,6 @@ public sealed partial class MainWindow
             }
         }
 
-        ChannelPopup(key);
         ReportPopup(prof);
         if (MyChar(prof))
             Hints(new Vector2(x0, 0), max,
@@ -142,14 +141,13 @@ public sealed partial class MainWindow
                 ("F", "Refresh", () => { Plugin.Cache.Forget(); Workshop.Load(); }));
         else
             Hints(new Vector2(x0, 0), max,
-                ("C", "Relationship", () => ImGui.OpenPopup("chanpop")),
+                ("B", "Bond", () => ImGui.OpenPopup("bondpop")),
                 ("I", "Ignore", () => { Cfg.Ignored.Add(key); Cfg.Save(); }),
                 ("M", Cfg.FlaggedMature.Contains(key) ? "Unflag mature" : "Flag mature", () =>
                 {
                     if (!Cfg.FlaggedMature.Remove(key)) { Cfg.FlaggedMature.Add(key); Cfg.MatureAllowed.Remove(key); }
                     Cfg.Save();
                 }),
-                ("B", "Bond", () => { bondAsk = ""; ImGui.OpenPopup("bondpop"); }),
                 ("T", "Thank", () => { thankText = ""; ImGui.OpenPopup("thankpop"); }),
                 ("W", "Web link", () =>
                 {
@@ -753,7 +751,9 @@ public sealed partial class MainWindow
     private void AboutBody(float x0, float x1, float y, float bottom, Card card, Status status, PublicProfile prof)
     {
         var c = card.Characteristics;
-        var bh = 34 * S;
+        // what they are to you gets a row of its own, the moment you ask (or keep it to yourself)
+        var tie = MyChar(prof) || Mine(card) ? "" : BondLine(prof);
+        var bh = (tie != "" ? 31 : 34) * S;
         var ph = Math.Clamp((bottom - y) * 0.4f, 200 * S, 224 * S);
         var pw = ph * 0.8f;
         BigFace(new Vector2(x0 + 6 * S, y + 4 * S), new Vector2(pw, ph), card, status);
@@ -761,8 +761,8 @@ public sealed partial class MainWindow
         // beside the portrait, facing it: the title, then Race, Job, Disposition and Currently
         var rx = x0 + pw + 30 * S;
         var th = 40 * S;
-        const int rows = 4;
-        var rgap = Math.Clamp((ph - th - 8 * S - rows * bh) / rows, 4 * S, 12 * S);
+        var rows = tie != "" ? 5 : 4;
+        var rgap = Math.Clamp((ph - th - 8 * S - rows * bh) / rows, 2 * S, 12 * S);
         var ry = y + 4 * S + Math.Max(0, (ph - (th + 8 * S + rows * bh + (rows - 1) * rgap)) / 2);
         var mine = Mine(card);
         TitlePlate(rx, x1, ry, th, card, prof.World);
@@ -785,6 +785,7 @@ public sealed partial class MainWindow
         if (Row("Job", c.Job, c.JobColor != "" ? FromHex(c.JobColor, White) : White, mine)) QuickText(ra, rb, card, "Job", c.Job, 64, "Blitzer, bounty hunter...", (k, v) => k.Characteristics.Job = v);
         if (Row("Disposition", c.Disposition, White, mine)) QuickText(ra, rb, card, "Disposition", c.Disposition, 32, "Cheerful, wary, gruff...", (k, v) => k.Characteristics.Disposition = v);
         if (Row("Currently", status.Currently, White, MyChar(prof))) QuickCurrently(ra, rb, status);
+        if (tie != "" && Row("Bond", tie, Gold, true)) ImGui.OpenPopup("bondpop");
 
         // a thick divider band, then everything else in a scrolling area below it (most of the screen)
         var divY = y + ph + 18 * S;
@@ -816,7 +817,7 @@ public sealed partial class MainWindow
         if (c.Heterochromia) Add("Right eye", c.EyesRight, 64, (k, v) => k.Characteristics.EyesRight = v);
         Add("Birthplace", c.Birthplace, 64, (k, v) => k.Characteristics.Birthplace = v);
         Add("Residence", c.Residence, 64, (k, v) => k.Characteristics.Residence = v);
-        Pick("Relationship", c.Relationship, Labels.Relationship, (k, v) => k.Characteristics.Relationship = v);
+        Pick("Relationship status", c.Relationship, Labels.Relationship, (k, v) => k.Characteristics.Relationship = v);
         Pick("RP level", card.Misc.Proficiency, Labels.Proficiency, (k, v) => k.Misc.Proficiency = v);
         for (var i = 0; i < c.Rows.Count; i++)
         {

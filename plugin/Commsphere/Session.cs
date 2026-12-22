@@ -14,7 +14,20 @@ public sealed class Session
     public MeResponse? Me { get; private set; }
     public StartResponse? Pending { get; private set; }
     public bool Busy { get; private set; }
-    public string Message { get; private set; } = "";
+    private string message = "";
+    private DateTime messageUntil;
+
+    /// <summary>The line in the window's corner. It goes away by itself; long ones and errors stay a little longer.</summary>
+    public string Message
+    {
+        get => DateTime.UtcNow < messageUntil ? message : "";
+        private set
+        {
+            message = value;
+            messageUntil = DateTime.UtcNow.AddSeconds(4 + value.Length * 0.05);
+        }
+    }
+
     public bool MessageIsError { get; private set; }
 
     public Session(Api api, Configuration config)
@@ -27,6 +40,7 @@ public sealed class Session
     {
         Message = message;
         MessageIsError = error;
+        if (error) messageUntil = messageUntil.AddSeconds(4);
         if (error) Sfx.Request(Sfx.Kind.Error);
     }
 
@@ -358,7 +372,7 @@ public sealed class ProfileCache
         };
 
         var cutoff = DateTime.UtcNow.AddDays(-Math.Max(1, cfg.DirectoryKeepDays));
-        foreach (var old in cfg.Directory.Where(kv => kv.Value.LastSeen < cutoff && !cfg.Notes.ContainsKey(kv.Key) && !cfg.Channels.ContainsKey(kv.Key)).Select(kv => kv.Key).ToList())
+        foreach (var old in cfg.Directory.Where(kv => kv.Value.LastSeen < cutoff && !cfg.Notes.ContainsKey(kv.Key) && !cfg.PrivateBonds.ContainsKey(kv.Key)).Select(kv => kv.Key).ToList())
             cfg.Directory.Remove(old);
         cfg.Save();
     }

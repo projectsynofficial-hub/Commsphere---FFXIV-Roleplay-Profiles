@@ -302,6 +302,7 @@ public static class Story
     {
         Memories = null; memoriesFor = -1; known = null; nextMemories = DateTime.MinValue;
         Bonds = null; bondsFor = -1; bondsWaiting = -1;
+        groupInvites = groupAsks = 0;
         Tonight = null; nextTonight = DateTime.MinValue; TonightFailed = false;
         ZoneSpheres = []; NearSpheres = []; MySpheres = null; zoneKey = "";
         Recording = null;
@@ -379,17 +380,61 @@ public static class Story
         if (!Ready) return;
         var cid = Plugin.Session.Current!.Id;
         bondsFor = cid;
-        Load("bonds", () => Plugin.Api.Bonds(cid), r => { if (bondsFor == cid) { Bonds = r.Results; bondsWaiting = Bonds.Count(b => b.Incoming && b.Status == "open"); } });
+        Load("bonds", () => Plugin.Api.Bonds(cid), r =>
+        {
+            if (bondsFor != cid) return;
+            // someone you asked has said yes since last time
+            foreach (var b in r.Results.Where(b => b.Status == "accepted" && Bonds?.Any(o => o.Id == b.Id && o.Status == "open" && !o.Incoming) == true))
+                Plugin.Chat.Print($"[Commsphere] {b.Display} said yes to your bond. You're their {b.Theirs}, and it's on both your profiles.");
+            Bonds = r.Results;
+            bondsWaiting = Bonds.Count(b => b.Incoming && b.Status == "open");
+        });
     }
 
     public static void EnsureBonds() { if (Plugin.Session.Current is { } c && bondsFor != c.Id) { Bonds = null; LoadBonds(); } }
+
+    /// <summary>Your bond with someone, asked for or agreed. Null when there isn't one (or it hasn't loaded yet).</summary>
+    public static Bond? BondWith(string name, string world)
+    {
+        EnsureBonds();
+        return Bonds?.FirstOrDefault(b => b.Name.Equals(name, StringComparison.OrdinalIgnoreCase) && b.World.Equals(world, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>What someone is to you in a word, whether it's shared or only yours. "" when nothing.</summary>
+    public static string BondWord(string name, string world)
+    {
+        if (BondWith(name, world) is { Label: not "" } b) return b.Label;
+        return Plugin.Config.PrivateBonds.GetValueOrDefault(Configuration.Key(name, world))?.Word ?? "";
+    }
+
+    public static void KeepPrivate(string name, string world, string display, string word)
+    {
+        var key = Configuration.Key(name, world);
+        if (word == "") Plugin.Config.PrivateBonds.Remove(key);
+        else Plugin.Config.PrivateBonds[key] = new PrivateBond { Name = name, World = world, Display = display, Word = word };
+        Plugin.Config.Save();
+    }
+
+    private static string bondMark = "";
+    private static long markFor = -1;
+
+    /// <summary>From the check-in: one of your bonds changed (they said yes, or ended it), so look again.</summary>
+    public static void BondsMarked(string mark)
+    {
+        if (mark == "" || Plugin.Session.Current is not { } c) return;   // an older server doesn't send it
+        var changed = markFor == c.Id && mark != bondMark;
+        (bondMark, markFor) = (mark, c.Id);
+        if (!changed || bondsFor != c.Id) return;
+        LoadBonds();
+        Plugin.Cache.Forget();
+    }
 
     /// <summary>The count that comes along with the regular check-in.</summary>
     public static void BondRequests(int n)
     {
         if (n > bondsWaiting && n > 0)
         {
-            Plugin.Chat.Print($"[Commsphere] {(n == 1 ? "Someone would like" : $"{n} people would like")} a bond with your character. Profiles, Bonds.");
+            ChatLinks.Say($"{(n == 1 ? "Someone would like" : $"{n} people would like")} a bond with your character.", "Answer", "bonds");
             if (bondsFor >= 0) LoadBonds();
         }
         bondsWaiting = n;
@@ -400,13 +445,21 @@ public static class Story
     /// <summary>Also from the check-in: says it once in chat when a group invites you, or someone asks to join yours.</summary>
     public static void GroupNews(int invites, int asks)
     {
-        if (invites > groupInvites) Plugin.Chat.Print("[Commsphere] A group has invited your character. Directory, FCs.");
-        if (asks > groupAsks) Plugin.Chat.Print("[Commsphere] Someone is asking to join your group. Directory, FCs.");
+        if (invites > groupInvites) ChatLinks.Say("A group has invited your character.", "Answer", "groups");
+        if (asks > groupAsks) ChatLinks.Say("Someone is asking to join your group.", "Answer", "groups");
         if (invites > groupInvites || asks > groupAsks) NewsFresh = true;
         (groupInvites, groupAsks) = (invites, asks);
     }
 
     public static bool NewsFresh;                 // the FC list should look again
+    public static int GroupsWaiting => groupInvites + groupAsks;
+
+    /// <summary>One was answered here: don't wait for the next check-in to take it off the count.</summary>
+    public static void GroupAnswered(bool invite)
+    {
+        if (invite) groupInvites = Math.Max(0, groupInvites - 1); else groupAsks = Math.Max(0, groupAsks - 1);
+        NewsFresh = true;
+    }
 
     // ---------- tonight ----------
 

@@ -169,6 +169,13 @@ public sealed partial class MainWindow
             LoadTeams(false);
 
         Panel(pMin, pMax);
+        if (PagePicking)
+        {
+            HelpStrip(lx, pMax.X, top, picBanner ? "Choose a banner." : "Choose a logo.");
+            PicturePanel(pMin, pMax);
+            Hints(pMin, max, ("F", "Refresh list", ScanShots));
+            return;
+        }
         if (teamEdit != null)
         {
             TeamEditor(pMin, pMax, max);
@@ -225,6 +232,7 @@ public sealed partial class MainWindow
             return;
         LoadMyTeams();
         teamEditId = t?.Id;
+        (teamEditLogo, teamEditBanner, newLogo, newBanner, picTeam) = (t?.Logo ?? "", t?.Banner ?? "", null, null, null);
         teamEdit = t == null
             ? new TeamDraft
             {
@@ -295,19 +303,19 @@ public sealed partial class MainWindow
             o.TextField("Open", ref hr, 100, "", d.Kind == "blitzball" ? "Practice and match nights" : "When you're around");
             o.TextField("Link", ref ln, 200, "", "https://");
             d.Base = bs; d.Hours = hr; d.Link = ln;
-            if (d.Kind == "fc")
+            LogoRow(o, d);
+            BannerRow(o);
+            if (d.Kind == "fc" && !HasOwnLogo && d.Icon > 0)
             {
                 var mark = d.Emblem ? 1 : 0;
-                o.Choice("Emblem", ref mark, ["Your in-game FC crest", "An icon and colours"], "A logo of your own, from the page, goes over either.");
+                o.Choice("Emblem", ref mark, ["Your in-game FC crest", "The icon above"], "");
                 d.Emblem = mark == 1;
             }
-            o.Color("Emblem colour", ref col1, "");
-            o.Color("Emblem border", ref col2, "");
-            var icon = d.Icon;
-            o.Icon("Emblem icon", ref icon, "");
+            o.Color("Colour", ref col1, "");
+            o.Color("Border colour", ref col2, "");
             var rec = d.Recruiting;
             o.Toggle("Recruiting", ref rec, "Shows RECRUITING on the page and puts it first in the list.");
-            d.Name = name; d.Tag = tag; d.World = world; d.Motto = motto; d.Color1 = col1; d.Color2 = col2; d.Icon = icon; d.Recruiting = rec;
+            d.Name = name; d.Tag = tag; d.World = world; d.Motto = motto; d.Color1 = col1; d.Color2 = col2; d.Recruiting = rec;
             if (d.Kind == "blitzball")
             {
                 int wv = d.Wins, lv = d.Losses, dv = d.Draws;
@@ -342,7 +350,8 @@ public sealed partial class MainWindow
                 if (d.Kind == "fc" && d.Focus == "") { Ses.Note("Pick what type it is.", true); return; }
                 if (teamEditId == null && chars.Count > 0) d.CaptainId = chars[Math.Clamp(teamEditCaptain, 0, chars.Count - 1)].Id;
                 var id = teamEditId;
-                Ses.Act(api => id == null ? api.CreateTeam(d) : api.UpdateTeam(id, d), t =>
+                var (logo, banner, noLogo, noBanner) = (newLogo, newBanner, teamEditLogo == "", teamEditBanner == "");
+                Ses.Act(api => SaveGroup(api, id, d, logo, banner, noLogo, noBanner), t =>
                 {
                     teamEdit = null;
                     teamSel = t;

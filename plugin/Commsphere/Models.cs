@@ -653,6 +653,7 @@ public class Team
     public List<string> Crest { get; set; } = [];       // the FC crest's layers from the Lodestone, bottom first
     public long CrestAt { get; set; }
     public bool Lead { get; set; }                      // you help run it
+    public int Sent { get; set; }                       // after inviting a whole FC: how many went out
     public bool Invited { get; set; }                   // on your own list: they've invited you
     public int Waiting { get; set; }                    // ...and how many are asking to join
     public List<TeamAsk> Asks { get; set; } = [];
@@ -881,6 +882,16 @@ public class PlayerNotes
     public Dictionary<string, string> PerCard { get; set; } = new();    // your card id -> note
 }
 
+/// <summary>A bond you keep to yourself: what someone is to you, only on this PC.</summary>
+public class PrivateBond
+{
+    public string Name { get; set; } = "";
+    public string World { get; set; } = "";
+    public string Display { get; set; } = "";
+    public string Word { get; set; } = "";
+}
+
+/// <summary>The old private relationship tags. Only read now, to turn them into private bonds.</summary>
 public class ChannelType
 {
     public string Id { get; set; } = Guid.NewGuid().ToString("N")[..8];
