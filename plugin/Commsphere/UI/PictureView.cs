@@ -234,7 +234,7 @@ public sealed partial class MainWindow
         var pw = picIcon ? 96 * S : 108 * S;
         var ph = pw / PicAspect;
         var pp = new Vector2(sx + 4 * S, listTop + 4 * S);
-        DL.AddRectFilled(pp - new Vector2(4 * S), pp + new Vector2(pw, ph) + new Vector2(4 * S), U(0.8f, 0.85f, 0.95f, 1));
+        if (picIcon) DL.AddRectFilled(pp - new Vector2(4 * S), pp + new Vector2(pw, ph) + new Vector2(4 * S), U(0.8f, 0.85f, 0.95f, 1));
         DL.AddImage(tex.Handle, pp, pp + new Vector2(pw, ph), uv0, uv1, U(1, 1, 1, 1));
         using (Use(Small))
         {
@@ -293,6 +293,7 @@ public sealed partial class MainWindow
                         jpeg = ms.ToArray();
                         if (jpeg.Length > 190_000) jpeg = Encode(dst, 90);
                     }
+                    else if (ImageCache.HasClear(dst)) jpeg = EncodeClear(dst);   // a cut-out: keep it see-through
                     else
                     {
                         jpeg = Encode(dst, 88);
@@ -340,6 +341,25 @@ public sealed partial class MainWindow
                 picUploading = false;
             }
         });
+    }
+
+    /// <summary>PNG keeps the see-through parts. It's bigger than JPEG, so step the size down until it's under the server's limit.</summary>
+    private static byte[] EncodeClear(SD.Bitmap img)
+    {
+        foreach (var part in new[] { 1f, 0.8f, 0.6f })
+        {
+            using var small = new SD.Bitmap((int)(img.Width * part), (int)(img.Height * part));
+            using (var g = SD.Graphics.FromImage(small))
+            {
+                g.InterpolationMode = SD.Drawing2D.InterpolationMode.HighQualityBicubic;
+                g.PixelOffsetMode = SD.Drawing2D.PixelOffsetMode.HighQuality;
+                g.DrawImage(img, new SD.Rectangle(0, 0, small.Width, small.Height));
+            }
+            using var ms = new MemoryStream();
+            small.Save(ms, SDI.ImageFormat.Png);
+            if (ms.Length < 950_000 || part == 0.6f) return ms.ToArray();
+        }
+        return [];
     }
 
     private static byte[] Encode(SD.Bitmap img, int quality)

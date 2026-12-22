@@ -237,13 +237,9 @@ public sealed class TargetStrip : Window
 
         // portrait: the picture they chose (profile's, then character's, then Lodestone), whole, at its own shape
         var pp = min + new Vector2(pad, 10 * S);
-        DL.AddRectFilled(pp - new Vector2(2 * S), pp + new Vector2(picW, picH) + new Vector2(2 * S), U(0.8f, 0.85f, 0.95f, 1));
         // a properly smoothed small copy, already cropped to this shape (a big picture squeezed this small looks jagged)
         var tex = ImageCache.GetSmall(ImageCache.PortraitUrl(status, card), (int)Math.Round(picW), (int)Math.Round(picH));
-        if (tex != null)
-            DL.AddImage(tex.Handle, pp, pp + new Vector2(picW, picH), Vector2.Zero, Vector2.One, U(1, 1, 1, 1));
-        else
-            DL.AddRectFilled(pp, pp + new Vector2(picW, picH), U(0.05f, 0.2f, 0.45f, 1));
+        PicStyle.Draw(DL, pp, new Vector2(picW, picH), card?.Characteristics, tex, 2 * S);
 
         // IC / OOC tag, top right
         var on = status.Ic == 1;

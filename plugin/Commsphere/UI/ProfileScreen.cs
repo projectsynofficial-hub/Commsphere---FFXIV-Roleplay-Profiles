@@ -166,6 +166,7 @@ public sealed partial class MainWindow
         ThankPopup(prof);
         BondPopup(prof);
         QuickPopup();
+        StylePopup();
         BigPortrait(min, max);
     }
 
@@ -176,6 +177,24 @@ public sealed partial class MainWindow
     }
 
     private string? bigPortrait;
+    private Characteristics? bigStyle;           // its frame and background
+
+    // choosing a frame and background from your own profile page: saved once, when the box closes
+    private Characteristics? styleDraft;
+    private Card? styleFor;
+    private string styleUrl = "";
+    private bool styleOpen, styleChanged;
+
+    private void StylePopup()
+    {
+        if (styleDraft == null || styleFor == null) return;
+        if (styleOpen) { ImGui.OpenPopup("##picstyle"); styleOpen = false; }
+        styleChanged |= PicStyle.Popup(styleDraft, styleUrl);
+        if (ImGui.IsPopupOpen("##picstyle")) return;
+        var d = styleDraft;
+        if (styleChanged) EditCard(styleFor, c => (c.Characteristics.PicFrame, c.Characteristics.PicBack, c.Characteristics.PicBackColor) = (d.PicFrame, d.PicBack, d.PicBackColor));
+        styleDraft = null;
+    }
     private string thankText = "";
 
     /// <summary>A thank-you note after a scene. They see it privately and can choose to show it on their profile.</summary>
@@ -213,10 +232,7 @@ public sealed partial class MainWindow
             size = room.X / room.Y > aspect ? new Vector2(room.Y * aspect, room.Y) : new Vector2(room.X, room.X / aspect);
         }
         var p = (min + max) / 2 - size / 2;
-        // silver bevel frame, like the small one
-        dl.AddRectFilledMultiColor(p - new Vector2(7 * S), p + size + new Vector2(7 * S), U(0.95f, 0.97f, 1f, 1), U(0.6f, 0.66f, 0.78f, 1), U(0.92f, 0.95f, 1f, 1), U(0.6f, 0.66f, 0.78f, 1));
-        if (tex != null) dl.AddImage(tex.Handle, p, p + size, Vector2.Zero, Vector2.One, U(1, 1, 1, 1));
-        else dl.AddRectFilled(p, p + size, U(0.05f, 0.2f, 0.4f, 1));
+        PicStyle.Draw(dl, p, size, bigStyle, tex, 14 * S);
         var hint = "Click anywhere or press Esc to close";
         using (Use(Small))
             dl.AddText(new Vector2((min.X + max.X) / 2 - Measure(hint).X / 2, p.Y + size.Y + 16 * S), U(Soft), hint);
@@ -558,10 +574,19 @@ public sealed partial class MainWindow
     private void BigFace(Vector2 pp, Vector2 size, Card card, Status status)
     {
         var url = ImageCache.PortraitUrl(status, card);
-        CardPanel.Portrait(pp, size, url);
+        CardPanel.Portrait(pp, size, url, card);
         var (bigClick, bigHov) = Hit("##bigpic", pp, size);
         if (bigHov) DL.AddRect(pp - new Vector2(6 * S), pp + size + new Vector2(6 * S), U(Gold), 0, ImDrawFlags.None, 2f * S);
-        if (bigClick && url != "") { bigPortrait = url; Sfx.Request(Sfx.Kind.Open); }
+        void Larger() { bigPortrait = url; bigStyle = card.Characteristics; Sfx.Request(Sfx.Kind.Open); }
+        // on your own: what you can do with it. Anyone else's just opens larger
+        if (bigClick && Ses.Me?.Cards.Any(k => k.Id == card.Id) == true)
+            OpenQuick(pp, pp + size, "Picture", null, null,
+            [
+                new("View larger", Larger),
+                new("Frame and background...", () => { styleDraft = card.Clone().Characteristics; styleFor = card; styleUrl = url; styleOpen = true; styleChanged = false; }),
+                new("Change picture...", () => { edit.Open(card); edit.AskPicture(false, false); }),
+            ]);
+        else if (bigClick && url != "") Larger();
     }
 
     /// <summary>
@@ -692,6 +717,7 @@ public sealed partial class MainWindow
         else if (show == Show.Stats) StatsBody(x0, x1, y, bottom, card, prof.Status, prof);
         else AbilitiesBody(x0, x1, y, bottom, card, prof);
         QuickPopup();
+        StylePopup();
     }
 
     /// <summary>
@@ -997,7 +1023,7 @@ public sealed partial class MainWindow
         var ph = Math.Clamp((bottom - y) * 0.36f, 130 * S, 190 * S);
         var pw = ph * 0.8f;
         var pp = new Vector2(x0 + 6 * S, y + 4 * S);
-        CardPanel.Portrait(pp, new Vector2(pw, ph), ImageCache.PortraitUrl(status, card));
+        CardPanel.Portrait(pp, new Vector2(pw, ph), ImageCache.PortraitUrl(status, card), card);
         var rx = x0 + pw + 30 * S;
         var ry = y + 4 * S + (ph - (bh * 3 + gap * 2)) / 2;
         LimitRow(rx, x1, ry, bh, card);

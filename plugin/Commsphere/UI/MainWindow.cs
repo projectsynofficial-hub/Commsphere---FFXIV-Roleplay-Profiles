@@ -1402,16 +1402,7 @@ public sealed partial class MainWindow : Window
         var face = h - 14 * S;
         var fp = new Vector2(p.X + 40 * S, p.Y + 7 * S);
         var tex = ImageCache.GetSmall(ImageCache.PortraitUrl(ch.Status, worn), (int)face, (int)face);
-        DL.AddRectFilled(fp - new Vector2(2 * S), fp + new Vector2(face + 2 * S), U(0.85f, 0.9f, 1f, 1f));
-        if (tex != null)
-        {
-            var ta = (float)tex.Width / tex.Height;
-            var uv1 = ta > 1 ? new Vector2(1 / ta, 1) : new Vector2(1, ta);
-            var uv0 = ta > 1 ? new Vector2((1 - 1 / ta) / 2, 0) : Vector2.Zero;
-            DL.AddImage(tex.Handle, fp, fp + new Vector2(face), uv0, ta > 1 ? uv0 + uv1 : uv1, U(1, 1, 1, 1));
-        }
-        else
-            DL.AddRectFilled(fp, fp + new Vector2(face), U(0.05f, 0.2f, 0.4f, 1));
+        PicStyle.Draw(DL, fp, new Vector2(face), worn?.Characteristics, tex, 2 * S);
 
         var badgeR = h * 0.36f;
         var bc = new Vector2(b.X - badgeR - 12 * S, p.Y + h / 2);

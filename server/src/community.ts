@@ -339,6 +339,15 @@ export async function communityRoutes(req: Request, env: Env, m: string, path: s
     const desc = ch ? `${title ? title + " \u00B7 " : ""}${ic ? "In Character" : "Out of Character"}${ch.currently ? " \u00B7 " + String(ch.currently).slice(0, 120) : ""}` : "Not on the Commsphere RP Network.";
     const color = typeof c.nameColor === "string" && /^#?[0-9a-fA-F]{6}$/.test(c.nameColor) ? "#" + String(c.nameColor).replace("#", "") : "#ffc23a";
     const auras = ch ? liveAuras(ch.auras) : [];
+    // the picture's frame and background, as near as a web page needs
+    const frames: Record<string, string> = { none: "0", gold: "4px ridge #e0ab48", blitz: "3px solid #8cebff", sphere: "4px solid #4cd1f2", crystal: "4px solid #adccff", orbs: "5px ridge #6b788f",
+      window: "4px solid #f2f5ff", filigree: "5px double #e6ad47", airship: "5px ridge #b87040", glyph: "5px double #9e73ff" };
+    const backs: Record<string, string> = { water: "linear-gradient(#1a9fd0,#0a3da0)", pool: "radial-gradient(#5fc8f5,#0d4fae 60%,#050f2c)", motes: "linear-gradient(#0d0a2b,#522968)", sunset: "linear-gradient(#291f61,#f57a57 60%,#4a2050)",
+      city: "linear-gradient(#050821,#294d94)", crystal: "linear-gradient(#0a0a2e,#4a66c8)", aether: "linear-gradient(#001a29,#0f8a78)", stars: "linear-gradient(#040517,#21144d)", snow: "linear-gradient(#08172f,#9ecce6)",
+      ember: "linear-gradient(#12050a,#bf380f)", menu: "linear-gradient(#3b54cc,#080d40)", parchment: "linear-gradient(#e6cf9e,#bd9966)" };
+    const own = (o: Record<string, string>, k: unknown) => (typeof k === "string" && Object.hasOwn(o, k) ? o[k] : "");
+    const picBorder = own(frames, c.picFrame) || "3px solid #d9e6ff";
+    const picBack = c.picBack === "colour" && typeof c.picBackColor === "string" && /^#?[0-9a-fA-F]{6}$/.test(c.picBackColor) ? "#" + c.picBackColor.replace("#", "") : own(backs, c.picBack) || "transparent";
     const html = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(display)} \u00B7 Commsphere</title>
 <meta property="og:title" content="${esc(display)}${ch ? ` (${esc(ch.name)} @ ${esc(ch.world)})` : ""}">
@@ -351,7 +360,7 @@ body{margin:0;font-family:"Exo 2",system-ui,sans-serif;background:linear-gradien
 .bar{background:linear-gradient(#3375eb,#143e9e);border:1.5px solid #9fe6ff;padding:14px 18px;display:flex;align-items:center;gap:14px}
 .name{font-size:30px;font-weight:700;color:${esc(color)}}.sub{color:#9fe6ff;font-size:15px}
 .badge{margin-left:auto;width:54px;height:54px;border-radius:50%;background:#050508;border:3px solid #8b93a5;display:flex;align-items:center;justify-content:center;font-weight:700;color:${ic ? "#80e07a" : "#b3b8c4"}}
-.row{display:flex;gap:20px;margin-top:18px;flex-wrap:wrap}.pic{width:220px;max-width:100%;border:3px solid #d9e6ff;background:#0a2a55}
+.row{display:flex;gap:20px;margin-top:18px;flex-wrap:wrap}.pic{width:220px;max-width:100%;align-self:flex-start;border:${picBorder};background:${picBack}}
 .facts{flex:1;min-width:240px}.f{display:flex;justify-content:space-between;background:rgba(80,50,200,.75);border:1px solid rgba(220,210,255,.5);padding:7px 12px;margin-bottom:8px}
 .f b{color:#ffc23a;font-weight:600}.about{margin-top:20px;background:rgba(2,15,40,.65);border:1px solid rgba(143,230,255,.5);padding:16px 18px;line-height:1.6;white-space:pre-wrap}
 .aura{display:inline-block;border:1px solid #5fe0c8;color:#5fe0c8;padding:2px 10px;margin:8px 6px 0 0;font-size:14px}

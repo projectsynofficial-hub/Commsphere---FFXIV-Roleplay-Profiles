@@ -82,29 +82,14 @@ public static class CardPanel
         VioletLine(x - 4 * S, max.X - 26 * S, min.Y + 74 * S);
     }
 
-    public static void Portrait(Vector2 p, Vector2 size, string url)
+    public static void Portrait(Vector2 p, Vector2 size, string url, Card? card)
     {
-        // silver bevel frame
-        DL.AddRectFilledMultiColor(p - new Vector2(5 * S), p + size + new Vector2(5 * S), U(0.95f, 0.97f, 1f, 1), U(0.6f, 0.66f, 0.78f, 1), U(0.92f, 0.95f, 1f, 1), U(0.6f, 0.66f, 0.78f, 1));
-        DL.AddRectFilledMultiColor(p, p + size, U(0.1f, 0.45f, 0.78f, 1), U(0.1f, 0.45f, 0.78f, 1), U(0.02f, 0.12f, 0.32f, 1), U(0.02f, 0.12f, 0.32f, 1));
         var tex = ImageCache.GetSmall(url, (int)size.X, (int)size.Y);   // smoothed small copy: no jagged edges
-        if (tex != null)
-        {
-            // Lodestone portraits are 640x873; crop to fill the frame.
-            var ta = (float)tex.Width / tex.Height;
-            var fa = size.X / size.Y;
-            Vector2 uv0 = Vector2.Zero, uv1 = Vector2.One;
-            if (ta > fa) { var w = fa / ta; uv0.X = (1 - w) / 2; uv1.X = (1 + w) / 2; }
-            else { var h = ta / fa; uv1.Y = h; }
-            DL.AddImage(tex.Handle, p, p + size, uv0, uv1, U(1, 1, 1, 1));
-        }
-        else
-        {
+        PicStyle.Draw(DL, p, size, card?.Characteristics, tex, 5 * S);
+        if (tex == null)
             using (Use(Small))
-                Text(p + new Vector2(10 * S, size.Y - 24 * S), string.IsNullOrEmpty(url) ? "NO PORTRAIT YET" : "LOADING PORTRAIT", new Vector4(0.8f, 0.95f, 1f, 0.85f));
-        }
+                Text(p + new Vector2(14 * S, size.Y - 28 * S), string.IsNullOrEmpty(url) ? "NO PORTRAIT YET" : "LOADING PORTRAIT", new Vector4(0.8f, 0.95f, 1f, 0.85f));
     }
-
 
     public static void GlanceRow(Vector2 p, Card card, float size)
     {

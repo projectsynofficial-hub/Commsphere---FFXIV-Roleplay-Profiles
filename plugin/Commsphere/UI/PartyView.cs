@@ -17,6 +17,8 @@ public sealed partial class MainWindow
     private string partySel = "";
     private string homeHelp = "";
     private string currentlyEdit = "";
+    private bool editCurrently;
+    private static (Vector2 Min, Vector2 Max) myLine;   // the Currently line in your own bar, as last drawn
     private DateTime homeNearbyAt = DateTime.MinValue;
 
     private readonly record struct Member(string Name, string World, string Job, int Level, Dalamud.Game.ClientState.Objects.Types.IGameObject? Obj, float Distance = -1);
@@ -108,10 +110,9 @@ public sealed partial class MainWindow
 
         var footY = pMax.Y + 10 * S;   // the clock and gil strip, then Location under it (like the game's party menu)
         var mineH = 80 * S;
-        var curH = 34 * S;
         const int slots = 7;
         var headH = solo ? 44 * S : 0;
-        var barH = Math.Clamp((footY - y - mineH - curH - headH - 10 * S) / slots - 8 * S, 38 * S, 80 * S);
+        var barH = Math.Clamp((footY - y - mineH - headH - 10 * S) / slots - 8 * S, 38 * S, 80 * S);
 
         for (var i = 0; i < everyone.Count || i < slots + 1; i++)
         {
@@ -153,44 +154,32 @@ public sealed partial class MainWindow
             var onBadge = me && c != null && Vector2.Distance(ImGui.GetMousePos(), bc) <= badgeR + 3 * S;
             var pill = LfrpPill(at, w, h);
             var onPill = me && c != null && ImGui.IsMouseHoveringRect(pill.Min, pill.Max);
+            var onLine = me && c != null && !onPill && !onBadge && ImGui.IsMouseHoveringRect(myLine.Min, myLine.Max);
             var (clicked, hov) = Hit($"##pm{key}", at, new Vector2(w, h));
             if (onPill && hov) ImGui.SetTooltip(c!.Status.Lfrp ? "You're looking for RP: open to walk-ups. Click to stop." : "Click to show you're looking for RP: open to walk-ups.");
             if (clicked)
             {
                 if (onPill) { var (cid, on) = (c!.Id, !c.Status.Lfrp); Ses.Act(api => api.SetLfrp(cid, on), _ => Ses.Refresh(), on ? "Looking for RP. People nearby can see you're open to walk-ups." : "Not looking for RP."); }
                 else if (onBadge) Plugin.SetOnAir(c!.Status.Ic != 1);
+                else if (onLine) { currentlyEdit = c!.Status.Currently.Trim(); editCurrently = true; Sfx.Request(Sfx.Kind.Open); }
                 else if (me && c != null) { Sfx.Request(Sfx.Kind.Open); ShowPlayer(c.Name, c.World); profileReturn = Page.Party; }
                 else if (onNet) { Sfx.Request(Sfx.Kind.Open); OpenFromParty(m, Show.About); }
                 else Sfx.Request(Sfx.Kind.Error);
             }
             // pointing at a bar picks it (the commands on the right are for them); one click opens their profile
             if (hov && !sel) { partySel = key; Sfx.Request(Sfx.Kind.Move); }
-            if (hov && !onBadge && !onPill)
+            if (hov && onLine) homeHelp = "What you're up to right now. Everyone sees it.";
+            else if (hov && !onBadge && !onPill)
                 homeHelp = me ? "Your character info." : onNet ? $"{m.Name}'s character info." : $"{m.Name} isn't on Commsphere.";
             if (onBadge && hov) ImGui.SetTooltip(c!.Status.Ic == 1 ? "Click to go Out of Character" : "Click to go In Character");
             var mm = m;
-            RightClickMenu(at, at + new Vector2(w, h), m.Name, () => MemberCommands(mm, mm.Name == members[0].Name).Select(x => new MenuItem(x.Label, x.Do, Gap: x.Gap)).ToList());
+            RightClickMenu(at, at + new Vector2(w, h), m.Name, () => MemberCommands(mm, mm.Name == members[0].Name).Where(x => x.Label != "Target").Select(x => new MenuItem(x.Label, x.Do, Gap: x.Gap)).Concat(GameMenu.For(mm.Name, mm.World)).ToList());
             if (hov && !onNet && !me && prof != null) ImGui.SetTooltip($"{m.Name} isn't on Commsphere.");
             MemberBar(at, w, h, m, me ? MyProfile() : prof, sel, hov && !onBadge, me, me || !solo ? BarKind.Party : alts ? BarKind.Alt : BarKind.Nearby);
             y += h + 8 * S;
-
-            // your Currently line, right under your bar: click to change it
-            if (me)
-            {
-                var cur = c?.Status.Currently.Trim() ?? "";
-                var lineMin = new Vector2(x0 + 14 * S, y - 2 * S);
-                var (edit, eh) = Hit("##curline", lineMin, new Vector2(w - 8 * S, curH - 6 * S));
-                using (Use(Small)) Text(new Vector2(x0 + 20 * S, y + 4 * S), "Currently", Teal);
-                using (Use(Small))
-                {
-                    var t = cur != "" ? cur : c == null ? "Link this character to set what you're up to." : "Say what your character is up to...";
-                    Text(new Vector2(x0 + 104 * S, y + 4 * S), Fit(t, w - 230 * S), cur != "" ? White : Soft);
-                }
-                if (edit && c != null) { currentlyEdit = cur; ImGui.OpenPopup("curpop"); Sfx.Request(Sfx.Kind.Open); }
-                y += curH;
-            }
         }
         if (solo && !alts && c != null) TonightBlock(x0 + 6 * S, bx1, y + 6 * S, footY - 8 * S);
+        if (editCurrently) { editCurrently = false; ImGui.OpenPopup("curpop"); }
         CurrentlyPopup();
         if (pendingHomePopup != null) { ImGui.OpenPopup(pendingHomePopup); pendingHomePopup = null; }
         AuraPopup();
@@ -533,17 +522,8 @@ public sealed partial class MainWindow
         // face
         var face = h - 14 * S;
         var fp = new Vector2(p.X + 40 * S, p.Y + 7 * S);
-        DL.AddRectFilled(fp - new Vector2(2 * S), fp + new Vector2(face + 2 * S), U(0.85f, 0.9f, 1f, 1f));
         var tex = prof?.Found == true ? ImageCache.GetSmall(ImageCache.PortraitUrl(prof.Status, card), (int)face, (int)face) : null;
-        if (tex != null)
-        {
-            var ta = (float)tex.Width / tex.Height;
-            var uv0 = ta > 1 ? new Vector2((1 - 1 / ta) / 2, 0) : Vector2.Zero;
-            var uv1 = ta > 1 ? uv0 + new Vector2(1 / ta, 1) : new Vector2(1, ta);
-            DL.AddImage(tex.Handle, fp, fp + new Vector2(face), uv0, uv1, U(1, 1, 1, 1));
-        }
-        else
-            DL.AddRectFilled(fp, fp + new Vector2(face), U(0.05f, 0.2f, 0.4f, 1));
+        PicStyle.Draw(DL, fp, new Vector2(face), card?.Characteristics, tex, 2 * S);
 
         // round badge on the right
         var badgeR = h * 0.36f;
@@ -562,11 +542,18 @@ public sealed partial class MainWindow
             Text(new Vector2(infoRight - Measure(l2).X, p.Y + h - ly - Measure(l2).Y), l2, Soft);
         }
         var nameX = fp.X + face + 16 * S;
+        // what they're up to, and their conditions, on a second line under the name (when the bar is tall enough for two)
+        var auras = prof?.Found == true ? prof.Status.Auras.Where(a => a.Live).Take(4).ToList() : [];
+        var doing = prof?.Found == true ? prof.Status.Currently.Trim().ReplaceLineEndings(" ") : "";
+        var two = h >= 56 * S && (doing != "" || auras.Count > 0 || me);
+        float smallH;
+        using (Use(Small)) smallH = Measure("Ag").Y;
+        var lineY = p.Y + h - smallH - 7 * S;
         using (Use(h < 56 * S ? Menu : Blitz.Title))
         {
             var n = card?.DisplayName(m.Name) ?? m.Name;
             var nc = me ? Gold : card != null ? FromHex(card.Characteristics.NameColor, White) : White;
-            Text(new Vector2(nameX, p.Y + (h - Measure(n).Y) / 2), Fit(n, infoRight - iw - 20 * S - nameX), nc);
+            Text(new Vector2(nameX, two ? lineY - Measure(n).Y + 3 * S : p.Y + (h - Measure(n).Y) / 2), Fit(n, infoRight - iw - 20 * S - nameX), nc);
         }
         // looking for RP: a green pill by the badge (yours is a switch, shown dim when off)
         var lf = prof?.Found == true && prof.Status.Lfrp;
@@ -577,9 +564,8 @@ public sealed partial class MainWindow
             DL.AddRect(pa, pb, U(lf ? Green : Soft with { W = 0.5f }), 10 * S, ImDrawFlags.None, 1.2f * S);
             using (Use(Small)) { const string t = "LFRP"; var ts = Measure(t); Text((pa + pb) / 2 - ts / 2, t, lf ? Green : Soft with { W = 0.7f }, false); }
         }
-        // conditions (Injured, Drunk...) as small chips under the name
-        var auras = prof?.Found == true ? prof.Status.Auras.Where(a => a.Live).Take(4).ToList() : [];
-        if (auras.Count > 0 && h >= 56 * S)
+        // conditions (Injured, Drunk...) as small chips, then Currently
+        if (two)
         {
             var ax = nameX;
             using (Use(Small))
@@ -588,13 +574,24 @@ public sealed partial class MainWindow
                     var t = a.Name + (a.Left() != "" ? " " + a.Left() : "");
                     var ts = Measure(t);
                     var col = FromHex(a.Color, Teal);
-                    var ca = new Vector2(ax, p.Y + h - ts.Y - 8 * S);
+                    var ca = new Vector2(ax + 4 * S, lineY);
                     if (ca.X + ts.X + 30 * S > infoRight - iw - 10 * S) break;
                     var iconW = a.Icon > 0 ? ts.Y + 4 * S : 0;
                     DL.AddRectFilled(ca - new Vector2(4 * S, 1 * S), ca + new Vector2(ts.X + iconW + 4 * S, ts.Y + 1 * S), U(0.01f, 0.05f, 0.12f, 0.75f));
                     if (a.Icon > 0) GameIcon(a.Icon, ca, ts.Y);
                     Text(ca + new Vector2(iconW, 0), t, col, false);
                     ax += ts.X + iconW + 16 * S;
+                }
+            var room = infoRight - iw - 20 * S - ax;
+            if (room > 40 * S && (doing != "" || me))
+                using (Use(Small))
+                {
+                    var t = Fit(doing != "" ? doing : prof?.Found == true ? "Say what your character is up to..." : "Link this character to set what you're up to.", room);
+                    var end = new Vector2(ax + Measure(t).X, lineY + smallH);
+                    var over = me && ImGui.IsMouseHoveringRect(new Vector2(ax, lineY - 3 * S), end + new Vector2(6 * S, 5 * S));
+                    Text(new Vector2(ax, lineY), t, over ? White : doing != "" ? Aqua : Soft);
+                    if (over) DL.AddLine(new Vector2(ax, end.Y + 1 * S), new Vector2(end.X, end.Y + 1 * S), U(Gold), 1.4f * S);
+                    if (me) myLine = (new Vector2(ax, lineY - 3 * S), end + new Vector2(6 * S, 5 * S));
                 }
         }
         DL.AddCircleFilled(bc, badgeR + 2 * S, U(me ? Gold with { W = 0.8f } : new Vector4(0.55f, 0.6f, 0.7f, 1f)), 32);

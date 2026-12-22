@@ -35,6 +35,24 @@ public static class ImageCache
         return s.Portrait;                                                                   // the Lodestone portrait
     }
 
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> Clear = new();
+
+    /// <summary>Whether a picture has see-through parts (a cut-out). Null until it has been loaded.</summary>
+    public static bool? SeeThrough(string? url) => url != null && Clear.TryGetValue(url, out var v) ? v : null;
+
+    /// <summary>More than a stray pixel of it is see-through. The very edge doesn't count: resizing softens that.</summary>
+    public static bool HasClear(System.Drawing.Bitmap img)
+    {
+        int seen = 0, clear = 0;
+        for (var y = 4; y < img.Height - 4; y += 4)
+            for (var x = 4; x < img.Width - 4; x += 4)
+            {
+                seen++;
+                if (img.GetPixel(x, y).A < 200) clear++;
+            }
+        return clear * 200 > seen;   // over half a percent
+    }
+
     /// <summary>Forget a picture (after uploading a new one).</summary>
     public static void Forget(string url)
     {
@@ -78,6 +96,7 @@ public static class ImageCache
                 g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
                 g.DrawImage(src, new System.Drawing.Rectangle(0, 0, w, h), new System.Drawing.Rectangle((src.Width - srcW) / 2, 0, srcW, srcH), System.Drawing.GraphicsUnit.Pixel);
             }
+            Clear[url!] = HasClear(dst);
             using var ms = new MemoryStream();
             dst.Save(ms, System.Drawing.Imaging.ImageFormat.Png);
             return ms.ToArray();

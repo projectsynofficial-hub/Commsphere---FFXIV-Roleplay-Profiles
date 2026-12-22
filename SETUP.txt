@@ -356,3 +356,9 @@ NEW IN 1.1.2 (BIG DIRECTORY CHANGES)
 NEW IN 1.1.3 (plugin only, no server update)
   The Directory refreshes by itself when you open it, and every minute while it is open.
   Your first profile goes on your character as soon as you save it.
+
+NEW IN 1.1.4 (the server update is optional: npx wrangler deploy, so web profile pages show frames too)
+  Right-clicking a player also has the game's own options (plate, tell, invite, friend request...). Only ones that apply show.
+  What you are up to (Currently) is inside your bar on the party page, and shows on other people too.
+  Pictures can have a frame (or none) and a background (or transparent): click your picture, or Edit profile, Frame and background.
+  Cut-out pictures keep their see-through parts now. Ones uploaded before this were flattened: upload them again once.

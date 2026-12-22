@@ -57,7 +57,7 @@ public sealed class EditView
     public bool PictureIsIcon;     // ...for the card's own icon rather than its picture
     public bool PictureRecrop;     // ...reopening the last screenshot and crop
 
-    private void AskPicture(bool icon, bool recrop) { PictureRequested = true; PictureIsIcon = icon; PictureRecrop = recrop; }
+    public void AskPicture(bool icon, bool recrop) { PictureRequested = true; PictureIsIcon = icon; PictureRecrop = recrop; }
 
     private static readonly string[] Tabs = ["Basics", "About", "Stats", "At a Glance", "Preferences"];
     private int tab;
@@ -345,15 +345,12 @@ public sealed class EditView
         var imgW = picW - 28 * S;
         var ip = new Vector2(px + 14 * S, y + 44 * S);
         var imgH = imgW / 0.75f;
-        DL.AddRectFilled(ip - new Vector2(3 * S), ip + new Vector2(imgW, imgH) + new Vector2(3 * S), U(0.8f, 0.85f, 0.95f, 1));
         var me = Plugin.Session.Current;
         var url = ImageCache.PortraitUrl(me?.Status ?? new Status(), card);
         var tex = ImageCache.GetSmall(url, (int)imgW, (int)imgH);
-        if (tex != null)
-            DL.AddImage(tex.Handle, ip, ip + new Vector2(imgW, imgH), Vector2.Zero, new Vector2(1, Math.Min(1f, (imgH / imgW) * tex.Width / tex.Height)), U(1, 1, 1, 1));
-        else
+        PicStyle.Draw(DL, ip, new Vector2(imgW, imgH), c, tex, 5 * S);
+        if (tex == null)
         {
-            DL.AddRectFilled(ip, ip + new Vector2(imgW, imgH), U(0.05f, 0.2f, 0.4f, 1));
             using (Use(Small)) TextCentered(ip + new Vector2(imgW / 2, imgH / 2 - 8 * S), "No picture yet", Soft);
         }
         var pby = ip.Y + imgH + 14 * S;
@@ -365,6 +362,9 @@ public sealed class EditView
             ImGui.PopTextWrapPos();
         }
         pby = ImGui.GetCursorScreenPos().Y + 8 * S;
+        if (Options.Plate("Frame and background", new Vector2(ip.X, pby), imgW)) ImGui.OpenPopup("##picstyle");
+        PicStyle.Popup(c, url);
+        pby += 40 * S;
         if (card.Picture != "")
         {
             if (Options.Plate("Edit picture", new Vector2(ip.X, pby), imgW))

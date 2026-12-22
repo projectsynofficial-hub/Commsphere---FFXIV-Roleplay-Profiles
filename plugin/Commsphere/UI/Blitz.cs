@@ -263,7 +263,7 @@ public static class Blitz
         DL.PopClipRect();
     }
 
-    private static ImTextureID Pic(string file) => Plugin.Tp.GetFromFile(Img(file)).GetWrapOrEmpty().Handle;
+    internal static ImTextureID Pic(string file) => Plugin.Tp.GetFromFile(Img(file)).GetWrapOrEmpty().Handle;
 
     /// <summary>
     /// The border around the whole window, like a sports-game menu frame: a dark rim with a bright inner edge,

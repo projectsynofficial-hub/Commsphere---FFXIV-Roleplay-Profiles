@@ -50,6 +50,7 @@ public sealed partial class MainWindow
             if (section == Show.Notes && !notes) continue;
             list.Add(new MenuItem(CardPanel.ShowNames[i], () => { viewing = (name, world); show = section; CardPanel.PetFocus = null; }));
         }
+        list.AddRange(GameMenu.For(name, world));
         return list;
     }
 }
@@ -85,17 +86,19 @@ public sealed class CommandMenuWindow : Dalamud.Interface.Windowing.Window
 
     public override void OnClose() => items = [];
 
+    private const float RowH = 25;   // close to the game's own right-click menu
+
     // sized and placed from its contents every frame
     private Vector2 BoxSize()
     {
         float w, headH;
-        using (Use(Menu)) w = items.Count == 0 ? 100 * S : items.Max(i => Measure(i.Label).X) + 76 * S;
+        using (Use(Small)) w = items.Count == 0 ? 100 * S : items.Max(i => Measure(i.Label).X) + 58 * S;
         using (Use(Small))
         {
             w = Math.Max(w, Measure(title).X + 40 * S);
             headH = title != "" ? Measure(title).Y + 14 * S : 6 * S;
         }
-        return new Vector2(w, headH + items.Count * 34 * S + items.Count(i => i.Gap) * 8 * S + 10 * S);
+        return new Vector2(w, headH + items.Count * RowH * S + items.Skip(1).Count(i => i.Gap) * 9 * S + 10 * S);
     }
 
     public override void PreDraw()
@@ -144,12 +147,16 @@ public sealed class CommandMenuWindow : Dalamud.Interface.Windowing.Window
         }
 
         Action? chosen = null;
-        var rowH = 34 * S;
-        using (Use(Menu))
+        var rowH = RowH * S;
+        using (Use(Small))
         {
             foreach (var item in items)
             {
-                if (item.Gap) y += 8 * S;
+                if (item.Gap && item != items[0])   // a fine line between the groups
+                {
+                    dl.AddLine(new Vector2(a.X + 12 * S, y + 4 * S), new Vector2(b.X - 12 * S, y + 4 * S), U(0.62f, 0.92f, 1f, 0.3f), 1f);
+                    y += 9 * S;
+                }
                 var ra = new Vector2(a.X + 8 * S, y);
                 var rb = new Vector2(b.X - 8 * S, y + rowH);
                 var (clicked, hov) = Hit($"##cm{item.Label}", ra, rb - ra);
@@ -157,7 +164,7 @@ public sealed class CommandMenuWindow : Dalamud.Interface.Windowing.Window
                     dl.AddRectFilledMultiColor(ra, rb, U(0.36f, 0.2f, 0.85f, 0.85f), U(0.36f, 0.2f, 0.85f, 0.25f), U(0.36f, 0.2f, 0.85f, 0.25f), U(0.36f, 0.2f, 0.85f, 0.85f));
                 var col = item.Danger ? (hov ? new Vector4(1f, 0.6f, 0.6f, 1f) : Red) : hov ? White : new Vector4(0.85f, 0.93f, 1f, 0.95f);
                 var ls = Measure(item.Label);
-                Text(new Vector2(ra.X + 40 * S, y + (rowH - ls.Y) / 2), item.Label, col);
+                Text(new Vector2(ra.X + 26 * S, y + (rowH - ls.Y) / 2), item.Label, col);
                 if (hov) Cursor(new Vector2(ra.X - 6 * S, y + rowH / 2));
                 // left-click picks it (on the press, read straight from the mouse: the hover is what we trust here)
                 if (clicked || (hov && ImGui.IsMouseClicked(ImGuiMouseButton.Left))) chosen = item.Do;

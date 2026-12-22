@@ -37,6 +37,9 @@ public class Characteristics
     public string Mode { get; set; } = "";          // what pushes them to their limit (FFX's Overdrive Mode)
     public string Disposition { get; set; } = "";   // their temperament in a word or two
     public uint Icon { get; set; }
+    public string PicFrame { get; set; } = "";      // around the picture: "" = silver, "none", or one of PicStyle.Frames
+    public string PicBack { get; set; } = "";       // behind it: "" = nothing (transparent), or one of PicStyle.Backs
+    public string PicBackColor { get; set; } = "";  // for PicBack "colour"
     public List<InfoRow> Rows { get; set; } = [];
     public List<Trait> Traits { get; set; } = [];
     public List<Stat> Stats { get; set; } = [];
