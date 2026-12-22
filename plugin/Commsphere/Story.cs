@@ -384,7 +384,7 @@ public static class Story
 
     public static void EnsureBonds() { if (Plugin.Session.Current is { } c && bondsFor != c.Id) { Bonds = null; LoadBonds(); } }
 
-    /// <summary>The count that comes along with the once-a-minute scene check.</summary>
+    /// <summary>The count that comes along with the regular check-in.</summary>
     public static void BondRequests(int n)
     {
         if (n > bondsWaiting && n > 0)
@@ -429,7 +429,7 @@ public static class Story
         var key = $"{w.World}|{w.Territory}";
         if (key != zoneKey) { zoneKey = key; ZoneSpheres = []; nextZone = DateTime.UtcNow.AddSeconds(3); }
         if (DateTime.UtcNow < nextZone) return;
-        nextZone = DateTime.UtcNow.AddMinutes(5);
+        nextZone = DateTime.UtcNow.AddMinutes(15);
         Load("zone spheres", () => Plugin.Api.ZoneSpheres(w.World, w.Territory), r => { if (zoneKey == key) ZoneSpheres = r.Results; });
     }
 

@@ -602,6 +602,7 @@ public sealed partial class MainWindow : Window
         if (edit.Card != null && edit.PictureRequested) { if (!dry) { edit.PictureRequested = false; picCard = null; picIcon = false; } return true; }
         if (edit.Card != null) return dry || edit.Back();
         if (bigPortrait != null) { if (!dry) bigPortrait = null; return true; }
+        if (ReadingStory) { if (!dry) { readFor = null; readScroll = null; } return true; }
         if (ProfileOpen && show == Show.Pets && petOpen != null) { if (!dry) petOpen = null; return true; }
         switch (Page)
         {
@@ -1789,7 +1790,7 @@ public sealed partial class MainWindow : Window
                 if (sph != Cfg.ShowSpheres) { Cfg.ShowSpheres = sph; save = true; }
                 o.Heading("Items & Quests");
                 bool gn = Cfg.GiftNotify, tw = Cfg.DialogueTypewriter;
-                o.Toggle("Tell me about gifts", ref gn, "A chat line when someone sends you an item. Checked once a minute.");
+                o.Toggle("Tell me about gifts", ref gn, "A chat line when someone sends you an item.");
                 o.Toggle("Type out quest talk", ref tw, "Quest conversations appear letter by letter. Click or press Space to show the whole line.");
                 if (gn != Cfg.GiftNotify || tw != Cfg.DialogueTypewriter) { Cfg.GiftNotify = gn; Cfg.DialogueTypewriter = tw; save = true; }
                 bool cl = Cfg.ChatLinks, pl = Cfg.PlateLfrp;

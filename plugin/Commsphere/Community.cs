@@ -55,6 +55,9 @@ public class SceneState
     public Scene? Current { get; set; }
     public List<SceneHere> Here { get; set; } = new();
     public int BondRequests { get; set; }
+    public bool Shown { get; set; }                 // you're on the RP Map
+    public int Gifts { get; set; }                  // waiting for you
+    public long LastGift { get; set; }
 }
 
 public class TeamBank
@@ -71,8 +74,7 @@ public sealed partial class Api
 
     public Task<Created> StartScene(long characterId, string title, RpMap.Place p, bool listed) =>
         Send<Created>(HttpMethod.Post, "/scenes", new { characterId, title, world = p.World, territory = p.Territory, ward = p.Ward, zone = p.Zone, listed });
-    public Task<SceneState> Scenes(long characterId, RpMap.Place? p) =>
-        Send<SceneState>(HttpMethod.Get, $"/scenes?characterId={characterId}&world={Uri.EscapeDataString(p?.World ?? "")}&territory={p?.Territory ?? 0}&ward={p?.Ward ?? 0}");
+    public Task<SceneState> Beat(object where) => Send<SceneState>(HttpMethod.Post, "/beat", where);
     public Task<JsonElement> SceneAction(string id, string what, long characterId, string spec = "", string label = "") =>
         Send<JsonElement>(HttpMethod.Post, $"/scenes/{id}/{what}", new { characterId, spec, label });
 
@@ -104,44 +106,16 @@ public static class Scenes
 {
     public static SceneState State = new();
     public static string Note = "";
-    private static volatile bool loading;
-    private static DateTime next = DateTime.MinValue;
     private static long lastRoll;
     private static string lastScene = "";
     public static bool WindowOpen;
 
     public static Scene? Current => State.Current;
 
-    /// <summary>Every 5 seconds while the Scene window is open, every 20 while you're in a scene, otherwise every minute.</summary>
-    public static void Tick()
-    {
-        var c = Plugin.Session.Current;
-        if (c == null || string.IsNullOrEmpty(Plugin.Config.Token)) return;
-        var every = WindowOpen ? 5 : Current != null ? 20 : 60;
-        if (DateTime.UtcNow < next) return;
-        next = DateTime.UtcNow.AddSeconds(every);
-        Refresh();
-    }
+    /// <summary>Ask right now (the Scene window opened, or something changed) instead of at the next check-in.</summary>
+    public static void Refresh() => Beat.Now();
 
-    public static void Refresh()
-    {
-        var c = Plugin.Session.Current;
-        if (c == null || loading) return;
-        loading = true;
-        var where = RpMap.Where();
-        Task.Run(async () =>
-        {
-            try
-            {
-                var s = await Plugin.Api.Scenes(c.Id, where);
-                await Plugin.Framework.RunOnFrameworkThread(() => Arrived(s));
-            }
-            catch (Exception e) { Note = e.Message; }
-            finally { loading = false; }
-        });
-    }
-
-    private static void Arrived(SceneState s)
+    public static void Arrived(SceneState s)
     {
         var cur = s.Current;
         if (cur != null && cur.Id == lastScene)
@@ -172,14 +146,14 @@ public static class Scenes
     public static void Start(string title, bool listed)
     {
         if (Plugin.Session.Current is not { } c || RpMap.Where() is not { } p) { Plugin.Session.Note("Step into the world first.", true); return; }
-        Plugin.Session.Act(api => api.StartScene(c.Id, title, p, listed), _ => { next = DateTime.MinValue; Refresh(); }, "Scene started. People nearby can join it from their Scene window.");
+        Plugin.Session.Act(api => api.StartScene(c.Id, title, p, listed), _ => Refresh(), "Scene started. People nearby can join it from their Scene window.");
     }
 
     public static void Act(string what, string id, string spec = "", string label = "")
     {
         if (Plugin.Session.Current is not { } c) return;
         var msg = what switch { "join" => "You joined the scene.", "leave" => "You left the scene.", "end" => "Scene ended.", _ => null };
-        Plugin.Session.Act(api => api.SceneAction(id, what, c.Id, spec, label), _ => { next = DateTime.MinValue; Refresh(); }, msg);
+        Plugin.Session.Act(api => api.SceneAction(id, what, c.Id, spec, label), _ => Refresh(), msg);
     }
 
     // ---------- rolls: /roll lines in chat from people in the scene ----------

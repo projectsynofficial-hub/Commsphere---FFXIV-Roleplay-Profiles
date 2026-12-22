@@ -16,16 +16,16 @@ import {
 import { dcOfWorld } from "./pf";
 
 const MAX_ITEM_DATA = 64 * 1024;
-const MAX_BLUEPRINTS = 300;      // per account
-const MAX_BAG = 80;              // stacks per character
+const MAX_BLUEPRINTS = 1000;      // per account
+const MAX_BAG = 200;              // stacks per character
 const MAX_STACK = 999;
 const SLOTS = ["weapon", "offhand", "head", "body", "hands", "legs", "feet", "ears", "neck", "wrists", "ring", "ring2"];
-const MAX_SHOWN = 24;            // things a character can show others they carry
-const MAX_STASHES = 10;          // per character
-const MAX_STASH_SLOTS = 24;
+const MAX_SHOWN = 60;            // things a character can show others they carry
+const MAX_STASHES = 40;          // per character
+const MAX_STASH_SLOTS = 60;
 const STASH_REACH = 15;          // yalms
 const TRADE_DAYS = 7;
-const MAX_OPEN_GIVES = 20;
+const MAX_OPEN_GIVES = 60;
 const KINDS = ["item", "document", "quest"];
 const STYLES = ["parchment", "letter", "book", "sphere", "plain"];
 
@@ -290,7 +290,7 @@ export async function extendedRoutes(req: Request, env: Env, m: string, path: st
     // add copies of my own creation to one of my characters' bags
     if (m === "POST" && im[2]) {
       if (it.retired === 1) throw new HttpError(400, "That creation was deleted.");
-      await limit(env, `copies:${account}`, 200, HOUR);
+      throttle(`copies:${account}`, 200, HOUR);
       const b = await body<Obj>(req);
       const c = await ownCharacter(env, account, int(b.characterId, 0, 1e12));
       await addToBag(env, Number(c.id), id, int(b.count, 1, 99, 1));
@@ -368,7 +368,7 @@ export async function extendedRoutes(req: Request, env: Env, m: string, path: st
       return json({ ok: true });
     }
     if (m === "POST" && vm[2] === "use") {
-      await limit(env, `use:${account}`, 600, HOUR);
+      throttle(`use:${account}`, 600, HOUR);
       const it = await env.DB.prepare("SELECT data FROM items WHERE id = ?").bind(stack.item_id).first<{ data: string }>();
       let d: Obj = {};
       try { d = JSON.parse(it?.data ?? "{}"); } catch { d = {}; }
@@ -597,7 +597,7 @@ export async function extendedRoutes(req: Request, env: Env, m: string, path: st
     }
 
     if (m === "POST" && what === "take") {
-      await limit(env, `stashtake:${account}`, 200, HOUR);
+      throttle(`stashtake:${account}`, 200, HOUR);
       const c = await ownCharacter(env, account, int(b.characterId, 0, 1e12));
       const row = await env.DB.prepare("SELECT * FROM stash_items WHERE id = ? AND stash_id = ?").bind(int(b.slot, 0, 1e12), s.id).first<Obj>();
       if (!row) throw new HttpError(404, "Someone already took that.");
@@ -618,7 +618,7 @@ export async function extendedRoutes(req: Request, env: Env, m: string, path: st
 
     if (m === "POST" && what === "put") {
       if (s.locked === 1 && !mine) throw new HttpError(403, "Only its owner can put things in this stash.");
-      await limit(env, `stashput:${account}`, 200, HOUR);
+      throttle(`stashput:${account}`, 200, HOUR);
       const stack = await ownStack(env, account, int(b.inventoryId, 0, 1e12));
       const count = Math.min(int(b.count, 1, MAX_STACK, 1), Number(stack.count));
       const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM stash_items WHERE stash_id = ?").bind(s.id).first<{ n: number }>();

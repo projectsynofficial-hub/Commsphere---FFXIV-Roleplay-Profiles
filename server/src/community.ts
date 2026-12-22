@@ -14,7 +14,7 @@ const int = (v: unknown, lo: number, hi: number, d = lo) => {
   const n = Math.floor(Number(v));
   return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : d;
 };
-const MAX_SCENE_MEMBERS = 40;
+const MAX_SCENE_MEMBERS = 150;
 const DICE = /^\s*(\d{1,2})d(\d{1,3})\s*([+-]\s*\d{1,3})?\s*$/i;
 
 async function memberDisplay(env: Env, sceneId: string) {
@@ -77,6 +77,29 @@ async function leaveOthers(env: Env, cid: unknown, except: string) {
   }
 }
 
+/** The scene a character is in, the open ones around them, and that they're playing right now. */
+export async function scenesFor(env: Env, c: Obj, q: { world?: unknown; territory?: unknown; ward?: unknown; since?: unknown }) {
+  // the plugin asks this every minute while you play, so it's also how "playing now" is known
+  if (Number(c.seen ?? 0) < now() - 5 * 60_000) await env.DB.prepare("UPDATE characters SET seen = ? WHERE id = ?").bind(now(), c.id).run();
+  const mine = await env.DB.prepare(
+    `SELECT s.*, ch.name AS owner_name, ch.world AS owner_world FROM scene_members m JOIN scenes s ON s.id = m.scene_id AND s.open = 1
+     JOIN characters ch ON ch.id = s.character_id WHERE m.character_id = ? AND s.updated > ? LIMIT 1`)
+    .bind(c.id, now() - SCENE_IDLE_MS).first<Obj>();
+  // someone's still in it: keep it from going idle
+  if (mine && Number(mine.updated) < now() - 10 * 60_000 && Number(mine.created) > now() - SCENE_MAX_MS)
+    await env.DB.prepare("UPDATE scenes SET updated = ? WHERE id = ?").bind(now(), mine.id).run();
+  const here = await env.DB.prepare(
+    `SELECT s.*, ch.name AS owner_name, ch.world AS owner_world, (SELECT COUNT(*) FROM scene_members m WHERE m.scene_id = s.id) AS n
+     FROM scenes s JOIN characters ch ON ch.id = s.character_id
+     WHERE lower(s.world) = lower(?) AND s.territory = ? AND s.ward = ? AND s.open = 1 AND s.updated > ? ORDER BY s.updated DESC LIMIT 20`)
+    .bind(String(q.world ?? ""), int(q.territory, 0, 100000), int(q.ward, 0, 60), now() - SCENE_IDLE_MS).all<Obj>();
+  return {
+    bondRequests: await bondsWaiting(env, c.id),
+    current: mine ? await sceneOut(env, mine, int(q.since, 0, 1e15)) : null,
+    here: here.results.map((s) => ({ id: s.id, title: s.title, owner: s.owner_name, ownerWorld: s.owner_world, zone: s.zone, count: s.n, updated: s.updated })),
+  };
+}
+
 export async function communityRoutes(req: Request, env: Env, m: string, path: string, url: URL): Promise<Response | null> {
   // ===== scenes =====
   if (m === "POST" && path === "/scenes") {
@@ -102,25 +125,7 @@ export async function communityRoutes(req: Request, env: Env, m: string, path: s
     throttle(`scenes:${account}`, 60, 60_000);
     const cid = int(url.searchParams.get("characterId"), 0, 1e12);
     const c = await ownCharacter(env, account, cid);
-    // the plugin asks this every minute while you play, so it's also how "playing now" is known
-    if (Number(c.seen ?? 0) < now() - 5 * 60_000) await env.DB.prepare("UPDATE characters SET seen = ? WHERE id = ?").bind(now(), c.id).run();
-    const mine = await env.DB.prepare(
-      `SELECT s.*, ch.name AS owner_name, ch.world AS owner_world FROM scene_members m JOIN scenes s ON s.id = m.scene_id AND s.open = 1
-       JOIN characters ch ON ch.id = s.character_id WHERE m.character_id = ? AND s.updated > ? LIMIT 1`)
-      .bind(c.id, now() - SCENE_IDLE_MS).first<Obj>();
-    // someone's still in it: keep it from going idle
-    if (mine && Number(mine.updated) < now() - 10 * 60_000 && Number(mine.created) > now() - SCENE_MAX_MS)
-      await env.DB.prepare("UPDATE scenes SET updated = ? WHERE id = ?").bind(now(), mine.id).run();
-    const here = await env.DB.prepare(
-      `SELECT s.*, ch.name AS owner_name, ch.world AS owner_world, (SELECT COUNT(*) FROM scene_members m WHERE m.scene_id = s.id) AS n
-       FROM scenes s JOIN characters ch ON ch.id = s.character_id
-       WHERE lower(s.world) = lower(?) AND s.territory = ? AND s.ward = ? AND s.open = 1 AND s.updated > ? ORDER BY s.updated DESC LIMIT 20`)
-      .bind(String(url.searchParams.get("world") ?? ""), int(url.searchParams.get("territory"), 0, 100000), int(url.searchParams.get("ward"), 0, 60), now() - SCENE_IDLE_MS).all<Obj>();
-    return json({
-      bondRequests: await bondsWaiting(env, c.id),
-      current: mine ? await sceneOut(env, mine, int(url.searchParams.get("since"), 0, 1e15)) : null,
-      here: here.results.map((s) => ({ id: s.id, title: s.title, owner: s.owner_name, ownerWorld: s.owner_world, zone: s.zone, count: s.n, updated: s.updated })),
-    });
+    return json(await scenesFor(env, c, { world: url.searchParams.get("world"), territory: url.searchParams.get("territory"), ward: url.searchParams.get("ward"), since: url.searchParams.get("since") }));
   }
 
   const scm = path.match(/^\/scenes\/(SC-[A-Za-z0-9]{6,20})\/(join|leave|roll|rolled|end)$/);
@@ -146,7 +151,7 @@ export async function communityRoutes(req: Request, env: Env, m: string, path: s
       return json({ ok: true, memory: await closeScene(env, s) });
     } else if (what === "rolled") {
       // a /roll already posted in chat, sent along by whoever rolled it so the scene's memory can recall it
-      await limit(env, `rolled:${account}`, 400, HOUR);
+      throttle(`rolled:${account}`, 400, HOUR);
       const inIt = await env.DB.prepare("SELECT 1 AS x FROM scene_members WHERE scene_id = ? AND character_id = ?").bind(s.id, c.id).first();
       if (!inIt) throw new HttpError(403, "You aren't in that scene.");
       const spec = String(b.spec ?? "").slice(0, 60);
@@ -171,7 +176,7 @@ export async function communityRoutes(req: Request, env: Env, m: string, path: s
   // ===== thank-you notes =====
   if (m === "POST" && path === "/kudos") {
     const account = await auth(req, env);
-    await limit(env, `kudos:${account}`, 30, 24 * HOUR, "You've sent a lot of thanks today. That's lovely; try again tomorrow.");
+    await limit(env, `kudos:${account}`, 100, 24 * HOUR, "You've sent a lot of thanks today. That's lovely; try again tomorrow.");
     const b = await body<Obj>(req);
     const c = await ownCharacter(env, account, int(b.characterId, 0, 1e12));
     const to = await env.DB.prepare("SELECT ch.id, ch.account_id FROM characters ch JOIN accounts a ON a.id = ch.account_id AND a.banned = 0 WHERE ch.name_key = ?")
@@ -226,7 +231,7 @@ export async function communityRoutes(req: Request, env: Env, m: string, path: s
     }
     const b = await body<Obj>(req);
     if (m === "POST" && tb[2] === "put") {
-      await limit(env, `bank:${account}`, 200, HOUR);
+      throttle(`bank:${account}`, 200, HOUR);
       const stack = await ownStack(env, account, int(b.inventoryId, 0, 1e12));
       const count = Math.min(int(b.count, 1, 999, 1), Number(stack.count));
       const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM team_bank WHERE team_id = ?").bind(team.id).first<{ n: number }>();
@@ -237,7 +242,7 @@ export async function communityRoutes(req: Request, env: Env, m: string, path: s
       return json({ ok: true });
     }
     if (m === "POST" && tb[2] === "take") {
-      await limit(env, `bank:${account}`, 200, HOUR);
+      throttle(`bank:${account}`, 200, HOUR);
       const c = await ownCharacter(env, account, int(b.characterId, 0, 1e12));
       const row = await env.DB.prepare("SELECT * FROM team_bank WHERE id = ? AND team_id = ?").bind(int(b.slot, 0, 1e12), team.id).first<Obj>();
       if (!row) throw new HttpError(404, "Someone already took that.");
@@ -273,7 +278,7 @@ export async function communityRoutes(req: Request, env: Env, m: string, path: s
   // ===== crafting: use a recipe item's ingredients from your bag to make it =====
   if (m === "POST" && path === "/craft") {
     const account = await auth(req, env);
-    await limit(env, `craft:${account}`, 200, HOUR);
+    throttle(`craft:${account}`, 200, HOUR);
     const b = await body<Obj>(req);
     const c = await ownCharacter(env, account, int(b.characterId, 0, 1e12));
     const it = await env.DB.prepare("SELECT * FROM items WHERE id = ? AND hidden = 0 AND retired = 0").bind(String(b.itemId ?? "")).first<Obj>();

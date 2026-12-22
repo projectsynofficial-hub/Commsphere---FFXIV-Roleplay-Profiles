@@ -342,3 +342,13 @@ NEW IN 1.1.1
   The HELP line sits in the glyph band at the top.
   Free Companies pick a type (Mercenaries, Tavern, Crime...) and what else they are. Emblem colours save now.
   The Home column is gone from every page; Back does that. The water moves: Config, Moving water, turns it off.
+  Click the Story bar on a profile to read the story over the whole page.
+  The Party Finder feed can only use 30,000 of the database's 100,000 daily writes, so people's saves come first.
+
+NEW IN 1.1.2 (BIG DIRECTORY CHANGES)
+  Run  npx wrangler deploy  BEFORE handing out the new plugin (it uses a new check-in; old plugins keep working).
+  The plugin checks in once every two minutes instead of asking three separate things every minute.
+  People around you are looked up together, up to 48 in one request.
+  The directory can be browsed all the way down, and searching no longer opens every profile.
+  Raised: Free Company rosters 512, scenes 150 people, bags 200, bonds 100, profiles 60, pets 100, stashes 40, spheres 50.
+  The daily limits (100,000 requests, 100,000 database writes) belong to Cloudflare's free plan. Workers Paid removes them.

@@ -73,7 +73,7 @@ public sealed partial class MainWindow
             if (line != "")
                 using (Use(Small)) y = TextWrapped(new Vector2(lx + 14 * S, y + 8 * S), line, col, lx + lw) + 4 * S;
         }
-        if (mine.Count < 30 && petEdit == null && Options.Plate("+ New pet profile", new Vector2(lx + 10 * S, y + 12 * S), 220 * S))
+        if (mine.Count < 100 && petEdit == null && Options.Plate("+ New pet profile", new Vector2(lx + 10 * S, y + 12 * S), 220 * S))
         {
             petSel = null;
             // start from what you have out: your minion, or the mount you're on

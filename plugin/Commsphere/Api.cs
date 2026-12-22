@@ -55,6 +55,9 @@ public sealed partial class Api : IDisposable
             string message;
             try { message = JsonDocument.Parse(text).RootElement.GetProperty("error").GetString() ?? res.ReasonPhrase ?? "Error"; }
             catch { message = $"Server answered {(int)res.StatusCode}."; }
+            // the server's day ends at midnight UTC, which is nobody's midnight: say it in their time
+            if (message.Contains("midnight UTC"))
+                message = $"The Commsphere server is out of saves for today. Saving works again at {DateTime.UtcNow.Date.AddDays(1).ToLocalTime():h:mm tt}.";
             throw new ApiException(message);
         }
 

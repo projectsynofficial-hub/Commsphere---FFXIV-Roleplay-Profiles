@@ -12,10 +12,10 @@ export interface Env {
 
 export const LODESTONE = "https://na.finalfantasyxiv.com/lodestone/character";
 export const CODE_TTL_MS = 30 * 60 * 1000;
-export const MAX_CARDS = 20;
-export const MAX_PETS = 30;
+export const MAX_CARDS = 60;
+export const MAX_PETS = 100;
 export const PET_KINDS = ["chocobo", "minion", "mount"];
-export const MAX_CHARACTERS = 40;
+export const MAX_CHARACTERS = 80;
 export const MAX_SECTION_BYTES = 48 * 1024;
 export const MAX_BATCH = 48;
 
@@ -88,6 +88,8 @@ export function throttle(key: string, limit: number, windowMs: number) {
   if (list.length >= limit) throw new HttpError(429, "Slow down a little and try again in a minute.");
   list.push(t);
   hits.set(key, list);
+  // forget the ones nobody has touched for an hour, so a busy day doesn't fill the memory up
+  if (hits.size > 5000 && Math.random() < 0.01) for (const [k, v] of hits) if (t - (v[v.length - 1] ?? 0) > HOUR) hits.delete(k);
 }
 
 export async function auth(req: Request, env: Env): Promise<string> {
@@ -199,6 +201,9 @@ const LATE_COLUMNS = [
   "ALTER TABLE teams ADD COLUMN focus2 TEXT NOT NULL DEFAULT ''",
   "ALTER TABLE teams ADD COLUMN focus_other TEXT NOT NULL DEFAULT ''",
   "ALTER TABLE scene_rolls ADD COLUMN posted INTEGER NOT NULL DEFAULT 0",
+  // so the directory and Tonight stay quick with a lot of people in them
+  "CREATE INDEX IF NOT EXISTS characters_lfrp ON characters(seen) WHERE lfrp = 1",
+  "CREATE INDEX IF NOT EXISTS characters_world ON characters(listed, lower(world), ic, updated)",
 ];
 // Tables from 1.1.0, also in schema.sql: made here too, so updating a server is just "deploy".
 const LATE_TABLES = [
@@ -223,6 +228,16 @@ let schemaReady: Promise<void> | null = null;
 export function ensureColumns(env: Env): Promise<void> {
   return (schemaReady ??= addMissing(env));
 }
+// Everyone's RP name, lowercase, beside their character: searching the directory then never has to open whole profiles.
+const SHOWN = "trim(lower(coalesce(json_extract(data_c, '$.first'), '') || ' ' || coalesce(json_extract(data_c, '$.last'), '')))";
+const NAME_SEARCH = [
+  `CREATE TRIGGER IF NOT EXISTS shown_card AFTER UPDATE OF data_c ON cards
+   WHEN coalesce(json_extract(old.data_c, '$.first'), '') <> coalesce(json_extract(new.data_c, '$.first'), '') OR coalesce(json_extract(old.data_c, '$.last'), '') <> coalesce(json_extract(new.data_c, '$.last'), '')
+   BEGIN UPDATE characters SET shown = coalesce((SELECT ${SHOWN} FROM cards WHERE id = new.id), '') WHERE account_id = new.account_id AND active_card = new.id; END`,
+  `CREATE TRIGGER IF NOT EXISTS shown_character AFTER UPDATE OF active_card ON characters WHEN new.active_card IS NOT old.active_card
+   BEGIN UPDATE characters SET shown = coalesce((SELECT ${SHOWN} FROM cards WHERE id = new.active_card), '') WHERE id = new.id; END`,
+];
+
 async function addMissing(env: Env) {
   try { await env.DB.batch(LATE_TABLES.map((sql) => env.DB.prepare(sql))); }
   catch (e) { console.error("tables", e); }
@@ -230,4 +245,12 @@ async function addMissing(env: Env) {
     try { await env.DB.prepare(sql).run(); }
     catch { /* already there, or the table doesn't exist yet (run schema.sql) */ }
   }
+  // the first time only: when the column is there already this stops at the first line
+  try {
+    await env.DB.batch([
+      env.DB.prepare("ALTER TABLE characters ADD COLUMN shown TEXT NOT NULL DEFAULT ''"),
+      ...NAME_SEARCH.map((sql) => env.DB.prepare(sql)),
+      env.DB.prepare(`UPDATE characters SET shown = coalesce((SELECT ${SHOWN} FROM cards WHERE cards.id = characters.active_card), '') WHERE active_card IS NOT NULL`),
+    ]);
+  } catch (e) { if (!/duplicate column/i.test(String(e))) console.error("names", e); }
 }

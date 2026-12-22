@@ -233,9 +233,9 @@ public sealed class Plugin : IDalamudPlugin
         RollCommand.Tick();
         Story.Tick();
         RpMap.Tick();
-        Workshop.Tick();
         Workshop.CheckGoals();
-        Scenes.Tick();
+        Beat.Tick();
+        Cache.Tick();
         Gearsets.Tick();
 
         var c = Session.Current;

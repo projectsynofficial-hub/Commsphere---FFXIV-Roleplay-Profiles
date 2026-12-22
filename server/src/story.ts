@@ -23,10 +23,10 @@ const DAY = 24 * HOUR;
 export const SCENE_IDLE_MS = 4 * HOUR;       // a scene nobody's touched in 4 hours is over
 export const SCENE_MAX_MS = 12 * HOUR;       // and none stays open by itself longer than this
 const REACH = 15;                            // yalms
-const MAX_SPHERES = 12;                      // per character
+const MAX_SPHERES = 50;                      // per character
 const MAX_LINES = 24;
-const MAX_REPLIES = 40;
-const MAX_BONDS = 24;
+const MAX_REPLIES = 150;
+const MAX_BONDS = 100;
 const ONLINE_MS = 12 * 60_000;               // seen this recently = playing now
 
 /** The first name / last name a character goes by, with their own name as the fallback. */
@@ -278,7 +278,7 @@ export async function storyRoutes(req: Request, env: Env, m: string, path: strin
               r.world AS at_world, r.zone, r.ward
        FROM characters ch JOIN accounts a ON a.id = ch.account_id AND a.banned = 0 ${CARD} LEFT JOIN rpmap r ON r.character_id = ch.id AND r.updated > ?
        WHERE ch.lfrp = 1 AND ch.listed = 1 AND ch.seen > ? AND ch.account_id <> ? ORDER BY ch.seen DESC LIMIT 200`)
-      .bind(t - 4 * 60_000, t - ONLINE_MS, account).all<Obj>();
+      .bind(t - 7 * 60_000, t - ONLINE_MS, account).all<Obj>();
     const sc = await env.DB.prepare(
       `SELECT s.id, s.title, s.world, s.zone, s.ward, s.created, ch.name AS owner, (SELECT COUNT(*) FROM scene_members m WHERE m.scene_id = s.id) AS n
        FROM scenes s JOIN characters ch ON ch.id = s.character_id JOIN accounts a ON a.id = s.account_id AND a.banned = 0
@@ -381,7 +381,7 @@ export async function storyRoutes(req: Request, env: Env, m: string, path: strin
         }
       }
       if (what === "reply") {
-        await limit(env, `spherereply:${account}`, 30, HOUR);
+        await limit(env, `spherereply:${account}`, 100, HOUR);
         const text = str(b.text, 300, "reply").trim();
         if (text.length < 2) throw new HttpError(400, "Say a few words.");
         if (Number(s.replies) >= MAX_REPLIES) throw new HttpError(400, "This sphere has no room for more replies.");
@@ -417,7 +417,7 @@ export async function storyRoutes(req: Request, env: Env, m: string, path: strin
     });
   }
   if (path === "/bonds" && m === "POST") {
-    await limit(env, `bond:${account}`, 20, DAY, "That's a lot of bonds for one day. Try again tomorrow.");
+    await limit(env, `bond:${account}`, 60, DAY, "That's a lot of bonds for one day. Try again tomorrow.");
     const b = await body<Obj>(req);
     const c = await ownCharacter(env, account, int(b.characterId, 0, 1e12));
     const label = str(b.label, 40, "bond").trim();

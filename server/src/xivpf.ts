@@ -37,7 +37,7 @@ function field(chunk: string, re: RegExp): string {
   return m ? decode(m[1]) : "";
 }
 
-export async function pullXivpf(db: D1Database, now: number): Promise<{ seen: number; kept: number }> {
+export async function pullXivpf(db: D1Database, now: number): Promise<{ seen: number; kept: number; wrote: number }> {
   const res = await fetch(SOURCE, {
     headers: { "user-agent": "Commsphere RP Network (FFXIV RP directory; reads no-duty listings every 2 minutes)" },
     cf: { cacheTtl: 120 },
@@ -89,7 +89,8 @@ export async function pullXivpf(db: D1Database, now: number): Promise<{ seen: nu
       .bind(ID_BASE + xid, dc.slice(0, 20), (name ?? "").slice(0, 40), (home ?? "").slice(0, 20), world.slice(0, 20), description,
         "None", tag.kind, tag.section, tag.sub, tag.tags, tag.location, tag.mature, now, exp));
   }
-  for (let i = 0; i < stmts.length; i += 50) await db.batch(stmts.slice(i, i + 50));
-  await db.prepare("DELETE FROM pf WHERE expires < ?").bind(now - 3600_000).run();
-  return { seen, kept };
+  let wrote = 0;
+  for (let i = 0; i < stmts.length; i += 50) for (const r of await db.batch(stmts.slice(i, i + 50))) wrote += r.meta?.rows_written ?? 2;
+  wrote += (await db.prepare("DELETE FROM pf WHERE expires < ?").bind(now - 3600_000).run()).meta?.rows_written ?? 0;
+  return { seen, kept, wrote };
 }

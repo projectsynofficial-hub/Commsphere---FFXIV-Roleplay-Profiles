@@ -270,7 +270,7 @@ public sealed partial class Api
 /// <summary>
 /// The current character's bag, gifts and nearby stashes, plus your Workshop creations. Lists load in the
 /// background; anything that changes something goes through Session.Act so it shows on the status line.
-/// Gifts are checked once a minute and announced in chat.
+/// New gifts come with the regular check-in (Beat) and are announced in chat.
 /// </summary>
 public static class Workshop
 {
@@ -284,7 +284,6 @@ public static class Workshop
     public static Stash? Opened;
     public static string Note = "";
     private static volatile bool loading;
-    private static DateTime nextGiftCheck = DateTime.MinValue;
     private static DateTime nextNear = DateTime.MinValue;
     private static readonly HashSet<long> announced = new();
     private static long announcedFor = -1;
@@ -407,18 +406,20 @@ public static class Workshop
         Background(async () => Near = (await Plugin.Api.NearStashes(here)).Results);
     }
 
-    /// <summary>Once a minute: anything new waiting for me? Say so in chat.</summary>
-    public static void Tick()
+    private static (int, long)? lastGift;        // how many are waiting, and the newest
+
+    /// <summary>The check-in says how many gifts are waiting: when there's a new one, get them and say so in chat.</summary>
+    public static void GiftsWaiting(long cid, int count, long last)
     {
-        if (DateTime.UtcNow < nextGiftCheck) return;
-        nextGiftCheck = DateTime.UtcNow.AddSeconds(60);
-        var cid = CharacterId;
-        if (cid < 0 || string.IsNullOrEmpty(Plugin.Config.Token) || string.IsNullOrEmpty(Plugin.Config.ServerUrl)) return;
-        if (announcedFor != cid) { announced.Clear(); announcedFor = cid; }
+        if (cid != CharacterId) return;
+        if (announcedFor != cid) { announced.Clear(); announcedFor = cid; lastGift = null; }
+        if (lastGift == (count, last)) return;
+        if (count == 0 && lastGift == null) { lastGift = (0, last); return; }
         Background(async () =>
         {
             var gifts = (await Plugin.Api.Gifts(cid)).Results;
             Gifts = gifts;
+            lastGift = (count, last);
             var fresh = gifts.Where(g => g.Incoming && g.Status == "open" && !announced.Contains(g.Id)).ToList();
             foreach (var g in fresh) announced.Add(g.Id);
             if (fresh.Count == 0 || !Plugin.Config.GiftNotify) return;

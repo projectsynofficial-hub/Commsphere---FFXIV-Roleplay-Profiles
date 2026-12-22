@@ -354,28 +354,80 @@ public sealed class ProfileCache
             entries.Clear();
     }
 
-    private readonly Queue<DateTime> gentle = new();
-
     /// <summary>Goes up whenever a profile arrives (name plates redraw on change).</summary>
     public int Version;
 
+    // people to ask about, gathered up and sent together
+    private readonly Dictionary<string, (string Name, string World)> asking = new();
+    private DateTime nextAsk = DateTime.MinValue;
+    private volatile bool askBusy;
+
+    private static bool Stale(Entry e) => DateTime.UtcNow - e.Fetched > (e.Profile is { Found: true } ? TimeSpan.FromMinutes(10) : TimeSpan.FromMinutes(45));
+
     /// <summary>
-    /// For chat and name tags: what we have, fetching only people never looked up (or not for 15 minutes),
-    /// at most 20 new lookups a minute, so a busy chat can't flood the server.
+    /// For chat and name tags: what we have. Anyone new, or not checked for a while, goes on a list, and the whole list is
+    /// one question to the server ("which of these 48 are on Commsphere, and has anything changed?"). Most people in a
+    /// city aren't, so this is what keeps a crowd from costing a request a head.
     /// </summary>
     public PublicProfile? GetGentle(string name, string world)
     {
+        if (name == "" || world == "") return null;
+        var key = Key(name, world);
         lock (gate)
         {
-            if (entries.TryGetValue(Key(name, world), out var e) && (e.Loading || DateTime.UtcNow - e.Fetched < TimeSpan.FromMinutes(15)))
-                return e.Profile;
-            while (gentle.Count > 0 && DateTime.UtcNow - gentle.Peek() > TimeSpan.FromMinutes(1)) gentle.Dequeue();
-            if (gentle.Count >= 20)
-                return e?.Profile;
-            gentle.Enqueue(DateTime.UtcNow);
+            entries.TryGetValue(key, out var e);
+            if (e == null || !e.Loading && Stale(e)) asking.TryAdd(key, (name, world));
+            return e?.Profile;
         }
-        return Get(name, world);
     }
+
+    /// <summary>Once a second: sends the list, at most every 5 seconds.</summary>
+    public void Tick()
+    {
+        if (askBusy || DateTime.UtcNow < nextAsk || string.IsNullOrEmpty(Plugin.Config.ServerUrl)) return;
+        List<(string Key, string Name, string World)> list;
+        lock (gate)
+        {
+            if (asking.Count == 0) return;
+            list = asking.Take(48).Select(a => (a.Key, a.Value.Name, a.Value.World)).ToList();
+            foreach (var a in list) asking.Remove(a.Key);
+        }
+        nextAsk = DateTime.UtcNow.AddSeconds(5);
+        askBusy = true;
+        Task.Run(async () =>
+        {
+            try
+            {
+                var r = (await api.Versions(list.Select(a => (a.Name, a.World)))).Results;
+                for (var i = 0; i < list.Count && i < r.Count; i++)
+                {
+                    var changed = false;
+                    lock (gate)
+                    {
+                        if (!entries.TryGetValue(list[i].Key, out var e)) entries[list[i].Key] = e = new Entry();
+                        if (e.Loading) continue;
+                        if (!r[i].Found)
+                        {
+                            e.Profile = new PublicProfile { Name = list[i].Name, World = list[i].World };
+                            e.Fetched = DateTime.UtcNow;
+                        }
+                        else if (e.Profile is { Found: true } p && Same(p, r[i])) e.Fetched = DateTime.UtcNow;   // nothing new
+                        else { e.Fetched = DateTime.MinValue; changed = true; }
+                    }
+                    if (changed) Get(list[i].Name, list[i].World);
+                }
+            }
+            catch (Exception e)
+            {
+                Plugin.Log.Debug("Commsphere: asking about people nearby failed: " + e.Message);
+                nextAsk = DateTime.UtcNow.AddSeconds(60);
+            }
+            finally { askBusy = false; }
+        });
+    }
+
+    private static bool Same(PublicProfile p, VersionResult v) =>
+        p.Status.V == v.Status && (p.Card?.Id ?? "") == (v.Card ?? "") && (p.Card == null || p.Card.V.C == v.C && p.Card.V.A == v.A && p.Card.V.M == v.M);
 
     /// <summary>Returns what we have (may be null) and starts a fetch if it's missing or old.</summary>
     public PublicProfile? Get(string name, string world)
@@ -389,7 +441,8 @@ public sealed class ProfileCache
                 entries[Key(name, world)] = entry;
             }
 
-            if (entry.Loading || DateTime.UtcNow - entry.Fetched < Fresh)
+            // someone who isn't on Commsphere is asked about less often than someone who is
+            if (entry.Loading || DateTime.UtcNow - entry.Fetched < (entry.Profile is { Found: false } ? TimeSpan.FromMinutes(10) : Fresh))
                 return entry.Profile;
 
             entry.Loading = true;

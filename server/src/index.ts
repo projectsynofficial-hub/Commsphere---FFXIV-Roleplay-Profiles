@@ -9,7 +9,7 @@ import { isRp, tagListing, isSocial, dcOfWorld } from "./pf";
 import { pullXivpf } from "./xivpf";
 import { CODE_TTL_MS, Env, HOUR, HttpError, LODESTONE, MAX_BATCH, MAX_CARDS, MAX_CHARACTERS, MAX_ICON, MAX_PETS, MAX_PICTURE, MAX_SECTION_BYTES, PET_KINDS, auth, body, hits, isAdmin, json, limit, nameKey, now, optionalAuth, ownCharacter, randomCode, randomToken, requireAdmin, section, sha256, sniffImage, str, throttle, validName, cleanAuras, liveAuras, ensureColumns } from "./core";
 import { extendedRoutes, expireTrades } from "./extended";
-import { communityRoutes } from "./community";
+import { communityRoutes, scenesFor } from "./community";
 import { storyRoutes, bondsFor, closeIdleScenes, forgetCharacters } from "./story";
 // ---------- Lodestone ----------
 
@@ -101,7 +101,7 @@ const DIRECTORY_PAGE = 50;
 const POST_KINDS = ["recruiting", "looking", "advert", "event"];
 const POST_SECTIONS = ["fc", "linkshell", "venue", "story", "partner", "other"];
 const POST_SUBS: Record<string, string[]> = { fc: ["blitzball"] };   // subsections
-const MAX_POSTS = 6;              // live posts per account
+const MAX_POSTS = 10;              // live posts per account
 const MAX_POST_DAYS = 30;
 const BUMP_EVERY_MS = 12 * 60 * 60 * 1000;
 const DAY = 24 * 60 * 60 * 1000;
@@ -165,15 +165,22 @@ async function ownTeam(env: Env, account: string, id: string | null) {
 
 // ---------- routes ----------
 
+const FEED_WRITES = 30_000;   // rows a day; the free plan has 100,000 for everything
+
 /** Refresh the Party Finder feed from xivpf.com and note how it went (GET /pf/status shows it). */
 async function runPull(env: Env): Promise<void> {
   const at = now();
+  const day = new Date(at).toISOString().slice(0, 10);
   let note: Record<string, unknown>;
+  // the feed may only use a share of what the database can write in a day: people's own changes always come first
+  const last = await pullNote(env);
+  const wrote = last?.day === day ? Number(last.wrote ?? 0) : 0;
+  if (wrote > FEED_WRITES) return;
   try {
     const r = await pullXivpf(env.DB, at);
-    note = { at, ok: true, seen: r.seen, kept: r.kept };
+    note = { at, ok: true, seen: r.seen, kept: r.kept, day, wrote: wrote + r.wrote + 1 };
   } catch (e) {
-    note = { at, ok: false, error: String((e as Error)?.message ?? e).slice(0, 300) };
+    note = { at, ok: false, error: String((e as Error)?.message ?? e).slice(0, 300), day, wrote: wrote + 1 };
   }
   await env.DB.prepare("INSERT INTO meta (key, value) VALUES ('xivpf', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
     .bind(JSON.stringify(note)).run();
@@ -320,7 +327,7 @@ async function route(req: Request, env: Env, ctx?: ExecutionContext): Promise<Re
   // Pet profiles
   if (m === "POST" && path === "/pets") {
     const account = await auth(req, env);
-    await limit(env, `pets:${account}`, 40, 24 * HOUR, "You've made a lot of pet profiles today. Try again tomorrow.");
+    await limit(env, `pets:${account}`, 100, 24 * HOUR, "You've made a lot of pet profiles today. Try again tomorrow.");
     const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM pets WHERE account_id = ?").bind(account).first<{ n: number }>();
     if ((n?.n ?? 0) >= MAX_PETS) throw new HttpError(400, `You can keep up to ${MAX_PETS} pet profiles.`);
     const b = await body<{ characterId: number; kind: string; gameId?: number; data?: unknown }>(req);
@@ -354,9 +361,9 @@ async function route(req: Request, env: Env, ctx?: ExecutionContext): Promise<Re
   // Sphere Cards
   if (m === "POST" && path === "/cards") {
     const account = await auth(req, env);
-    await limit(env, `cards:${account}`, 40, 24 * HOUR, "You've made a lot of profiles today. Try again tomorrow.");
+    await limit(env, `cards:${account}`, 100, 24 * HOUR, "You've made a lot of profiles today. Try again tomorrow.");
     const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM cards WHERE account_id = ?").bind(account).first<{ n: number }>();
-    if ((n?.n ?? 0) >= MAX_CARDS) throw new HttpError(400, `You can keep up to ${MAX_CARDS} Sphere Cards.`);
+    if ((n?.n ?? 0) >= MAX_CARDS) throw new HttpError(400, `You can keep up to ${MAX_CARDS} profiles.`);
     const b = await body<{ label?: string; characteristics?: unknown; about?: unknown; misc?: unknown }>(req);
     const id = crypto.randomUUID();
     await env.DB.prepare(
@@ -383,7 +390,7 @@ async function route(req: Request, env: Env, ctx?: ExecutionContext): Promise<Re
       return json({ ok: true, [col]: "" });
     }
     throttle(`pic:${account}`, 4, 60_000);
-    await limit(env, `pic:${account}`, 15, 24 * HOUR, "You've uploaded a lot of pictures today. Try again tomorrow.");
+    await limit(env, `pic:${account}`, 60, 24 * HOUR, "You've uploaded a lot of pictures today. Try again tomorrow.");
     const bytes = new Uint8Array(await req.arrayBuffer());
     if (bytes.length < 100) throw new HttpError(400, `That ${what} is empty.`);
     const max = col === "icon" ? MAX_ICON : MAX_PICTURE;
@@ -489,7 +496,7 @@ async function route(req: Request, env: Env, ctx?: ExecutionContext): Promise<Re
       return json({ ok: true });
     }
     throttle(`pic:${account}`, 4, 60_000);
-    await limit(env, `pic:${account}`, 15, 24 * HOUR, "You've uploaded a lot of pictures today. Try again tomorrow.");
+    await limit(env, `pic:${account}`, 60, 24 * HOUR, "You've uploaded a lot of pictures today. Try again tomorrow.");
     const bytes = new Uint8Array(await req.arrayBuffer());
     if (bytes.length < 100) throw new HttpError(400, "That picture is empty.");
     if (bytes.length > MAX_PICTURE) throw new HttpError(413, "That picture is too big (1 MB at most).");
@@ -557,7 +564,7 @@ async function route(req: Request, env: Env, ctx?: ExecutionContext): Promise<Re
     const sec = url.searchParams.get("section") ?? "";
     const world = (url.searchParams.get("world") ?? "").trim().toLowerCase().slice(0, 20);
     const q = (url.searchParams.get("q") ?? "").trim().toLowerCase().slice(0, 40);
-    const offset = Math.max(0, Math.min(5000, Number(url.searchParams.get("offset") ?? 0) || 0));
+    const offset = Math.max(0, Math.min(1_000_000, Number(url.searchParams.get("offset") ?? 0) || 0));
     const where = ["p.expires > ?", "p.hidden = 0"];
     const args: unknown[] = [now()];
     if (POST_KINDS.includes(kind)) { where.push("p.kind = ?"); args.push(kind); }
@@ -580,7 +587,7 @@ async function route(req: Request, env: Env, ctx?: ExecutionContext): Promise<Re
   if (m === "POST" && path === "/board") {
     const account = await auth(req, env);
     throttle(`post:${account}`, 6, 60 * 60_000);
-    await limit(env, `post:${account}`, 12, 24 * HOUR, "You've made a lot of posts today. Try again tomorrow.");
+    await limit(env, `post:${account}`, 30, 24 * HOUR, "You've made a lot of posts today. Try again tomorrow.");
     const b = await body<Record<string, unknown>>(req);
     const ch = await ownCharacter(env, account, Number(b.characterId));
     const f = postFields(b);
@@ -676,7 +683,8 @@ async function route(req: Request, env: Env, ctx?: ExecutionContext): Promise<Re
     throttle(`pfget:${ip}`, 60, 60_000);
     // the timer refreshes the feed every 2 minutes; if it's gone quiet, someone looking at the board starts one
     const last = await pullNote(env);
-    if (ctx && (!last || now() - Number(last.at ?? 0) > 3 * 60_000)) {
+    const spent = last?.day === new Date(now()).toISOString().slice(0, 10) && Number(last?.wrote ?? 0) > FEED_WRITES;
+    if (ctx && !spent && (!last || now() - Number(last.at ?? 0) > 3 * 60_000)) {
       await env.DB.prepare("INSERT INTO meta (key, value) VALUES ('xivpf', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
         .bind(JSON.stringify({ ...(last ?? {}), at: now(), starting: true })).run().catch(() => {});
       ctx.waitUntil(runPull(env));
@@ -693,7 +701,7 @@ async function route(req: Request, env: Env, ctx?: ExecutionContext): Promise<Re
     if (sub) { where.push("sub = ?"); args.push(sub); }
     const q = (url.searchParams.get("q") ?? "").trim().toLowerCase().slice(0, 40);
     if (q) { where.push("(lower(description) LIKE ? OR lower(tags) LIKE ? OR lower(name) LIKE ?)"); args.push(`%${q}%`, `%${q}%`, `%${q}%`); }
-    const rows = await env.DB.prepare(`SELECT * FROM pf WHERE ${where.join(" AND ")} ORDER BY seen DESC LIMIT 400`).bind(...args).all<Record<string, unknown>>();
+    const rows = await env.DB.prepare(`SELECT * FROM pf WHERE ${where.join(" AND ")} ORDER BY seen DESC LIMIT 1000`).bind(...args).all<Record<string, unknown>>();
     const once = new Set<string>();
     const unique = rows.results.filter((r) => {
       const k = `${String(r.name).toLowerCase()}|${String(r.home_world).toLowerCase()}|${String(r.description).slice(0, 60)}`;
@@ -715,11 +723,11 @@ async function route(req: Request, env: Env, ctx?: ExecutionContext): Promise<Re
     const q = (url.searchParams.get("q") ?? "").trim().toLowerCase().slice(0, 40);
     const world = (url.searchParams.get("world") ?? "").trim().toLowerCase().slice(0, 20);
     const icOnly = url.searchParams.get("ic") === "1";
-    const offset = Math.max(0, Math.min(5000, Number(url.searchParams.get("offset") ?? 0) || 0));
+    const offset = Math.max(0, Math.min(1_000_000, Number(url.searchParams.get("offset") ?? 0) || 0));
     const where = ["ch.listed = 1", "ch.active_card IS NOT NULL"];
     const args: unknown[] = [];
     if (q) {
-      where.push("(ch.name_key LIKE ? OR lower(json_extract(cd.data_c, '$.first') || ' ' || json_extract(cd.data_c, '$.last')) LIKE ?)");
+      where.push("ch.id IN (SELECT id FROM characters WHERE name_key LIKE ? OR shown LIKE ?)");
       args.push(`%${q}%`, `%${q}%`);
     }
     if (world) { where.push("lower(ch.world) = ?"); args.push(world); }
@@ -744,6 +752,7 @@ async function route(req: Request, env: Env, ctx?: ExecutionContext): Promise<Re
   }
 
   // RP Map: share where you are (opt-in, In Character only), stop sharing, and see who's where.
+  if (m === "POST" && path === "/beat") return beat(req, env);
   if (path === "/map" || path.startsWith("/map/")) return mapRoutes(req, env, m, path, url);
 
   // Workshop: items, documents and quests people make; bags, gifts and stashes.
@@ -840,7 +849,7 @@ async function applicationRoutes(req: Request, env: Env, m: string, postId: stri
 
   if (what === "apply" && m === "POST") {
     if (post.account_id === account) throw new HttpError(400, "That's your own post.");
-    await limit(env, `apply:${account}`, 30, 24 * HOUR, "You've sent a lot today. Try again tomorrow.");
+    await limit(env, `apply:${account}`, 100, 24 * HOUR, "You've sent a lot today. Try again tomorrow.");
     const b = await body<{ characterId: number; message?: string }>(req);
     const ch = await ownCharacter(env, account, Number(b.characterId));
     const msg = str(b.message ?? "", 500, "message");
@@ -903,8 +912,8 @@ async function myApplications(req: Request, env: Env): Promise<Response> {
 
 // ---------- teams ----------
 
-const MAX_TEAMS = 8;        // teams one account can own
-const MAX_ROSTER = 60;
+const MAX_TEAMS = 25;        // teams one account can own
+const MAX_ROSTER = 512;   // a full Free Company
 const POSITIONS = ["", "LF", "RF", "MF", "LD", "RD", "GK", "Sub", "Coach"];
 const position = (v: unknown) => (POSITIONS.includes(String(v ?? "")) ? String(v ?? "") : "");
 const hexColor = (v: unknown, d: string) => (/^#?[0-9a-fA-F]{6}$/.test(String(v ?? "")) ? `#${String(v).replace("#", "")}` : d);   // the plugin's picker leaves the # off
@@ -979,7 +988,7 @@ async function teamRoutes(req: Request, env: Env, m: string, path: string, url: 
     const q = (url.searchParams.get("q") ?? "").trim().toLowerCase().slice(0, 40);
     const kind = url.searchParams.get("kind") ?? "";
     const world = (url.searchParams.get("world") ?? "").trim().toLowerCase().slice(0, 20);
-    const offset = Math.max(0, Math.min(5000, Number(url.searchParams.get("offset") ?? 0) || 0));
+    const offset = Math.max(0, Math.min(1_000_000, Number(url.searchParams.get("offset") ?? 0) || 0));
     const account = await optionalAuth(req, env);
     const where = ["t.hidden = 0"];
     const args: unknown[] = [];
@@ -1002,7 +1011,7 @@ async function teamRoutes(req: Request, env: Env, m: string, path: string, url: 
   // create
   if (m === "POST" && path === "/teams") {
     const account = await auth(req, env);
-    await limit(env, `teams:${account}`, 6, 24 * HOUR, "You've made a lot of FC and team pages today. Try again tomorrow.");
+    await limit(env, `teams:${account}`, 25, 24 * HOUR, "You've made a lot of FC and team pages today. Try again tomorrow.");
     const b = await body<Record<string, unknown>>(req);
     const owned = await env.DB.prepare("SELECT COUNT(*) AS n FROM teams WHERE account_id = ?").bind(account).first<{ n: number }>();
     if ((owned?.n ?? 0) >= MAX_TEAMS) throw new HttpError(400, `You can run up to ${MAX_TEAMS} FC and team pages.`);
@@ -1178,7 +1187,47 @@ async function adminRoutes(req: Request, env: Env, m: string, path: string, url:
 }
 
 // ---------- RP Map ----------
-const MAP_STALE_MS = 4 * 60 * 1000;   // the plugin re-sends every minute; four missed and you're off the map
+const MAP_STALE_MS = 7 * 60 * 1000;   // the plugin checks in every two minutes; miss three and you're off the map
+
+async function putOnMap(env: Env, c: Record<string, unknown>, b: Record<string, unknown>): Promise<boolean> {
+  // hidden characters stay off the map; Out of Character people show grey
+  if (c.listed !== 1) {
+    await env.DB.prepare("DELETE FROM rpmap WHERE character_id = ?").bind(c.id).run();
+    return false;
+  }
+  const world = String(b.world ?? "").trim().slice(0, 20);
+  const dc = dcOfWorld(world);
+  if (!dc) throw new HttpError(400, "Unknown world.");
+  const int = (v: unknown, lo: number, hi: number) => Math.max(lo, Math.min(hi, Math.floor(Number(v) || 0)));
+  const num = (v: unknown) => (v === null || v === undefined || !Number.isFinite(Number(v)) ? null : Math.round(Number(v) * 10) / 10);
+  // standing still: writing every other check-in is enough to stay on the map
+  const last = await env.DB.prepare("SELECT world, territory, ward, plot, x, z, updated FROM rpmap WHERE character_id = ?").bind(c.id).first<Record<string, unknown>>();
+  if (last && now() - Number(last.updated) < 200_000 && last.world === world && last.territory === int(b.territory, 0, 100000)
+    && Number(last.ward) === int(b.ward, 0, 60) && Number(last.plot) === int(b.plot, 0, 99)
+    && Math.hypot(Number(last.x ?? 0) - Number(num(b.x) ?? 0), Number(last.z ?? 0) - Number(num(b.z) ?? 0)) < 5) return true;
+  await env.DB.prepare(
+    `INSERT INTO rpmap (character_id, world, dc, territory, map, zone, ward, plot, x, z, updated) VALUES (?,?,?,?,?,?,?,?,?,?,?)
+     ON CONFLICT(character_id) DO UPDATE SET world=excluded.world, dc=excluded.dc, territory=excluded.territory, map=excluded.map,
+       zone=excluded.zone, ward=excluded.ward, plot=excluded.plot, x=excluded.x, z=excluded.z, updated=excluded.updated`)
+    .bind(c.id, world, dc, int(b.territory, 0, 100000), int(b.map, 0, 100000), String(b.zone ?? "").trim().slice(0, 60) || "Somewhere",
+      int(b.ward, 0, 60), int(b.plot, 0, 99), num(b.x), num(b.z), now()).run();
+  return true;
+}
+
+/**
+ * The plugin's check-in, every couple of minutes: puts you on the map (if you share), and brings back your scene, the
+ * scenes around you, and whether gifts or bonds are waiting. One request where there used to be three every minute.
+ */
+async function beat(req: Request, env: Env): Promise<Response> {
+  const account = await auth(req, env);
+  throttle(`beat:${account}`, 40, 60_000);
+  const b = await body<Record<string, unknown>>(req);
+  const c = await ownCharacter(env, account, Math.floor(Number(b.characterId)) || 0);
+  const shown = b.share === true && dcOfWorld(String(b.world ?? "").trim()) ? await putOnMap(env, c, b) : false;
+  const gifts = await env.DB.prepare("SELECT COUNT(*) AS n, coalesce(MAX(id), 0) AS last FROM trades WHERE to_char = ? AND status = 'open' AND deliver_at <= ?")
+    .bind(c.id, now()).first<{ n: number; last: number }>();
+  return json({ ...(await scenesFor(env, c, b)), shown, gifts: gifts?.n ?? 0, lastGift: gifts?.last ?? 0 });
+}
 
 async function mapRoutes(req: Request, env: Env, m: string, path: string, url: URL): Promise<Response> {
   // where I am (sent every minute while sharing)
@@ -1189,28 +1238,7 @@ async function mapRoutes(req: Request, env: Env, m: string, path: string, url: U
     const cid = Math.floor(Number(b.characterId));
     if (!Number.isFinite(cid) || cid <= 0) throw new HttpError(400, "Which character?");
     const c = await ownCharacter(env, account, cid);
-    // hidden characters stay off the map; Out of Character people show grey
-    if (c.listed !== 1) {
-      await env.DB.prepare("DELETE FROM rpmap WHERE character_id = ?").bind(c.id).run();
-      return json({ ok: true, shown: false });
-    }
-    const world = String(b.world ?? "").trim().slice(0, 20);
-    const dc = dcOfWorld(world);
-    if (!dc) throw new HttpError(400, "Unknown world.");
-    const int = (v: unknown, lo: number, hi: number) => Math.max(lo, Math.min(hi, Math.floor(Number(v) || 0)));
-    const num = (v: unknown) => (v === null || v === undefined || !Number.isFinite(Number(v)) ? null : Math.round(Number(v) * 10) / 10);
-    // standing still: writing every other time is enough to stay on the map
-    const last = await env.DB.prepare("SELECT world, territory, ward, plot, x, z, updated FROM rpmap WHERE character_id = ?").bind(c.id).first<Record<string, unknown>>();
-    if (last && now() - Number(last.updated) < 100_000 && last.world === world && last.territory === int(b.territory, 0, 100000)
-      && Number(last.ward) === int(b.ward, 0, 60) && Number(last.plot) === int(b.plot, 0, 99)
-      && Math.hypot(Number(last.x ?? 0) - Number(num(b.x) ?? 0), Number(last.z ?? 0) - Number(num(b.z) ?? 0)) < 5) return json({ ok: true, shown: true });
-    await env.DB.prepare(
-      `INSERT INTO rpmap (character_id, world, dc, territory, map, zone, ward, plot, x, z, updated) VALUES (?,?,?,?,?,?,?,?,?,?,?)
-       ON CONFLICT(character_id) DO UPDATE SET world=excluded.world, dc=excluded.dc, territory=excluded.territory, map=excluded.map,
-         zone=excluded.zone, ward=excluded.ward, plot=excluded.plot, x=excluded.x, z=excluded.z, updated=excluded.updated`)
-      .bind(c.id, world, dc, int(b.territory, 0, 100000), int(b.map, 0, 100000), String(b.zone ?? "").trim().slice(0, 60) || "Somewhere",
-        int(b.ward, 0, 60), int(b.plot, 0, 99), num(b.x), num(b.z), now()).run();
-    return json({ ok: true, shown: true });
+    return json({ ok: true, shown: await putOnMap(env, c, b) });
   }
 
   // stop showing me
@@ -1243,7 +1271,7 @@ async function mapRoutes(req: Request, env: Env, m: string, path: string, url: U
        JOIN accounts acc ON acc.id = ch.account_id AND acc.banned = 0
        LEFT JOIN cards cd ON cd.id = ch.active_card AND cd.hidden = 0
        WHERE ${where.join(" AND ")}
-       ORDER BY r.updated DESC LIMIT 500`)
+       ORDER BY r.updated DESC LIMIT 2000`)
       .bind(...args).all<Record<string, unknown>>();
     const people = rows.results.map((r) => ({
       name: r.name, homeWorld: r.home, world: r.world, dc: r.dc, territory: r.territory, map: r.map, zone: r.zone,

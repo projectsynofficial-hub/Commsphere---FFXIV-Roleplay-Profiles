@@ -510,6 +510,10 @@ public class VersionResult
     public int Ic { get; set; }
     public bool Lfrp { get; set; }
     public string? Card { get; set; }
+    public int Status { get; set; }                 // version numbers: they go up when something changes
+    public int C { get; set; }
+    public int A { get; set; }
+    public int M { get; set; }
 }
 
 public class VersionResponse

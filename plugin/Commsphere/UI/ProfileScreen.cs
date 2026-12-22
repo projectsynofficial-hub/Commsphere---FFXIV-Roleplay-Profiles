@@ -27,7 +27,7 @@ public sealed partial class MainWindow
     {
         var (name, world) = viewing!.Value;
         var key = Configuration.Key(name, world);
-        if (key != lastProfileKey) { lastProfileKey = key; petOpen = null; bigPortrait = null; }   // someone else: start fresh
+        if (key != lastProfileKey) { lastProfileKey = key; petOpen = null; bigPortrait = null; readFor = null; readT = 0; }   // someone else: start fresh
         var prof = Plugin.Cache.Get(name, world);
         var x0 = min.X + 40 * S;
         var x1 = max.X - 40 * S;
@@ -54,7 +54,7 @@ public sealed partial class MainWindow
         TabBar(x0, x1, top - 14 * S);
 
         var y = top - 14 * S + 34 * S + 10 * S;
-        HelpStrip(x0, x1, y, show == Show.Abilities && abilityHelp != "" ? abilityHelp : show == Show.Equipment && prof != null && MyChar(prof) ? "Change equipment." : show == Show.About ? "View character info." : $"View character info: {CardPanel.ShowNames[(int)show]}.");
+        HelpStrip(x0, x1, y, show == Show.Abilities && abilityHelp != "" ? abilityHelp : show == Show.Equipment && prof != null && MyChar(prof) ? "Change equipment." : ReadingStory ? "View character info: Story." : show == Show.About ? "View character info." : $"View character info: {CardPanel.ShowNames[(int)show]}.");
 
         // states where there's nothing to show yet
         string? message = null;
@@ -83,12 +83,17 @@ public sealed partial class MainWindow
         var openPet = show == Show.Pets ? OpenPet(prof) : null;
         if (openPet != null)
             PetScreen(x0, x1, y, tabsY - 14 * S, openPet, prof);
-        else
+        var pageTop = y;
+        var covered = StoryCovers(card);   // the story has slid up over everything, name bar included
+        if (openPet == null && !covered)
             y = NameBar(x0, x1, y, card, status, prof.Name, prof.World) + 10 * S;
 
         if (openPet != null) { }
         else if (show == Show.About)
-            AboutBody(x0, x1, y, tabsY - 14 * S, card, status, prof);
+        {
+            if (!covered) AboutBody(x0, x1, y, tabsY - 14 * S, card, status, prof);
+            StorySheet(x0, x1, pageTop, tabsY - 6 * S, card, card.DisplayName(prof.Name));
+        }
         else if (show == Show.Stats)
             StatsBody(x0, x1, y, tabsY - 14 * S, card, status, prof);
         else if (show == Show.Abilities)
@@ -122,7 +127,7 @@ public sealed partial class MainWindow
         ReportPopup(prof);
         if (MyChar(prof))
             Hints(new Vector2(x0, 0), max,
-                ("E", "Edit profile", () => EditMine(card)),
+                ("E", ReadingStory ? "Edit story" : "Edit profile", () => EditMine(card, ReadingStory ? 1 : 0)),
                 ("M", card.Misc.Adult ? "Unmark 18+" : "Mark 18+", () => { var on = !card.Misc.Adult; EditCard(card, c => c.Misc.Adult = on); }),
                 ("W", "Web link", () =>
                 {
@@ -671,7 +676,12 @@ public sealed partial class MainWindow
         var prof = new PublicProfile { Found = true, Name = ch?.Name ?? "", World = ch?.World ?? "", Status = ch?.Status ?? new Status(), Card = card };
         CardPanel.Header(pMin, pMax, card, prof.Name, CardPanel.ShowNames[(int)show]);
         var (x0, x1, y, bottom) = (pMin.X + 26 * S, pMax.X - 26 * S, pMin.Y + 84 * S, pMax.Y - 10 * S);
-        if (show == Show.About) AboutBody(x0, x1, y, bottom, card, prof.Status, prof);
+        var covered = StoryCovers(card);
+        if (show == Show.About)
+        {
+            if (!covered) AboutBody(x0, x1, y, bottom, card, prof.Status, prof);
+            StorySheet(x0, x1, y, bottom, card, card.DisplayName(prof.Name));
+        }
         else if (show == Show.Stats) StatsBody(x0, x1, y, bottom, card, prof.Status, prof);
         else AbilitiesBody(x0, x1, y, bottom, card, prof);
         QuickPopup();
@@ -845,30 +855,7 @@ public sealed partial class MainWindow
                 return next;
             }
 
-            // their story, with the theme song on top
             var story = CardPanel.HasStory(card);
-            if (mine || story || card.About.ThemeSong > 0 || ThemeSong.SiteOf(card.About.ThemeLink) != "")
-            {
-                cy = Head("Story", 1);
-                if (CardPanel.ThemeStrip(new Vector2(sx0, cy), sx1, card)) cy += 48 * S;
-                if (story)
-                {
-                    ImGui.SetCursorScreenPos(new Vector2(sx0 + 18 * S, cy));
-                    ImGui.SetWindowFontScale(Blitz.Fs * Cfg.ReadingScale);   // reading text a size up
-                    WrapAt(sx1 - 14 * S);
-                    ImGui.BeginGroup();
-                    CardPanel.Story(card);
-                    ImGui.EndGroup();
-                    ImGui.PopTextWrapPos();
-                    ImGui.SetWindowFontScale(Blitz.Fs);
-                    cy = ImGui.GetItemRectMax().Y + 18 * S;
-                }
-            }
-            else if (pills.Count == 0)
-            {
-                using (Use(Small)) Text(new Vector2(sx0, cy), "Nothing written yet.", Soft);
-                cy += 30 * S;
-            }
 
             // personality meters
             var traits = c.Traits.Where(t => t.Left.Trim() != "" || t.Right.Trim() != "").ToList();
@@ -902,6 +889,25 @@ public sealed partial class MainWindow
                     cy = Math.Max(cy + 52 * S, ImGui.GetItemRectMax().Y + 12 * S);
                 }
                 cy += 6 * S;
+            }
+
+            // their story, with the theme song on top: the start of it here, the whole of it on its own sheet
+            if (mine || story || card.About.ThemeSong > 0 || ThemeSong.SiteOf(card.About.ThemeLink) != "")
+            {
+                if (story)
+                {
+                    readFrom = cy;
+                    if (StoryBar("##storyopen", sx0, sx1, cy, 30 * S, false)) ToggleStory(card);
+                    cy += 42 * S;
+                }
+                else cy = Head("Story", 1);
+                if (CardPanel.ThemeStrip(new Vector2(sx0, cy), sx1, card)) cy += 48 * S;
+                if (story) cy = StoryStart(sx0 + 18 * S, sx1 - 14 * S, cy, card) + 18 * S;
+            }
+            else if (pills.Count == 0 && traits.Count == 0 && glances.Count == 0)
+            {
+                using (Use(Small)) Text(new Vector2(sx0, cy), "Nothing written yet.", Soft);
+                cy += 30 * S;
             }
 
             // Blitzball: their team, position and record, and the next match
