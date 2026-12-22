@@ -164,12 +164,14 @@ public sealed partial class MainWindow
                 if (onPill) { var (cid, on) = (c!.Id, !c.Status.Lfrp); Ses.Act(api => api.SetLfrp(cid, on), _ => Ses.Refresh(), on ? "Looking for RP. People nearby can see you're open to walk-ups." : "Not looking for RP."); }
                 else if (onBadge) Plugin.SetOnAir(c!.Status.Ic != 1);
                 else if (onLine) { currentlyEdit = c!.Status.Currently.Trim(); editCurrently = true; Sfx.Request(Sfx.Kind.Open); }
+                else if (!sel) { partySel = key; Sfx.Request(Sfx.Kind.Move); }
                 else if (me && c != null) { Sfx.Request(Sfx.Kind.Open); ShowPlayer(c.Name, c.World); profileReturn = Page.Party; }
                 else if (onNet) { Sfx.Request(Sfx.Kind.Open); OpenFromParty(m, Show.About); }
                 else Sfx.Request(Sfx.Kind.Error);
             }
-            // pointing at a bar picks it (the commands on the right are for them); one click opens their profile
-            if (hov && !sel) { partySel = key; Sfx.Request(Sfx.Kind.Move); }
+            // a click picks someone (the commands on the right are for them), and a click on whoever's picked opens their
+            // profile. Pointing alone changes nothing, so the mouse can cross other bars on its way to the commands.
+            if (hov && !sel && ImGui.IsMouseClicked(ImGuiMouseButton.Right)) partySel = key;
             if (hov && onLine) homeHelp = "What you're up to right now. Everyone sees it.";
             else if (hov && !onBadge && !onPill)
                 homeHelp = me ? "Your character info." : onNet ? $"{m.Name}'s character info." : $"{m.Name} isn't on Commsphere.";

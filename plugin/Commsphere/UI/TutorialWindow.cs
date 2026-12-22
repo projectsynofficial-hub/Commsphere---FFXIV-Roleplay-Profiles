@@ -25,7 +25,7 @@ public sealed class TutorialWindow : Window
         new("Home", "home",
         [
             "{h2}Home: your party menu{/h2}\nHome works like the game's main menu. You're the gold-edged bar on top.\n\n{col:7FE07A}IC / OOC{/col}: the round badge on your bar. Click it to go In or Out of Character. Out of Character, people still see your profile, marked OOC.\n\n{col:7FE07A}LFRP{/col}: the pill beside it. Switch it on when you're open to walk-ups: people see \"Looking for RP\" over your head and you're first in their Nearby list.",
-            "{h2}Currently, and the people around you{/h2}\nUnder your bar is your {col:5FE0C8}Currently{/col} line: what your character is doing right now. Click it to change it.\n\nBelow that is your party. With no party, you get Commsphere players near you, then {col:FFC83A}Tonight{/col}: who's looking for RP on your data centre, open scenes, events and Blitzball matches.\n\nClick a bar to open that person's profile. The command box on the right is for whoever you last pointed at, and right-click a bar for everything else.",
+            "{h2}Currently, and the people around you{/h2}\nUnder your bar is your {col:5FE0C8}Currently{/col} line: what your character is doing right now. Click it to change it.\n\nBelow that is your party. With no party, you get Commsphere players near you, then {col:FFC83A}Tonight{/col}: who's looking for RP on your data centre, open scenes, events and Blitzball matches.\n\nClick a bar to pick that person, and the command box on the right is theirs. Click them again to open their profile, or right-click for everything else.",
         ]),
         new("Your profile", "cards",
         [

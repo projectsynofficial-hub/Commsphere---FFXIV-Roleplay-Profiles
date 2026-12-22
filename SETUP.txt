@@ -367,3 +367,6 @@ NEW IN 1.1.5 (plugin only, no server update)
   Conditions work: pick one and it is on, pick it again and it is off. They show on party bars, profiles, the target card and over heads.
   The menu for a party member: Profile, Give Item, Send Tell, Bond, Thank, and Send Friend Request or Kick From Party when they apply.
   The right-click menu in game has Give Item for Commsphere players near you, and the little commsphere marks our lines.
+
+NEW IN 1.1.6 (plugin only, no server update)
+  Party page: a click picks someone, so the menu stays on them while you move to it. A click on whoever is picked opens their profile. A right-click picks them too.
