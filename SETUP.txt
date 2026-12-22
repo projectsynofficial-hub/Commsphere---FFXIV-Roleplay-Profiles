@@ -352,3 +352,7 @@ NEW IN 1.1.2 (BIG DIRECTORY CHANGES)
   The directory can be browsed all the way down, and searching no longer opens every profile.
   Raised: Free Company rosters 512, scenes 150 people, bags 200, bonds 100, profiles 60, pets 100, stashes 40, spheres 50.
   The daily limits (100,000 requests, 100,000 database writes) belong to Cloudflare's free plan. Workers Paid removes them.
+
+NEW IN 1.1.3 (plugin only, no server update)
+  The Directory refreshes by itself when you open it, and every minute while it is open.
+  Your first profile goes on your character as soon as you save it.

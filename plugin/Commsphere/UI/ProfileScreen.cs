@@ -257,10 +257,17 @@ public sealed partial class MainWindow
     {
         var w = bandMax.X - bandMin.X;
         var solid = bandMin.X + w * 0.72f;
-        var end = bandMin.X + w * 0.86f;
-        var navy = new Vector4(0.02f, 0.07f, 0.2f, 0.94f);
+        var end = bandMin.X + w * 0.90f;
+        var navy = new Vector4(0.021f, 0.08f, 0.216f, 1f);   // solid: no glyphs behind the words
         DL.AddRectFilled(bandMin, new Vector2(solid, bandMax.Y), U(navy));
-        DL.AddRectFilledMultiColor(new Vector2(solid, bandMin.Y), new Vector2(end, bandMax.Y), U(navy), U(navy with { W = 0 }), U(navy with { W = 0 }), U(navy));
+        // out to the glyphs, eased at both ends so the fade has no visible edge
+        const int steps = 16;
+        float Ease(int i) { var k = i / (float)steps; return 1f - k * k * (3f - 2f * k); }
+        for (var i = 0; i < steps; i++)
+        {
+            var (l, r) = (U(navy with { W = Ease(i) }), U(navy with { W = Ease(i + 1) }));
+            DL.AddRectFilledMultiColor(new Vector2(solid + (end - solid) * i / steps, bandMin.Y), new Vector2(solid + (end - solid) * (i + 1) / steps, bandMax.Y), l, r, r, l);
+        }
         var tx = bandMin.X + 40 * S;
         using (Use(Small))
         {

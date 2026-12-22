@@ -163,10 +163,20 @@ public sealed class Session
 
     public void SaveCard(Card card) => Run(async () =>
     {
+        var first = card.V.C <= 1;   // never saved before
         await api.SaveCard(card);
         Me = await api.Me();
+        if (first) await UseFirst(card.Id);
         Plugin.Cache.Forget();
     }, "Saved.");
+
+    /// <summary>Someone's very first profile goes straight on the character they're playing: nobody can see it otherwise.</summary>
+    private async Task UseFirst(string cardId)
+    {
+        if (Me?.Cards.Count != 1 || Current is not { } c || !string.IsNullOrEmpty(c.ActiveCard)) return;
+        await api.UpdateCharacter(c.Id, new { activeCard = cardId });
+        Me = await api.Me();
+    }
 
     public void DeleteCard(string id) => Run(async () =>
     {
@@ -222,6 +232,7 @@ public sealed class Session
             parsed.Label = string.IsNullOrWhiteSpace(parsed.Label) ? "Imported profile" : parsed.Label;
             var made = await api.CreateCard(parsed);
             Me = await api.Me();
+            await UseFirst(made.Id);
             created(made);
         }, "Profile imported.");
     }

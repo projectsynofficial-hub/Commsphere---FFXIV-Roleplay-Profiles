@@ -846,7 +846,6 @@ public sealed partial class MainWindow : Window
 
         Hints(pMin, max,
             ("E", "Edit profile", () => edit.Open(card0)),
-            ("W", "Use", () => { if (c != null) Ses.Wear(c, card0.Id); }),
             ("D", "Duplicate", () => Ses.DuplicateCard(card0, made => selCard = made.Id)),
             ("X", "Copy code", () => { ImGui.SetClipboardText(Session.Export(card0)); Ses.Note("Profile code copied. Paste it to share or back up."); }),
             ("Del", "Delete", () => Confirm.Ask($"Delete \"{card0.Label}\"?",
@@ -1015,6 +1014,7 @@ public sealed partial class MainWindow : Window
     private string netQuery = "\u0001";
     private string netTyped = "";
     private DateTime netTypedAt = DateTime.MinValue;
+    private DateTime netAt = DateTime.MinValue, netSeen = DateTime.MinValue;   // when it was last fetched, and last on screen
 
     private void LoadDirectory(bool more)
     {
@@ -1047,6 +1047,7 @@ public sealed partial class MainWindow : Window
             }
             finally
             {
+                netAt = DateTime.UtcNow;
                 netLoading = false;
                 netLoaded = true;
             }
@@ -1099,7 +1100,12 @@ public sealed partial class MainWindow : Window
             netTypedAt = DateTime.UtcNow;
         }
         var settled = (DateTime.UtcNow - netTypedAt).TotalSeconds > 0.7;
-        if (!netLoading && (enter || !netLoaded || (query != netQuery && settled)))
+        // and by itself: when you come back to the page, and every minute while it's open (unless you've paged further down)
+        var opened = (DateTime.UtcNow - netSeen).TotalSeconds > 1;
+        netSeen = DateTime.UtcNow;
+        var age = (DateTime.UtcNow - netAt).TotalSeconds;
+        var old = opened && age > 10 || age > 60 && net.Count <= 50;
+        if (!netLoading && (enter || !netLoaded || old || (query != netQuery && settled)))
         {
             netQuery = query;
             LoadDirectory(false);
