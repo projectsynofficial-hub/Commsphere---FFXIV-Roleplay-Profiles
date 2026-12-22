@@ -1,0 +1,861 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace Commsphere;
+
+// ---------- Sphere Card (stored on the server as three JSON sections) ----------
+
+public class Characteristics
+{
+    public string Title { get; set; } = "";
+    public string First { get; set; } = "";
+    public string Last { get; set; } = "";
+    public string FullTitle { get; set; } = "";
+    public string Race { get; set; } = "";
+    public string Job { get; set; } = "";
+    public string NameColor { get; set; } = "7FE0FF";
+    public string JobColor { get; set; } = "";          // TRP3 "class colour"; empty = default
+    public string Age { get; set; } = "";
+    public string Gender { get; set; } = "";
+    public string Pronouns { get; set; } = "";
+    public string Eyes { get; set; } = "";
+    public string EyeColor { get; set; } = "";          // hex swatch, optional
+    public string EyeColor2 { get; set; } = "";         // right eye's colour, when Heterochromia is on
+    public bool Heterochromia { get; set; }             // each eye a different colour: Eyes/EyeColor = left, EyesRight/EyeColor2 = right
+    public string EyesRight { get; set; } = "";
+    public string Height { get; set; } = "";
+    public string Build { get; set; } = "";
+    public string Birthplace { get; set; } = "";
+    public string Residence { get; set; } = "";
+    public int Relationship { get; set; }
+    // the character-info bar, FFX style. Empty = the real in-game numbers (when they're known)
+    public string Level { get; set; } = "";
+    public string Hp { get; set; } = "";             // "8818/8818" or just "8818"
+    public string Mp { get; set; } = "";
+    public string Next { get; set; } = "";           // experience to the next level
+    public int Limit { get; set; }                   // limit level, 0-3 (where FFX shows Overdrive)
+    public string Disposition { get; set; } = "";   // their temperament in a word or two (where FFX shows Mode)
+    public uint Icon { get; set; }
+    public List<InfoRow> Rows { get; set; } = [];
+    public List<Trait> Traits { get; set; } = [];
+}
+
+public class InfoRow
+{
+    public uint Icon { get; set; }
+    public string Name { get; set; } = "";
+    public string Value { get; set; } = "";
+    public bool OnTarget { get; set; }                  // also show on the On Target strip
+}
+
+public class Trait
+{
+    public string Left { get; set; } = "";
+    public string Right { get; set; } = "";
+    public int Value { get; set; } = 10;                // points toward Left, 0-20
+    public uint LeftIcon { get; set; }
+    public uint RightIcon { get; set; }
+    public string LeftColor { get; set; } = "";         // hex; empty = Blitz orange
+    public string RightColor { get; set; } = "";        // hex; empty = Blitz aqua
+}
+
+public class AboutFrame
+{
+    public uint Icon { get; set; }
+    public int Background { get; set; }
+    public string Text { get; set; } = "";
+}
+
+public class About
+{
+    public int Template { get; set; } = 1;              // 1 free page, 2 frames, 3 fixed sections
+    public int Background { get; set; }                 // index into Backgrounds.Names
+    public string Text { get; set; } = "";
+    public List<AboutFrame> Frames { get; set; } = [];
+    public string Appearance { get; set; } = "";
+    public string Personality { get; set; } = "";
+    public string History { get; set; } = "";
+    public int ThemeSong { get; set; }                  // a game track (Orchestrion's id), 0 = none
+    public string ThemeSongName { get; set; } = "";     // its name, for people without Orchestrion
+    public string ThemeLink { get; set; } = "";         // the song on a music site; opens in the browser only
+}
+
+public class Glance
+{
+    public bool On { get; set; }
+    public uint Icon { get; set; }
+    public string Title { get; set; } = "";
+    public string Text { get; set; } = "";
+}
+
+public class Misc
+{
+    public List<Glance> Glances { get; set; } = [new(), new(), new(), new(), new()];
+    public int Walkup { get; set; }
+    public int Proficiency { get; set; }
+    public int Guild { get; set; }                      // 0 hidden, 1 IC membership, 2 OOC membership
+    public Dictionary<string, int> Rules { get; set; } = new();
+    public bool Adult { get; set; }                     // 18+ / NSFW profile: red on the RP Map, a badge on the profile
+}
+
+public class Versions
+{
+    public int C { get; set; }
+    public int A { get; set; }
+    public int M { get; set; }
+}
+
+public class Card
+{
+    public string Id { get; set; } = "";
+    public string Label { get; set; } = "";
+    public Versions V { get; set; } = new();
+    public string Picture { get; set; } = "";   // this card's own uploaded picture ("" = the character's)
+    public string Icon { get; set; } = "";      // this card's own uploaded icon ("" = the game icon in Characteristics.Icon)
+    public Characteristics Characteristics { get; set; } = new();
+    public About About { get; set; } = new();
+    public Misc Misc { get; set; } = new();
+
+    public Card Clone() => JsonSerializer.Deserialize<Card>(JsonSerializer.Serialize(this, Json.Options), Json.Options)!;
+
+    public string DisplayName(string fallback)
+    {
+        var c = Characteristics;
+        // just First Last: easy to read and to find. The title shows on its own line on the card.
+        var n = $"{c.First} {c.Last}".Trim();
+        return n.Length > 0 ? n : fallback;
+    }
+
+    /// <summary>All the text on the card, for the mature-word filter.</summary>
+    public string AllText()
+    {
+        var c = Characteristics;
+        var a = About;
+        return string.Join('\n', new[] { c.Title, c.FullTitle, c.Race, c.Job, a.Text, a.Appearance, a.Personality, a.History }
+            .Concat(a.Frames.Select(f => f.Text)).Concat(c.Rows.Select(r => r.Value)).Concat(Misc.Glances.Select(g => g.Title + " " + g.Text)));
+    }
+}
+
+public class Status
+{
+    public int Ic { get; set; }
+    public int Pstatus { get; set; }
+    public string Currently { get; set; } = "";
+    public string Ooc { get; set; } = "";
+    public int V { get; set; }
+    public string Portrait { get; set; } = "";
+    public string Picture { get; set; } = "";   // uploaded portrait, a path on the Commsphere server ("" = use the Lodestone one)
+    public string Face { get; set; } = "";
+    public bool Lfrp { get; set; }                       // looking for RP: open to walk-ups
+    public List<Aura> Auras { get; set; } = [];          // conditions right now: Injured, Drunk, Soaked...
+}
+
+/// <summary>A condition on a character (Extended's "aura"): a name, an icon, and when it wears off (0 = until removed).</summary>
+public class Aura
+{
+    public string Name { get; set; } = "";
+    public uint Icon { get; set; }
+    public string Color { get; set; } = "";
+    public long Until { get; set; }
+    public string Note { get; set; } = "";
+
+    public bool Live => Until == 0 || Until > DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+    /// <summary>"12m", "2h", or "" when it lasts until removed.</summary>
+    public string Left()
+    {
+        if (Until == 0) return "";
+        var m = (Until - DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()) / 60000.0;
+        return m <= 0 ? "" : m < 60 ? $"{Math.Ceiling(m):0}m" : $"{Math.Round(m / 60):0}h";
+    }
+}
+
+public class MyCharacter
+{
+    public long Id { get; set; }
+    public string Name { get; set; } = "";
+    public string World { get; set; } = "";
+    public string LodestoneId { get; set; } = "";
+    public string? ActiveCard { get; set; }
+    public Status Status { get; set; } = new();
+    public bool Listed { get; set; } = true;
+}
+
+/// <summary>One row of the network Directory.</summary>
+public class DirectoryEntry
+{
+    public string Name { get; set; } = "";
+    public string World { get; set; } = "";
+    public int Ic { get; set; }
+    public string Face { get; set; } = "";
+    public long Updated { get; set; }
+    public string Display { get; set; } = "";
+    public string FullTitle { get; set; } = "";
+    public string Race { get; set; } = "";
+    public string Currently { get; set; } = "";
+}
+
+/// <summary>A post on the LFRP board.</summary>
+public class BoardPost
+{
+    public EventPin? Pin { get; set; }
+    public string Id { get; set; } = "";
+    public string Kind { get; set; } = "recruiting";
+    public string Section { get; set; } = "fc";
+    public string Sub { get; set; } = "";
+    public string Title { get; set; } = "";
+    public string Body { get; set; } = "";
+    public string Tags { get; set; } = "";
+    public string World { get; set; } = "";
+    public string Location { get; set; } = "";
+    public string When { get; set; } = "";
+    public long Created { get; set; }
+    public long Bumped { get; set; }
+    public long Expires { get; set; }
+    public string Name { get; set; } = "";
+    public string HomeWorld { get; set; } = "";
+    public int Ic { get; set; }
+    public string Face { get; set; } = "";
+    public bool Mine { get; set; }
+    public bool Mature { get; set; }
+    public string? TeamId { get; set; }
+    public string TeamName { get; set; } = "";
+    public int Applicants { get; set; }
+    public long? Starts { get; set; }
+    public int Going { get; set; }
+}
+
+/// <summary>An RP listing from the game's Party Finder, shared by Commsphere players.</summary>
+public class PfListing
+{
+    public long Id { get; set; }
+    public string Dc { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string HomeWorld { get; set; } = "";
+    public string World { get; set; } = "";
+    public string Description { get; set; } = "";
+    public string Category { get; set; } = "";
+    public string Kind { get; set; } = "advert";
+    public string Section { get; set; } = "other";
+    public string Sub { get; set; } = "";
+    public string Tags { get; set; } = "";
+    public string Location { get; set; } = "";
+    public bool Mature { get; set; }
+    public long Seen { get; set; }
+    public long Expires { get; set; }
+
+    /// <summary>A short name for the board, pulled from the listing's text (see PfTitles).</summary>
+    private string? title;
+    public string Title => title ??= PfTitles.Make(this);
+}
+
+public static class PfTitles
+{
+    // leading [tags] and decorations go, but "<3" stays: people use it on purpose
+    private static readonly System.Text.RegularExpressions.Regex Lead = new(@"^\s*(?:[\[\(\{][^\]\)\}]{0,40}[\]\)\}]\s*|(?!<3)[^\p{L}\p{N}\s<]+\s*|<(?!3)\s*)+");
+    // the big title font only has Latin letters and plain punctuation: other symbols (♠ ★ ♥...) become a space there.
+    // The listing's full text keeps them.
+    private static readonly System.Text.RegularExpressions.Regex TitleUnsafe = new(@"[^\u0020-\u007E\u00A0-\u024F\u2018-\u201F\u2026]");
+    private static readonly System.Text.RegularExpressions.Regex Url = new(@"(https?://|discord\.gg/|www\.)\S+", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+    // rating words are shown as a badge, not in the name
+    private static readonly System.Text.RegularExpressions.Regex Tags = new(@"[\[\(]?\b(nsfw|sfw|erp|mature|adults? only)\b[\]\)]?|[\[\(]?\b(18|21)\s*\+[\]\)]?", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+    private static readonly string[] Cuts = [" [", " (", " <<", " <->", ": ", " - ", " | ", " is ", " are ", " now ", "! ", ". ", "? ", ", ", " ~ ", " \u00B7 ", " > ", " open ", " tonight", " opening "];
+    private static readonly HashSet<string> Small = ["OF", "IN", "AT", "TO", "ON", "AN", "A", "AND", "OR", "THE", "FOR", "BY"];
+
+    /// <summary>
+    /// A listing's name. If the first line gives nothing useful ("10 : / 180", "8.05"), try the next lines,
+    /// then build one from what we know: its tags, section and type, and where it is.
+    /// </summary>
+    public static string Make(PfListing p)
+    {
+        var lines = p.Description.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        for (var i = 0; i < Math.Min(lines.Length, 4); i++)
+        {
+            var n = Make(string.Join('\n', lines.Skip(i)));
+            if (!Vague(n)) return n;
+        }
+        // the first line was vague and there's only one: try the text after its first sentence break
+        var flat = string.Join(' ', lines);
+        foreach (var sep in new[] { ". ", "! ", " | ", " - ", ": ", " / " })
+        {
+            var at = flat.IndexOf(sep, StringComparison.Ordinal);
+            if (at < 0) continue;
+            var n = Make(flat[(at + sep.Length)..]);
+            if (!Vague(n)) return n;
+        }
+        return Built(p);
+    }
+
+    /// <summary>Too little to go on: under four letters, mostly numbers and symbols, or a stock fallback.</summary>
+    public static bool Vague(string name)
+    {
+        if (name == "Party Finder listing") return true;
+        var letters = name.Count(char.IsLetter);
+        var other = name.Count(c => !char.IsLetter(c) && c != ' ');
+        return letters < 4 || letters < other;
+    }
+
+    private static readonly (string Tag, string Word)[] TagWords =
+    [
+        ("music", "Music"), ("dancing", "Dance"), ("tarot", "Tarot"), ("gpose", "Gpose"), ("horror", "Horror"),
+        ("mystery", "Mystery"), ("fantasy", "Fantasy"), ("food & drink", "Food & Drink"), ("lgbtq+", "LGBTQ+"),
+        ("blitzball", "Blitzball"), ("combat/dice", "Combat"), ("new rpers welcome", "Beginner-friendly"),
+    ];
+
+    private static string Built(PfListing p)
+    {
+        var tag = TagWords.FirstOrDefault(t => p.Tags.Contains(t.Tag, StringComparison.OrdinalIgnoreCase)).Word;
+        var what = p.Section switch
+        {
+            "venue" => "Venue",
+            "fc" => p.Sub == "blitzball" ? "Blitzball Team" : "Free Company",
+            "linkshell" => "Community",
+            "story" => "Story RP",
+            "partner" => "RP Partners",
+            _ => p.Kind switch { "event" => "Event", "recruiting" => "Recruiting", "looking" => "Looking for RP", _ => "RP Listing" },
+        };
+        if (p.Kind == "event" && what != "Event") what += " Event";
+        var name = tag != null ? $"{tag} {what}" : what;
+        if (p.Location != "") name += " \u00B7 " + p.Location;
+        else if (p.World != "") name += " on " + p.World;
+        return name.Length > 40 ? name[..39] + "\u2026" : name;
+    }
+
+    public static string Make(string description)
+    {
+        var t = description.Split('\n', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()?.Trim() ?? "";
+        t = Url.Replace(t, "").Trim();
+        t = TitleUnsafe.Replace(t, " ");
+        t = System.Text.RegularExpressions.Regex.Replace(t, @"<3(?=\S)", "<3 ");
+        t = Lead.Replace(t, "").Trim();
+        if (t == "") return "Party Finder listing";
+
+        // a name written in capitals at the start
+        var words = t.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var caps = new List<string>();
+        foreach (var w in words)
+        {
+            var core = new string(w.SkipWhile(ch => !char.IsLetterOrDigit(ch)).Reverse().SkipWhile(ch => !char.IsLetterOrDigit(ch)).Reverse().ToArray());
+            if (core.Length == 0 || core.Any(char.IsDigit) || !core.Any(char.IsLetter) || core.Any(char.IsLower)) break;
+            caps.Add(core);
+            if (w != core) break;   // punctuation ends the name
+        }
+        string name;
+        if (caps.Count >= 2 || (caps.Count == 1 && caps[0].Length >= 8))
+            name = TitleCase(caps);
+        else
+        {
+            name = t;
+            var cut = Cuts.Select(c => t.IndexOf(c, StringComparison.OrdinalIgnoreCase)).Where(i => i >= 6).DefaultIfEmpty(-1).Min();
+            if (cut > 0)
+            {
+                name = t[..cut];
+                // "REVERB [21+ NSFW Christmas Party]": the bracket is the event's name, keep it as a subtitle
+                if (t[cut..].StartsWith(" ["))
+                {
+                    var end = t.IndexOf(']', cut);
+                    var inner = end > cut ? Tags.Replace(t[(cut + 2)..end], " ").Trim(' ', '-', '|', '/') : "";
+                    inner = System.Text.RegularExpressions.Regex.Replace(inner, @"\s{2,}", " ");
+                    if (inner.Length >= 3 && inner.Any(char.IsLetter) && name.Length + inner.Length < 44) name += ": " + inner;
+                }
+            }
+            name = new string(name.Reverse().SkipWhile(ch => !char.IsLetterOrDigit(ch) && ch != ')').Reverse().ToArray());
+        }
+        // a SHOUTED word reads better as Title Case ("SPLASH Crystal's" -> "Splash Crystal's")
+        name = string.Join(' ', name.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(w =>
+            w.Length >= 4 && w.Any(char.IsLetter) && !w.Any(char.IsLower) && !w.Any(char.IsDigit) && w is not ("LGBT" or "LGBTQ" or "LFRP")
+                ? char.ToUpperInvariant(w[0]) + w[1..].ToLowerInvariant() : w));
+        // rating words come off the name (they're a badge), with any brackets left empty or unmatched
+        name = Tags.Replace(name, " ");
+        name = System.Text.RegularExpressions.Regex.Replace(name, @"[\[\]\(\)]|\s{2,}", " ").Trim(' ', '-', '|', '/', '\u00B7');
+        if (name == "") name = "Party Finder listing";
+        if (name.Length > 40)
+        {
+            var sp = name.LastIndexOf(' ', 39);
+            name = (sp > 20 ? name[..sp] : name[..39]) + "\u2026";
+        }
+        return name;
+    }
+
+    private static string TitleCase(List<string> words)
+    {
+        var parts = new List<string>();
+        for (var i = 0; i < words.Count; i++)
+        {
+            var w = words[i];
+            if (i > 0 && Small.Contains(w)) parts.Add(w.ToLowerInvariant());
+            else if (w.Length <= 2 || w is "LGBT" or "LGBTQ" or "NSFW" or "SFW" or "ERP" or "LFRP") parts.Add(w);   // FC, RP, DJ...
+            else parts.Add(char.ToUpperInvariant(w[0]) + w[1..].ToLowerInvariant());
+        }
+        return string.Join(' ', parts);
+    }
+}
+
+public class PfList
+{
+    public List<PfListing> Results { get; set; } = [];
+}
+
+public class BoardResponse
+{
+    public List<BoardPost> Results { get; set; } = [];
+    public bool More { get; set; }
+    public int Offset { get; set; }
+}
+
+/// <summary>What gets sent when making or editing a post.</summary>
+public class PostDraft
+{
+    public long CharacterId { get; set; }
+    public string Kind { get; set; } = "recruiting";
+    public string Section { get; set; } = "fc";
+    public string Sub { get; set; } = "";
+    public string Title { get; set; } = "";
+    public string Body { get; set; } = "";
+    public string Tags { get; set; } = "";
+    public string World { get; set; } = "";
+    public string Location { get; set; } = "";
+    public string When { get; set; } = "";
+    public int Days { get; set; } = 7;
+    public bool Mature { get; set; }
+    public string? TeamId { get; set; }
+    public long? Starts { get; set; }
+}
+
+/// <summary>The board's kinds and sections, with the words shown in the window.</summary>
+public static class BoardLabels
+{
+    public static readonly string[] Kinds = ["recruiting", "looking", "advert", "event"];
+    public static readonly string[] KindNames = ["Recruiting", "Looking for", "Advert", "Event"];
+
+    // (section, sub, label). Blitzball teams live inside FCs.
+    public static readonly (string Section, string Sub, string Label)[] Sections =
+    [
+        ("fc", "", "Free Company"),
+        ("fc", "blitzball", "FC > Blitzball team"),
+        ("linkshell", "", "Linkshell"),
+        ("venue", "", "Venue"),
+        ("story", "", "Story / campaign"),
+        ("partner", "", "RP partners"),
+        ("other", "", "Other"),
+    ];
+
+    public static string Kind(string k) => Array.IndexOf(Kinds, k) is var i and >= 0 ? KindNames[i] : k;
+
+    public static string Section(string sec, string sub) =>
+        Sections.FirstOrDefault(x => x.Section == sec && x.Sub == sub).Label ?? sec;
+
+    public static int SectionIndex(string sec, string sub)
+    {
+        for (var i = 0; i < Sections.Length; i++)
+            if (Sections[i].Section == sec && Sections[i].Sub == sub)
+                return i;
+        return 0;
+    }
+}
+
+/// <summary>One answer from /versions: is this player on Commsphere, and are they On Air.</summary>
+public class VersionResult
+{
+    public string Key { get; set; } = "";
+    public bool Found { get; set; }
+    public int Ic { get; set; }
+    public bool Lfrp { get; set; }
+    public string? Card { get; set; }
+}
+
+public class VersionResponse
+{
+    public List<VersionResult> Results { get; set; } = [];
+}
+
+public class DirectoryResponse
+{
+    public List<DirectoryEntry> Results { get; set; } = [];
+    public bool More { get; set; }
+    public int Offset { get; set; }
+}
+
+public class MeResponse
+{
+    public string Account { get; set; } = "";
+    public string? Token { get; set; }
+    public List<MyCharacter> Characters { get; set; } = [];
+    public List<Card> Cards { get; set; } = [];
+    public List<Pet> Pets { get; set; } = [];
+    public bool Admin { get; set; }
+}
+
+public class StartResponse
+{
+    public string LodestoneId { get; set; } = "";
+    public string Code { get; set; } = "";
+    public string EditUrl { get; set; } = "";
+    public string Instructions { get; set; } = "";
+}
+
+public class PublicProfile
+{
+    public bool Found { get; set; }
+    public string Name { get; set; } = "";
+    public string World { get; set; } = "";
+    public Status Status { get; set; } = new();
+    public Card? Card { get; set; }
+    public List<TeamRef> Teams { get; set; } = [];
+    public List<Pet> Pets { get; set; } = [];
+    public List<ThanksNote> Thanks { get; set; } = [];
+}
+
+/// <summary>A pet profile: a chocobo companion, minion or mount with its own little profile.</summary>
+public class Pet
+{
+    public string Id { get; set; } = "";
+    public long CharacterId { get; set; }
+    public string Kind { get; set; } = "minion";      // chocobo | minion | mount
+    public uint GameId { get; set; }                  // the game's Companion (minion) or Mount row; 0 for the chocobo
+    public bool Hidden { get; set; }
+    public PetData Data { get; set; } = new();
+    public long Updated { get; set; }
+
+    public Pet Clone() => JsonSerializer.Deserialize<Pet>(JsonSerializer.Serialize(this, Json.Options), Json.Options)!;
+}
+
+public class PetData
+{
+    public string Name { get; set; } = "";
+    public string Title { get; set; } = "";          // a short title: "Loyal companion"
+    public string Subtitle { get; set; } = "";       // older pets only (now Title)
+    public string Species { get; set; } = "";        // species / breed
+    public string Age { get; set; } = "";
+    public string Sex { get; set; } = "";
+    public string Size { get; set; } = "";
+    public string Temperament { get; set; } = "";
+    public string Diet { get; set; } = "";           // favourite food
+    public List<Glance> Glances { get; set; } = [];  // their own At a Glance (up to 5)
+    public string About { get; set; } = "";
+    public string Color { get; set; } = "";
+    public List<PetRow> Rows { get; set; } = [];
+}
+
+public class PetRow
+{
+    public string Name { get; set; } = "";
+    public string Value { get; set; } = "";
+}
+
+public class TeamRef
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string Kind { get; set; } = "";
+    public string Tag { get; set; } = "";
+    public string Position { get; set; } = "";
+    public string Role { get; set; } = "";
+}
+
+/// <summary>A Free Company or Blitzball team page.</summary>
+public class Team
+{
+    public string Id { get; set; } = "";
+    public string Kind { get; set; } = "fc";
+    public string? ParentId { get; set; }
+    public string ParentName { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string Tag { get; set; } = "";
+    public string World { get; set; } = "";
+    public string Motto { get; set; } = "";
+    public string About { get; set; } = "";
+    public string Color1 { get; set; } = "#3aa0ff";
+    public string Color2 { get; set; } = "#ffc23a";
+    public uint Icon { get; set; }
+    public bool Recruiting { get; set; }
+    public int Wins { get; set; }
+    public int Losses { get; set; }
+    public int Draws { get; set; }
+    public int Members { get; set; }
+    public bool Mine { get; set; }
+    public List<TeamMember> Roster { get; set; } = [];
+    public List<Team> SubTeams { get; set; } = [];
+}
+
+public class TeamMember
+{
+    public long Id { get; set; }
+    public string Name { get; set; } = "";
+    public string World { get; set; } = "";
+    public int Ic { get; set; }
+    public string Face { get; set; } = "";
+    public string Position { get; set; } = "";
+    public string Role { get; set; } = "member";
+    public bool Me { get; set; }
+}
+
+public class TeamList
+{
+    public List<Team> Results { get; set; } = [];
+    public bool More { get; set; }
+}
+
+/// <summary>What gets sent when making or editing a team.</summary>
+public class TeamDraft
+{
+    public string Kind { get; set; } = "fc";
+    public string? ParentId { get; set; }
+    public string Name { get; set; } = "";
+    public string Tag { get; set; } = "";
+    public string World { get; set; } = "";
+    public string Motto { get; set; } = "";
+    public string About { get; set; } = "";
+    public string Color1 { get; set; } = "#3aa0ff";
+    public string Color2 { get; set; } = "#ffc23a";
+    public uint Icon { get; set; }
+    public bool Recruiting { get; set; }
+    public int Wins { get; set; }
+    public int Losses { get; set; }
+    public int Draws { get; set; }
+    public long? CaptainId { get; set; }
+}
+
+public static class TeamLabels
+{
+    // Blitzball positions, plus bench and coach. Empty = none.
+    public static readonly string[] Positions = ["", "LF", "RF", "MF", "LD", "RD", "GK", "Sub", "Coach"];
+    public static readonly string[] PositionNames = ["(none)", "LF  Left forward", "RF  Right forward", "MF  Midfielder", "LD  Left defender", "RD  Right defender", "GK  Keeper", "Sub", "Coach"];
+}
+
+/// <summary>Someone who pressed "I'm interested" on your post.</summary>
+public class Applicant
+{
+    public string Id { get; set; } = "";
+    public string Message { get; set; } = "";
+    public string Status { get; set; } = "open";
+    public long Created { get; set; }
+    public string Name { get; set; } = "";
+    public string World { get; set; } = "";
+    public string Face { get; set; } = "";
+    public int Ic { get; set; }
+}
+
+public class ApplicantList
+{
+    public List<Applicant> Results { get; set; } = [];
+}
+
+/// <summary>A post you said you're interested in.</summary>
+public class MyApplication
+{
+    public string Id { get; set; } = "";
+    public string PostId { get; set; } = "";
+    public string Status { get; set; } = "open";
+    public string Title { get; set; } = "";
+    public string AsName { get; set; } = "";
+}
+
+public class MyApplicationList
+{
+    public List<MyApplication> Results { get; set; } = [];
+}
+
+/// <summary>A report, as moderators see it.</summary>
+public class AdminReport
+{
+    public long Id { get; set; }
+    public string Reason { get; set; } = "";
+    public long Created { get; set; }
+    public string Status { get; set; } = "open";
+    public string Note { get; set; } = "";
+    public string NameKey { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string World { get; set; } = "";
+    public string Account { get; set; } = "";
+    public bool Banned { get; set; }
+    public string What { get; set; } = "character";
+    public string TargetId { get; set; } = "";
+    public string Title { get; set; } = "";
+    public bool Hidden { get; set; }
+    public int ReportsOnThem { get; set; }
+    public bool ByAccount { get; set; }
+    public long? CharId { get; set; }
+    public string CardPicture { get; set; } = "";
+    public string CardIcon { get; set; } = "";
+    public bool CardPictureHidden { get; set; }
+    public string Picture { get; set; } = "";
+    public bool PictureHidden { get; set; }
+}
+
+public class AdminReportList
+{
+    public List<AdminReport> Results { get; set; } = [];
+}
+
+// ---------- Kept only on your PC (never sent) ----------
+
+public class SeenPlayer
+{
+    public string Name { get; set; } = "";
+    public string World { get; set; } = "";
+    public string Display { get; set; } = "";
+    public string Title { get; set; } = "";
+    public DateTime LastSeen { get; set; }
+}
+
+public class PlayerNotes
+{
+    public string Account { get; set; } = "";                          // visible from every card
+    public Dictionary<string, string> PerCard { get; set; } = new();    // your card id -> note
+}
+
+public class ChannelType
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N")[..8];
+    public string Name { get; set; } = "";
+    public string Color { get; set; } = "7FE0FF";
+    public uint Icon { get; set; }
+    public string Text { get; set; } = "%p and %t";     // %p = you, %t = them
+}
+
+public class GlancePreset
+{
+    public string Name { get; set; } = "";
+    public List<Glance> Glances { get; set; } = [];
+}
+
+public static class Json
+{
+    public static readonly JsonSerializerOptions Options = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        PropertyNameCaseInsensitive = true,
+        DefaultIgnoreCondition = JsonIgnoreCondition.Never,
+    };
+}
+
+public static class Labels
+{
+    public static readonly string[] Relationship = ["Don't show", "Single", "Taken", "Married", "Divorced", "Widowed"];
+    public static readonly string[] Proficiency = ["Don't show", "Newcomer", "Casual", "Veteran", "Newcomer guide"];
+    public static readonly string[] Walkup = ["Don't show", "Open play (walk-ups welcome)"];
+    public static readonly string[] PlayerStatus = ["Normal", "Away", "Do not disturb"];
+    public static readonly string[] RuleAnswer = ["Don't show", "Yes", "No", "Ask me first"];
+    public static readonly string[] Guild = ["Don't show", "In character", "Out of character"];
+    public static readonly string[] Templates = ["Free page", "Frames", "Three sections"];
+
+    public static readonly (string Key, string Label)[] Rules =
+    [
+        ("injury", "Character injury"),
+        ("death", "Character death"),
+        ("romance", "Romance"),
+        ("criminal", "Criminal activity"),
+        ("control", "Loss of control"),
+    ];
+
+    /// <summary>TRP3's additional-information presets.</summary>
+    public static readonly string[] InfoPresets =
+        ["Guild name", "Guild rank", "House name", "Motto", "Nickname", "Voice reference", "Facial features", "Team"];
+
+    /// <summary>TRP3's default personality traits.</summary>
+    public static readonly (string Left, string Right)[] TraitPresets =
+    [
+        ("Chaotic", "Lawful"), ("Chaste", "Lustful"), ("Forgiving", "Vindictive"), ("Altruistic", "Selfish"),
+        ("Sincere", "Deceitful"), ("Gentle", "Brutal"), ("Superstitious", "Rational"), ("Renegade", "Paragon"),
+        ("Cautious", "Impulsive"), ("Ascetic", "Bon vivant"), ("Valorous", "Spineless"),
+    ];
+
+    /// <summary>Eye colour presets.</summary>
+    public static readonly (string Name, string Hex)[] EyeColors =
+    [
+        ("Sea green", "3FBF9F"), ("Ice blue", "8FD8FF"), ("Deep blue", "2F5FCF"), ("Amber", "E0A030"),
+        ("Gold", "FFD24A"), ("Hazel", "8F7A3A"), ("Brown", "6A4428"), ("Grey", "9AA4AE"),
+        ("Violet", "9A6AE8"), ("Crimson", "C8343A"), ("Rose", "E87AA8"), ("Pale white", "E8EEF4"),
+    ];
+
+    /// <summary>Job colour presets, like TRP3's per-class colours, using FFXIV role colours plus a few job tints.</summary>
+    public static readonly (string Name, string Hex)[] JobColors =
+    [
+        ("Tank blue", "4F7FFF"), ("Healer green", "5FD068"), ("DPS red", "E85A5A"),
+        ("Blitzball orange", "FF9E33"), ("Sphere aqua", "7FE0FF"), ("Summoner violet", "A07CFF"),
+        ("Gold", "FFC83A"), ("Pearl white", "F0F4FF"),
+    ];
+}
+
+/// <summary>About-page backgrounds: tints over the water art.</summary>
+public static class Backgrounds
+{
+    public static readonly string[] Names = ["Deep water", "Shallows", "Night match", "Sunset pool", "Violet broadcast", "Clear"];
+
+    public static readonly System.Numerics.Vector4[] Tints =
+    [
+        new(0.01f, 0.06f, 0.16f, 0.62f),
+        new(0.05f, 0.30f, 0.38f, 0.45f),
+        new(0.00f, 0.02f, 0.06f, 0.82f),
+        new(0.30f, 0.10f, 0.05f, 0.55f),
+        new(0.18f, 0.08f, 0.40f, 0.62f),
+        new(0.00f, 0.00f, 0.00f, 0.00f),
+    ];
+}
+
+/// <summary>Someone sharing where they RP, from the RP Map.</summary>
+public class MapPerson
+{
+    public string Name { get; set; } = "";
+    public string HomeWorld { get; set; } = "";
+    public string World { get; set; } = "";
+    public string Dc { get; set; } = "";
+    public uint Territory { get; set; }
+    public uint Map { get; set; }
+    public string Zone { get; set; } = "";
+    public int Ward { get; set; }
+    public int Plot { get; set; }
+    public string Currently { get; set; } = "";
+    public string Display { get; set; } = "";
+    public string Color { get; set; } = "";
+    public bool Ic { get; set; }
+    public bool Lfrp { get; set; }
+    public bool Adult { get; set; }
+    public float? X { get; set; }
+    public float? Z { get; set; }
+}
+
+/// <summary>A board event happening around now, pinned to a spot on the map.</summary>
+public class MapEvent
+{
+    public string Id { get; set; } = "";
+    public string Title { get; set; } = "";
+    public string Location { get; set; } = "";
+    public long? Starts { get; set; }
+    public string Host { get; set; } = "";
+    public bool Mature { get; set; }
+    public uint Map { get; set; }
+    public int Ward { get; set; }
+    public float? X { get; set; }
+    public float? Z { get; set; }
+}
+
+public class MapList
+{
+    public List<MapPerson> People { get; set; } = [];
+    public bool Spots { get; set; }
+    public List<MapEvent> Events { get; set; } = [];
+}
+
+public class EventPin
+{
+    public uint Territory { get; set; }
+    public uint Map { get; set; }
+    public int Ward { get; set; }
+    public float X { get; set; }
+    public float Z { get; set; }
+    public string Zone { get; set; } = "";
+}
+
+public class ThanksNote
+{
+    public long Id { get; set; }
+    public string From { get; set; } = "";
+    public string FromWorld { get; set; } = "";
+    public string Text { get; set; } = "";
+    public bool Shown { get; set; }
+    public long Created { get; set; }
+}
+
+public class ThanksList { public List<ThanksNote> Results { get; set; } = []; }

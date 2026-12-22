@@ -1,0 +1,318 @@
+using Commsphere.UI;
+using Dalamud.Game.ClientState.Conditions;
+using Dalamud.Game.Command;
+using Dalamud.Game.Gui.ContextMenu;
+using Dalamud.Interface.Windowing;
+using Dalamud.IoC;
+using Dalamud.Plugin;
+using Dalamud.Plugin.Services;
+
+namespace Commsphere;
+
+public sealed class Plugin : IDalamudPlugin
+{
+    [PluginService] public static IDalamudPluginInterface Pi { get; private set; } = null!;
+    [PluginService] public static ICommandManager Cmd { get; private set; } = null!;
+    [PluginService] public static IObjectTable Ot { get; private set; } = null!;
+    [PluginService] public static ITargetManager Tm { get; private set; } = null!;
+    [PluginService] public static ITextureProvider Tp { get; private set; } = null!;
+    [PluginService] public static IPluginLog Log { get; private set; } = null!;
+    [PluginService] public static IClientState Cs { get; private set; } = null!;
+    [PluginService] public static IDataManager Dm { get; private set; } = null!;
+    [PluginService] public static IFramework Framework { get; private set; } = null!;
+    [PluginService] public static ICondition Cond { get; private set; } = null!;
+    [PluginService] public static IChatGui Chat { get; private set; } = null!;
+    [PluginService] public static IContextMenu Cm { get; private set; } = null!;
+    [PluginService] public static IPartyFinderGui Pf { get; private set; } = null!;
+    [PluginService] public static INamePlateGui Plates { get; private set; } = null!;
+    [PluginService] public static IGameGui Gui { get; private set; } = null!;
+    [PluginService] public static IPartyList Party { get; private set; } = null!;
+    [PluginService] public static IKeyState Keys { get; private set; } = null!;
+
+    public static Configuration Config { get; private set; } = null!;
+    public static Api Api { get; private set; } = null!;
+    public static Session Session { get; private set; } = null!;
+    public static ProfileCache Cache { get; private set; } = null!;
+    public static MainWindow Main { get; private set; } = null!;
+    public static NpcWindow Npc { get; private set; } = null!;
+    public static UI.CommandMenuWindow Menu { get; private set; } = null!;
+    public static UI.DocumentWindow Doc { get; private set; } = null!;
+    public static UI.DialogueWindow Talk { get; private set; } = null!;
+    public static UI.SceneWindow SceneWin { get; private set; } = null!;
+    public static UI.ItemViewWindow ItemView { get; private set; } = null!;
+    public static UI.TutorialWindow Tutorial { get; private set; } = null!;
+
+    private readonly WindowSystem windows = new("Commsphere");
+
+    // automation state
+    private DateTime nextTick = DateTime.MinValue;
+    private bool inDuty;
+    private bool wasOnAirBeforeDuty;
+    private int? wantIc;
+    private bool welcomed;
+    private uint lastJob;
+
+    public Plugin()
+    {
+        Config = Pi.GetPluginConfig() as Configuration ?? new Configuration();
+        Config.Tidy();
+        Api = new Api(Config);
+        Session = new Session(Api, Config);
+        Cache = new ProfileCache(Api);
+        Blitz.BuildFonts();
+
+        Main = new MainWindow();
+        windows.AddWindow(Main);
+        windows.AddWindow(new TargetStrip());
+        windows.AddWindow(new Toolbar());
+        windows.AddWindow(new HoverCard());
+        Npc = new NpcWindow();
+        windows.AddWindow(Npc);
+        Menu = new UI.CommandMenuWindow();
+        windows.AddWindow(Menu);
+        Doc = new UI.DocumentWindow();
+        windows.AddWindow(Doc);
+        Talk = new UI.DialogueWindow();
+        windows.AddWindow(Talk);
+        SceneWin = new UI.SceneWindow();
+        windows.AddWindow(SceneWin);
+        ItemView = new UI.ItemViewWindow();
+        windows.AddWindow(ItemView);
+        Tutorial = new UI.TutorialWindow();
+        windows.AddWindow(Tutorial);
+
+        Cmd.AddHandler("/commsphere", new CommandInfo(OnCommand) { HelpMessage = "Open the Commsphere RP Network window." });
+        Cmd.AddHandler("/sphere", new CommandInfo(OnCommand) { HelpMessage = "Open Commsphere. \"/sphere on\" / \"/sphere off\": in or out of character. \"/sphere npc\": NPC speech. \"/sphere scene\": the Scene window. \"/sphere tutorial\": how it all works. \"/sphere roll 2d6\": roll in your scene." });
+
+        Pi.UiBuilder.Draw += windows.Draw;
+        Pi.UiBuilder.Draw += Sfx.Flush;
+        Pi.UiBuilder.Draw += ThemeSong.Tick;
+        Pi.UiBuilder.Draw += UI.MapOverlay.Draw;
+        Pi.UiBuilder.Draw += UI.GameCursor.Apply;
+        Pi.UiBuilder.OpenMainUi += OpenMain;
+        Pi.UiBuilder.OpenConfigUi += OpenSettings;
+        Cs.Login += OnLogin;
+        Framework.Update += Main.TakeKeys;
+        Framework.Update += Doc.TakeKeys;
+        Framework.Update += Talk.TakeKeys;
+        Framework.Update += Tutorial.TakeKeys;
+        Framework.Update += OnUpdate;
+        Cm.OnMenuOpened += OnMenu;
+        PfWatch.Init();
+        ChatNames.Init();
+        NamePlates.Init();
+
+        if (Session.SignedIn && !string.IsNullOrEmpty(Config.ServerUrl))
+            Session.Refresh();
+    }
+
+    private void OpenMain() => Main.IsOpen = true;
+
+    private void OpenSettings()
+    {
+        Main.Page = Page.Settings;
+        Main.IsOpen = true;
+    }
+
+    private void OnLogin()
+    {
+        Cache.Forget();
+        Workshop.Reset();
+        welcomed = false;
+        if (Session.SignedIn && !string.IsNullOrEmpty(Config.ServerUrl))
+            Session.Refresh();
+    }
+
+    private void OnCommand(string command, string args)
+    {
+        var a = args.Trim().ToLowerInvariant();
+        var c = Session.Current;
+        if ((a == "on" || a == "off") && c != null)
+        {
+            SetOnAir(a == "on");
+            return;
+        }
+        if (a == "npc")
+        {
+            Npc.IsOpen = !Npc.IsOpen;
+            return;
+        }
+        if (a is "tutorial" or "help" or "tour")
+        {
+            Tutorial.Open();
+            return;
+        }
+        if (a == "scene")
+        {
+            SceneWin.IsOpen = !SceneWin.IsOpen;
+            return;
+        }
+        if (a.StartsWith("roll"))
+        {
+            var spec = a.Length > 4 ? a[4..].Trim() : "1d20";
+            if (Scenes.Current is { } sc) Scenes.Act("roll", sc.Id, spec == "" ? "1d20" : spec);
+            else Chat.Print("[Commsphere] Join a scene to roll (/sphere scene).");
+            return;
+        }
+        Main.IsOpen = !Main.IsOpen;
+    }
+
+    /// <summary>
+    /// Go On Air (IC) or Off-air (OOC). With "Follow the RP tag" on, this also turns the game's
+    /// Role-playing status on or off, the way TRP3 ties IC/OOC to your status.
+    /// </summary>
+    public static void SetOnAir(bool on)
+    {
+        Sfx.Request(on ? Sfx.Kind.OnAir : Sfx.Kind.OffAir);
+        var c = Session.Current;
+        if (Config.FollowRpTag && Cs.IsLoggedIn)
+            RpTag.Set(on);
+        if (c != null && c.Status.Ic != (on ? 1 : 0))
+            Session.SaveStatus(c, on ? 1 : 0, c.Status.Pstatus, c.Status.Currently, c.Status.Ooc);
+    }
+
+    // ---------- right-click menu ----------
+
+    private void OnMenu(IMenuOpenedArgs args)
+    {
+        if (!Config.ContextMenu || string.IsNullOrEmpty(Config.ServerUrl) || args.MenuType != ContextMenuType.Default)
+            return;
+        if (args.Target is not MenuTargetDefault t || string.IsNullOrEmpty(t.TargetName))
+            return;
+
+        string world;
+        try
+        {
+            world = t.TargetHomeWorld.Value.Name.ExtractText();
+        }
+        catch
+        {
+            return;
+        }
+        if (string.IsNullOrEmpty(world))
+            return;
+
+        var name = t.TargetName;
+        var local = Session.LocalCharacter();
+        if (local != null && local.Value.Name == name && local.Value.World == world)
+        {
+            var c = Session.Current;
+            if (c == null)
+                return;
+            var on = c.Status.Ic == 1;
+            args.AddMenuItem(new MenuItem
+            {
+                Name = on ? "Commsphere: go Out of Character" : "Commsphere: go In Character",
+                OnClicked = _ => SetOnAir(!on),
+            });
+            return;
+        }
+
+        args.AddMenuItem(new MenuItem
+        {
+            Name = "Open profile",
+            OnClicked = _ => Main.ShowPlayer(name, world),
+        });
+    }
+
+    // ---------- automation + login message (checked once a second) ----------
+
+    private void OnUpdate(IFramework framework)
+    {
+        if (DateTime.UtcNow < nextTick)
+            return;
+        nextTick = DateTime.UtcNow.AddSeconds(1);
+        PfWatch.Tick();
+        NamePlates.Tick();
+        RpMap.Tick();
+        Workshop.Tick();
+        Workshop.CheckGoals();
+        Scenes.Tick();
+        Gearsets.Tick();
+
+        var c = Session.Current;
+        if (c == null || Session.Busy)
+            return;
+
+        if (Config.WelcomeMessage && !welcomed)
+        {
+            welcomed = true;
+            var card = Session.CardById(c.ActiveCard);
+            Chat.Print($"[Commsphere] {(c.Status.Ic == 1 ? "In character" : "Out of character")}{(card != null ? $", using the profile \"{card.Label}\"" : "")}. /commsphere to open.");
+        }
+
+        // duties
+        var duty = Cond[ConditionFlag.BoundByDuty] || Cond[ConditionFlag.BoundByDuty56] || Cond[ConditionFlag.BoundByDuty95];
+        if (duty != inDuty)
+        {
+            inDuty = duty;
+            if (duty && Config.AutoOffAirInDuty && c.Status.Ic == 1)
+            {
+                wasOnAirBeforeDuty = true;
+                wantIc = 0;
+            }
+            else if (!duty && Config.AutoOnAirAfterDuty && wasOnAirBeforeDuty)
+            {
+                wasOnAirBeforeDuty = false;
+                wantIc = 1;
+            }
+        }
+        if (wantIc != null)
+        {
+            if (c.Status.Ic != wantIc.Value || (Config.FollowRpTag && RpTag.State is int t && t != wantIc.Value))
+                SetOnAir(wantIc.Value == 1);
+            wantIc = null;
+            return;
+        }
+
+        // the game's RP tag is the source of truth: Role-playing = On Air, Online = Off-air.
+        // Other statuses (AFK, Busy...) leave On Air as it is.
+        if (Config.FollowRpTag && !RpTag.Settling && RpTag.State is int tag && tag != c.Status.Ic)
+        {
+            Session.SaveStatus(c, tag, c.Status.Pstatus, c.Status.Currently, c.Status.Ooc);
+            return;
+        }
+
+        // card per job
+        // card per job: only when the job changes, so a card you pick by hand stays on
+        var job = Ot.LocalPlayer?.ClassJob.RowId ?? 0;
+        if (job == 0 || job == lastJob)
+            return;
+        var first = lastJob == 0;
+        lastJob = job;
+        if (!first && Config.JobCards.TryGetValue(job, out var cardId) && c.ActiveCard != cardId && Session.CardById(cardId) != null)
+            Session.Wear(c, cardId);
+    }
+
+    public void Dispose()
+    {
+        Cm.OnMenuOpened -= OnMenu;
+        PfWatch.Dispose();
+        ChatNames.Dispose();
+        ChatLinks.Dispose();
+        NamePlates.Dispose();
+        Framework.Update -= OnUpdate;
+        Framework.Update -= Main.TakeKeys;
+        Framework.Update -= Doc.TakeKeys;
+        Framework.Update -= Talk.TakeKeys;
+        Framework.Update -= Tutorial.TakeKeys;
+        Pi.UiBuilder.Draw -= windows.Draw;
+        Pi.UiBuilder.Draw -= Sfx.Flush;
+        Pi.UiBuilder.Draw -= ThemeSong.Tick;
+        Pi.UiBuilder.Draw -= UI.MapOverlay.Draw;
+        ThemeSong.Stop();
+        RpMap.Dispose();
+        Pi.UiBuilder.Draw -= UI.GameCursor.Apply;
+        UI.GameCursor.Dispose();
+        Sfx.Dispose();
+        Pi.UiBuilder.OpenMainUi -= OpenMain;
+        Pi.UiBuilder.OpenConfigUi -= OpenSettings;
+        Cs.Login -= OnLogin;
+        Cmd.RemoveHandler("/commsphere");
+        Cmd.RemoveHandler("/sphere");
+        windows.RemoveAllWindows();
+        Blitz.DisposeFonts();
+        ImageCache.Dispose();
+        Api.Dispose();
+    }
+}

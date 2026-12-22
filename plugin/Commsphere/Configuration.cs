@@ -1,0 +1,153 @@
+using Dalamud.Configuration;
+
+namespace Commsphere;
+
+[Serializable]
+public class Configuration : IPluginConfiguration
+{
+    public int Version { get; set; } = 2;
+
+    // Server
+    public string ServerUrl { get; set; } = "https://commsphere.synexe.workers.dev";   // the shared Commsphere network (change in Config to use another server)
+    public string Token { get; set; } = "";
+
+    // Window
+    public float UiScale { get; set; } = 1.0f;
+
+    // On Target strip
+    public bool ShowTargetCard { get; set; } = true;
+    public bool TargetCardOnlyBroadcasting { get; set; }
+    public bool TargetShowStats { get; set; } = true;
+    public bool TargetShowNowPlaying { get; set; } = true;
+    public bool TargetShowGlances { get; set; } = true;
+    public int TargetCardX { get; set; } = 900;
+    public int TargetCardY { get; set; } = 80;
+    public bool TargetCardLocked { get; set; }
+
+    // Names over heads and the hover card
+    public bool PlateNames { get; set; } = true;
+    public bool PlateTitles { get; set; } = true;
+    public bool PlateSelf { get; set; } = true;
+    public bool PlateLfrp { get; set; } = true;   // "Looking for RP" over the heads of people who are
+    public bool PlateOnlyIc { get; set; }
+    public bool PlateHonorificFirst { get; set; } = true;   // a player's Honorific title wins over their Commsphere title
+    public bool HoverCard { get; set; } = true;
+    public bool HoverOnlyIc { get; set; }      // true: can't be dragged (clicking still opens the profile)
+
+    // Toolbar
+    public bool ShowToolbar { get; set; } = true;
+    public bool ToolbarOnlyBroadcasting { get; set; }
+    public int ToolbarX { get; set; } = 60;
+    public int ToolbarY { get; set; } = 300;
+    public float ToolbarScale { get; set; } = 1.0f;
+    public bool ToolbarLocked { get; set; }         // true: can't be dragged
+
+    // Right-click menu, chat
+    public bool ContextMenu { get; set; } = true;
+
+    // Chat, the TRP3 way
+    public bool ChatNames { get; set; } = true;          // profile names (in their colour) for Commsphere players
+    public bool ChatColours { get; set; } = true;        // *emotes* and ((OOC)) coloured inside lines
+    public string ChatEmoteColour { get; set; } = "F0A050";
+    public string ChatOocColour { get; set; } = "8FA3B5";
+    public string ChatNpcColour { get; set; } = "E8D27A";
+    public string NpcName { get; set; } = "";
+    public int NpcVerb { get; set; }
+    public bool SeenWelcome { get; set; }
+    public bool Sounds { get; set; } = true;
+    public float SoundVolume { get; set; } = 0.5f;
+    public bool ThemeAutoPlay { get; set; }             // play a profile's theme song when you open its About page
+    public float ReadingScale { get; set; } = 1.25f;    // About pages, At a Glance and other long text, on top of the UI scale
+    public float WindowOpacity { get; set; } = 1f;      // the main window's water background, 0.2 to 1
+    public bool WindowFrame { get; set; } = true;       // the menu-style border around the main window
+    public string SoundFolder { get; set; } = "";
+    public string PictureFolder { get; set; } = "";
+    // The screenshot and crop behind each uploaded picture/icon, so "Edit" can reopen it. Kept on this PC only.
+    // Keys: "char:<id>", "card:<id>", "icon:<id>".
+    public Dictionary<string, PictureSource> PictureSources { get; set; } = new();
+    public bool SharePartyFinder { get; set; } = true;
+    public bool BoardShowPartyFinder { get; set; } = true;
+    public bool BoardHideMature { get; set; }           // leave 18+ posts and listings off the board entirely
+    public bool MapShare { get; set; } = true;          // show me on the RP Map (grey while Out of Character); switch off in Settings
+    public bool MapHideAdult { get; set; }              // leave 18+ profiles off my scans
+    public bool MapScanButton { get; set; } = true;     // the Scan for RPers button on the game map
+    public bool MapShowSelf { get; set; }               // a gold ring where Commsphere thinks you are (for checking the map maths)
+    public string BoardWhere { get; set; } = "";        // "" everywhere, "dc:Crystal" one data centre, "w:Balmung" one world
+    public bool WelcomeMessage { get; set; } = true;
+
+    // Workshop: items, gifts, stashes and quests
+    public bool MapShowStashes { get; set; } = true;     // stash boxes on the map after a Scan
+    public bool GiftNotify { get; set; } = true;         // a chat line when someone sends you something
+    public bool DialogueTypewriter { get; set; } = true; // quest talk appears letter by letter
+    public bool TutorialSeen { get; set; }               // the tutorial opens by itself until it's been closed once
+    public bool ChatLinks { get; set; } = true;          // [Item|IT-...] tags in chat become gold clickable links
+    public bool SceneLog { get; set; }                   // write what scene members say to a text file on this PC
+    public Dictionary<int, string> GearsetCards { get; set; } = new();   // gearset number -> card id
+    // quest progress, per character: "<characterId>:<itemId>"
+    public Dictionary<string, QuestProgress> Quests { get; set; } = new();
+
+    // Mature filter: cards containing these words are hidden behind a warning until you choose to view them.
+    public bool MatureFilter { get; set; } = true;
+    public List<string> MatureWords { get; set; } = ["nsfw", "18+", "erp", "lewd", "explicit"];
+
+    // Automation
+    public bool FollowRpTag { get; set; } = true;
+    public bool AutoOffAirInDuty { get; set; }
+    public bool AutoOnAirAfterDuty { get; set; }
+    public Dictionary<uint, string> JobCards { get; set; } = new();   // ClassJob id -> card id
+
+    // Kept only on this PC
+    public Dictionary<string, SeenPlayer> Directory { get; set; } = new();
+    public int DirectoryKeepDays { get; set; } = 60;
+    public Dictionary<string, PlayerNotes> Notes { get; set; } = new();
+    public List<ChannelType> ChannelTypes { get; set; } =
+    [
+        new() { Id = "friend", Name = "Teammate", Color = "7FE0FF", Text = "%t is on %p's team" },
+        new() { Id = "rival", Name = "Rival", Color = "FF8A8A", Text = "%p's rival" },
+        new() { Id = "business", Name = "Business", Color = "FFC83A", Text = "%p does business with %t" },
+        new() { Id = "family", Name = "Family", Color = "A07CFF", Text = "%t is family to %p" },
+        new() { Id = "love", Name = "Love", Color = "FF8AC8", Text = "%p's beloved" },
+    ];
+    public Dictionary<string, string> Channels { get; set; } = new();     // player key -> channel type id
+    public HashSet<string> Ignored { get; set; } = new();
+    public HashSet<string> FlaggedMature { get; set; } = new();
+    public HashSet<string> MatureAllowed { get; set; } = new();           // "show anyway" choices
+    public List<GlancePreset> GlancePresets { get; set; } = new();
+
+    public static string Key(string name, string world) => $"{name}@{world}".ToLowerInvariant();
+
+    /// <summary>
+    /// The settings loader adds saved list entries onto the built-in defaults instead of replacing them,
+    /// so lists with defaults grew a copy every restart. Keep one of each.
+    /// </summary>
+    public void Tidy()
+    {
+        var before = ChannelTypes.Count + MatureWords.Count;
+        ChannelTypes = ChannelTypes.GroupBy(t => t.Id).Select(g => g.Last()).ToList();
+        MatureWords = MatureWords.Select(w => w.Trim()).Where(w => w != "").Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (ChannelTypes.Count + MatureWords.Count != before)
+            Save();
+    }
+
+    public void Save() => Plugin.Pi.SavePluginConfig(this);
+}
+
+public class QuestProgress
+{
+    public long CharacterId { get; set; }
+    public string ItemId { get; set; } = "";
+    public int Step { get; set; }
+    public bool Done { get; set; }
+    public long Started { get; set; }
+    public long Finished { get; set; }
+    public List<int> Cleared { get; set; } = new();
+    public WsItem? Quest { get; set; }   // the quest as it was when last seen, so it still reads if the scroll leaves your bag
+}
+
+public class PictureSource
+{
+    public string Path { get; set; } = "";
+    public float Zoom { get; set; } = 1f;
+    public int Left { get; set; } = 50;
+    public int Top { get; set; } = 40;
+}

@@ -1,0 +1,1251 @@
+/**
+ * Commsphere RP Network: API server (Cloudflare Worker + D1).
+ *
+ * Phase 1: accounts, Lodestone verification, Sphere Cards, broadcast status,
+ * profile lookup by name@world, and cheap batch version checks.
+ */
+
+import { isRp, tagListing, isSocial, dcOfWorld } from "./pf";
+import { pullXivpf } from "./xivpf";
+import { CODE_TTL_MS, Env, HOUR, HttpError, LODESTONE, MAX_BATCH, MAX_CARDS, MAX_CHARACTERS, MAX_ICON, MAX_PETS, MAX_PICTURE, MAX_SECTION_BYTES, PET_KINDS, auth, body, hits, isAdmin, json, limit, nameKey, now, optionalAuth, ownCharacter, randomCode, randomToken, requireAdmin, section, sha256, sniffImage, str, throttle, validName, cleanAuras, liveAuras, ensureColumns } from "./core";
+import { extendedRoutes, expireTrades } from "./extended";
+import { communityRoutes } from "./community";
+// ---------- Lodestone ----------
+
+async function lodestoneFetch(url: string): Promise<string> {
+  const r = await fetch(url, { headers: { "user-agent": "CommsphereRP/1.0 (+profile verification)" } });
+  if (!r.ok) throw new HttpError(502, `Lodestone answered ${r.status}. Try again shortly.`);
+  return await r.text();
+}
+
+async function findLodestoneId(name: string, world: string): Promise<string> {
+  const q = `${LODESTONE}/?q=${encodeURIComponent(name)}&worldname=${encodeURIComponent(world)}`;
+  const html = await lodestoneFetch(q);
+  // Each search result is a <div class="entry"> holding a link to /lodestone/character/<id>/ and the name.
+  for (const chunk of html.split('class="entry"').slice(1)) {
+    const id = /\/lodestone\/character\/(\d+)\//.exec(chunk)?.[1];
+    const found = /entry__name">([^<]+)</.exec(chunk)?.[1];
+    if (id && found && found.trim().toLowerCase() === name.toLowerCase()) return id;
+  }
+  throw new HttpError(404, "Couldn't find that character on the Lodestone. Paste your Lodestone profile link instead.");
+}
+
+/** Full-body portrait (…fl0.jpg) and face icon (…fc0.jpg) the Lodestone shows for a character. */
+function lodestoneImages(html: string): { portrait: string; face: string } {
+  const pick = (kind: string) =>
+    new RegExp(`https://img\\d?\\.finalfantasyxiv\\.com/f/[^"'\\s]+?${kind}\\.jpg(?:\\?[^"'\\s]*)?`).exec(html)?.[0] ?? "";
+  return { portrait: pick("fl0"), face: pick("fc0") };
+}
+
+async function lodestonePage(id: string): Promise<string> {
+  return await lodestoneFetch(`${LODESTONE}/${id}/`);
+}
+
+// ---------- shapes ----------
+
+function cardOut(c: Record<string, unknown>, withData = true) {
+  const out: Record<string, unknown> = {
+    id: c.id, label: c.label,
+    v: { c: c.v_c, a: c.v_a, m: c.v_m },
+    picture: c.picture && !c.picture_hidden ? `/img/${c.picture}` : "",
+    icon: c.icon && !c.picture_hidden ? `/img/${c.icon}` : "",
+    updated: c.updated,
+  };
+  if (withData) {
+    out.characteristics = JSON.parse(c.data_c as string);
+    out.about = JSON.parse(c.data_a as string);
+    out.misc = JSON.parse(c.data_m as string);
+  }
+  return out;
+}
+
+function petOut(p: Record<string, unknown>) {
+  return { id: p.id, characterId: p.character_id, kind: p.kind, gameId: p.game_id, hidden: p.hidden === 1, data: JSON.parse(String(p.data || "{}")), updated: p.updated };
+}
+
+/** A pet's text: name, subtitle, about, a few info rows. Small and plain. */
+function petData(v: unknown): string {
+  const d = (v ?? {}) as Record<string, unknown>;
+  const rows = Array.isArray(d.rows) ? (d.rows as Record<string, unknown>[]).slice(0, 8).map((r) => ({
+    name: String(r?.name ?? "").slice(0, 40), value: String(r?.value ?? "").slice(0, 160),
+  })) : [];
+  const t = (k: string, n: number) => String(d[k] ?? "").slice(0, n);
+  const out = {
+    name: t("name", 40),
+    title: String(d.title ?? d.subtitle ?? "").slice(0, 80),   // older pets kept this as "subtitle"
+    species: t("species", 60), age: t("age", 32), sex: t("sex", 32), size: t("size", 32),
+    temperament: t("temperament", 60), diet: t("diet", 60),
+    glances: Array.isArray(d.glances) ? (d.glances as Record<string, unknown>[]).slice(0, 5).map((g) => ({
+      on: g?.on === true, icon: Math.max(0, Math.floor(Number(g?.icon ?? 0)) || 0),
+      title: String(g?.title ?? "").slice(0, 60), text: String(g?.text ?? "").slice(0, 400),
+    })) : [],
+    about: String(d.about ?? "").slice(0, 4000),
+    color: /^[0-9a-fA-F]{6}$/.test(String(d.color ?? "")) ? String(d.color) : "",
+    rows,
+  };
+  return JSON.stringify(out);
+}
+
+function statusOut(c: Record<string, unknown>) {
+  const pic = c.picture && !c.picture_hidden ? `/img/${c.picture}` : "";
+  return {
+    ic: c.ic, pstatus: c.pstatus, currently: c.currently, ooc: c.ooc, v: c.v_status, portrait: c.portrait ?? "", face: c.face ?? "", picture: pic,
+    lfrp: c.lfrp === 1, auras: liveAuras(c.auras),
+  };
+}
+
+const DIRECTORY_PAGE = 50;
+
+// ---------- LFRP board ----------
+const POST_KINDS = ["recruiting", "looking", "advert", "event"];
+const POST_SECTIONS = ["fc", "linkshell", "venue", "story", "partner", "other"];
+const POST_SUBS: Record<string, string[]> = { fc: ["blitzball"] };   // subsections
+const MAX_POSTS = 6;              // live posts per account
+const MAX_POST_DAYS = 30;
+const BUMP_EVERY_MS = 12 * 60 * 60 * 1000;
+const DAY = 24 * 60 * 60 * 1000;
+
+function postOut(r: Record<string, unknown>, mine = false) {
+  return {
+    id: r.id, kind: r.kind, section: r.section, sub: r.sub ?? "", title: r.title, body: r.body, tags: r.tags,
+    world: r.world, location: r.location, when: r.when_text, created: r.created, bumped: r.bumped, expires: r.expires,
+    name: r.name, homeWorld: r.home_world, ic: r.ic, face: r.face ?? "", mine,
+    mature: r.mature === 1, teamId: r.team_id ?? null, teamName: r.team_name ?? "",
+    applicants: mine ? Number(r.applicants ?? 0) : 0,
+    starts: r.starts ?? null, going: Number(r.going ?? 0),
+    pin: (() => { try { return r.pin ? JSON.parse(String(r.pin)) : null; } catch { return null; } })(),
+  };
+}
+
+function startsAt(v: unknown): number | null {
+  if (v === undefined || v === null || v === "") return null;
+  const t = Math.floor(Number(v));
+  if (!Number.isFinite(t) || t < now() - DAY || t > now() + 400 * DAY) throw new HttpError(400, "That start time doesn't look right.");
+  return t;
+}
+
+function postFields(b: Record<string, unknown>) {
+  const kind = String(b.kind ?? "");
+  const sectionName = String(b.section ?? "");
+  if (!POST_KINDS.includes(kind)) throw new HttpError(400, "Pick what kind of post this is.");
+  if (!POST_SECTIONS.includes(sectionName)) throw new HttpError(400, "Pick a section.");
+  const sub = String(b.sub ?? "");
+  if (sub && !(POST_SUBS[sectionName] ?? []).includes(sub)) throw new HttpError(400, "That subsection doesn't belong to this section.");
+  const title = str(b.title, 80, "title").trim();
+  if (title.length < 3) throw new HttpError(400, "Give the post a title.");
+  const days = Math.max(1, Math.min(MAX_POST_DAYS, Number(b.days ?? 7) || 7));
+  return {
+    kind, section: sectionName, sub, title,
+    body: str(b.body ?? "", 2000, "body"),
+    tags: str(b.tags ?? "", 120, "tags"),
+    world: str(b.world ?? "", 20, "world").trim(),
+    location: str(b.location ?? "", 80, "location"),
+    when: str(b.when ?? "", 80, "when"),
+    mature: b.mature ? 1 : 0,
+    starts: startsAt(b.starts),
+    teamId: typeof b.teamId === "string" && b.teamId ? b.teamId : null,
+    days,
+  };
+}
+
+const POST_SELECT = `SELECT p.*, ch.name AS name, ch.world AS home_world, ch.ic AS ic, ch.face AS face, tm.name AS team_name,
+    (SELECT COUNT(*) FROM applications ap WHERE ap.post_id = p.id AND ap.status = 'open') AS applicants,
+    (SELECT COUNT(*) FROM applications ap WHERE ap.post_id = p.id AND ap.status <> 'declined') AS going
+  FROM posts p JOIN characters ch ON ch.id = p.character_id
+  JOIN accounts acc ON acc.id = p.account_id AND acc.banned = 0
+  LEFT JOIN teams tm ON tm.id = p.team_id`;
+
+async function ownTeam(env: Env, account: string, id: string | null) {
+  if (!id) return null;
+  const t = await env.DB.prepare("SELECT * FROM teams WHERE id = ? AND account_id = ?").bind(id, account).first<Record<string, unknown>>();
+  if (!t) throw new HttpError(404, "Team not found on your account.");
+  return t;
+}
+
+// ---------- routes ----------
+
+/** Refresh the Party Finder feed from xivpf.com and note how it went (GET /pf/status shows it). */
+async function runPull(env: Env): Promise<void> {
+  const at = now();
+  let note: Record<string, unknown>;
+  try {
+    const r = await pullXivpf(env.DB, at);
+    note = { at, ok: true, seen: r.seen, kept: r.kept };
+  } catch (e) {
+    note = { at, ok: false, error: String((e as Error)?.message ?? e).slice(0, 300) };
+  }
+  await env.DB.prepare("INSERT INTO meta (key, value) VALUES ('xivpf', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+    .bind(JSON.stringify(note)).run();
+}
+
+async function pullNote(env: Env): Promise<Record<string, unknown> | null> {
+  try {
+    const row = await env.DB.prepare("SELECT value FROM meta WHERE key = 'xivpf'").first<{ value: string }>();
+    return row ? JSON.parse(row.value) : null;
+  } catch {
+    return null;   // meta table not made yet
+  }
+}
+
+async function route(req: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
+  const url = new URL(req.url);
+  const path = url.pathname.replace(/\/+$/, "") || "/";
+  const m = req.method;
+  const ip = req.headers.get("cf-connecting-ip") ?? "local";
+
+  if (m === "OPTIONS") return json({});
+  if (path === "/" || path === "/health") return json({ ok: true, service: "commsphere", phase: 1 });
+
+  // Community: scenes and dice, thank-you notes, team banks, event pins, crafting, profile web pages.
+  if (/^\/(scenes|kudos|craft|c)(\/|$)/.test(path) || /^\/teams\/[^/]+\/bank/.test(path) || /^\/board\/[^/]+\/pin$/.test(path)) {
+    const r = await communityRoutes(req, env, m, path, url);
+    if (r) return r;
+  }
+
+
+  // Step 1: get a code to put in your Lodestone profile.
+  if (m === "POST" && path === "/auth/start") {
+    throttle(`start:${ip}`, 10, 60_000);
+    await limit(env, `start:${ip}`, 30, HOUR);
+    const b = await body<{ name: string; world: string; lodestoneId?: string }>(req);
+    const name = str(b.name, 32, "name").trim();
+    const world = str(b.world, 24, "world").trim();
+    validName(name, world);
+
+    let id = str(b.lodestoneId, 400, "lodestoneId").trim();
+    const fromUrl = /character\/(\d+)/.exec(id)?.[1];
+    if (fromUrl) id = fromUrl;
+    if (id && !/^\d{1,12}$/.test(id)) throw new HttpError(400, "Lodestone ID should be the number from your profile link.");
+    if (!id) id = env.DEV_SKIP_LODESTONE === "1" ? String(10000000 + Math.floor(Math.random() * 1e6)) : await findLodestoneId(name, world);
+
+    const code = randomCode();
+    await env.DB.prepare(
+      "INSERT INTO pending (lodestone_id, code, name, world, expires) VALUES (?,?,?,?,?) " +
+      "ON CONFLICT(lodestone_id) DO UPDATE SET code=excluded.code, name=excluded.name, world=excluded.world, expires=excluded.expires"
+    ).bind(id, code, name, world, now() + CODE_TTL_MS).run();
+
+    return json({
+      lodestoneId: id, code, expiresInMinutes: CODE_TTL_MS / 60000,
+      editUrl: "https://na.finalfantasyxiv.com/lodestone/my/setting/profile/",
+      instructions: `Paste ${code} anywhere in your Lodestone Character Profile, save it, then press Verify.`,
+    });
+  }
+
+  // Step 2: we read your Lodestone page; if the code is there, the character is yours.
+  if (m === "POST" && path === "/auth/verify") {
+    throttle(`verify:${ip}`, 10, 60_000);
+    await limit(env, `verify:${ip}`, 30, HOUR);
+    const b = await body<{ lodestoneId: string }>(req);
+    const id = str(b.lodestoneId, 12, "lodestoneId").trim();
+    const p = await env.DB.prepare("SELECT * FROM pending WHERE lodestone_id = ?").bind(id)
+      .first<{ code: string; name: string; world: string; expires: number }>();
+    if (!p || p.expires < now()) throw new HttpError(400, "No code waiting for this character, or it expired. Start again.");
+
+    const html = env.DEV_SKIP_LODESTONE === "1" ? `${p.code} ${p.name}` : await lodestonePage(id);
+    const ok = html.includes(p.code) && html.toLowerCase().includes(p.name.toLowerCase());
+    const img = lodestoneImages(html);
+    if (!ok) throw new HttpError(400, `Couldn't see ${p.code} on your Lodestone page yet. The Lodestone can take a minute to update.`);
+
+    // A character on a suspended account can't be moved to a fresh one.
+    const banned = await env.DB.prepare(
+      "SELECT 1 AS b FROM characters ch JOIN accounts a ON a.id = ch.account_id WHERE (ch.lodestone_id = ? OR ch.name_key = ?) AND a.banned = 1")
+      .bind(id, nameKey(p.name, p.world)).first<{ b: number }>();
+    if (banned) throw new HttpError(403, "This character's Commsphere account is suspended.");
+
+    // Signed in already? Add the character to that account. Otherwise make a new account.
+    let account: string | null = null;
+    if (req.headers.get("authorization")) account = await auth(req, env);
+
+    let token: string | null = null;
+    if (!account) {
+      account = crypto.randomUUID();
+      await env.DB.prepare("INSERT INTO accounts (id, created) VALUES (?, ?)").bind(account, now()).run();
+      token = randomToken();
+      await env.DB.prepare("INSERT INTO tokens (hash, account_id, created, last_used) VALUES (?,?,?,?)")
+        .bind(await sha256(token), account, now(), now()).run();
+    }
+
+    const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM characters WHERE account_id = ?")
+      .bind(account).first<{ n: number }>();
+    if ((count?.n ?? 0) >= MAX_CHARACTERS) throw new HttpError(400, "That account already has the most characters allowed.");
+
+    // Proving the Lodestone code proves ownership, so a character moves to whoever verifies it.
+    const key = nameKey(p.name, p.world);
+    await env.DB.batch([
+      env.DB.prepare("DELETE FROM characters WHERE (lodestone_id = ? OR name_key = ?) AND account_id <> ?").bind(id, key, account),
+      env.DB.prepare(
+        "INSERT INTO characters (account_id, lodestone_id, name, world, name_key, portrait, face, created, updated) VALUES (?,?,?,?,?,?,?,?,?) " +
+        "ON CONFLICT(lodestone_id) DO UPDATE SET name=excluded.name, world=excluded.world, name_key=excluded.name_key, portrait=excluded.portrait, face=excluded.face, updated=excluded.updated"
+      ).bind(account, id, p.name, p.world, key, img.portrait, img.face, now(), now()),
+      env.DB.prepare("DELETE FROM pending WHERE lodestone_id = ?").bind(id),
+    ]);
+
+    return json({ ok: true, token, ...(await me(env, account)) });
+  }
+
+  if (m === "GET" && path === "/me") return json(await me(env, await auth(req, env)));
+
+  if (m === "DELETE" && path === "/me") {
+    const account = await auth(req, env);
+    if (env.IMAGES) {
+      const pics = await env.DB.prepare(
+        "SELECT picture FROM characters WHERE account_id = ? AND picture <> '' UNION ALL SELECT picture FROM cards WHERE account_id = ? AND picture <> '' UNION ALL SELECT icon AS picture FROM cards WHERE account_id = ? AND icon <> ''")
+        .bind(account, account, account).all<{ picture: string }>();
+      for (const p of pics.results) await env.IMAGES.delete(p.picture);
+    }
+    await env.DB.batch([
+      env.DB.prepare("DELETE FROM posts WHERE account_id = ?").bind(account),
+      env.DB.prepare("DELETE FROM applications WHERE account_id = ?").bind(account),
+      env.DB.prepare("DELETE FROM team_members WHERE team_id IN (SELECT id FROM teams WHERE account_id = ?)").bind(account),
+      env.DB.prepare("DELETE FROM teams WHERE account_id = ?").bind(account),
+      env.DB.prepare("DELETE FROM team_members WHERE character_id IN (SELECT id FROM characters WHERE account_id = ?)").bind(account),
+      env.DB.prepare("DELETE FROM cards WHERE account_id = ?").bind(account),
+      env.DB.prepare("DELETE FROM pets WHERE account_id = ?").bind(account),
+      env.DB.prepare("DELETE FROM characters WHERE account_id = ?").bind(account),
+      env.DB.prepare("DELETE FROM tokens WHERE account_id = ?").bind(account),
+      env.DB.prepare("DELETE FROM accounts WHERE id = ?").bind(account),
+    ]);
+    return json({ ok: true, deleted: true });
+  }
+
+  // Pet profiles
+  if (m === "POST" && path === "/pets") {
+    const account = await auth(req, env);
+    await limit(env, `pets:${account}`, 40, 24 * HOUR, "You've made a lot of pet profiles today. Try again tomorrow.");
+    const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM pets WHERE account_id = ?").bind(account).first<{ n: number }>();
+    if ((n?.n ?? 0) >= MAX_PETS) throw new HttpError(400, `You can keep up to ${MAX_PETS} pet profiles.`);
+    const b = await body<{ characterId: number; kind: string; gameId?: number; data?: unknown }>(req);
+    const ch = await ownCharacter(env, account, Number(b.characterId));
+    const kind = PET_KINDS.includes(b.kind) ? b.kind : "minion";
+    const id = crypto.randomUUID();
+    await env.DB.prepare("INSERT INTO pets (id, account_id, character_id, kind, game_id, data, created, updated) VALUES (?,?,?,?,?,?,?,?)")
+      .bind(id, account, ch.id, kind, kind === "chocobo" ? 0 : Math.max(0, Math.floor(Number(b.gameId ?? 0)) || 0), petData(b.data), now(), now()).run();
+    const row = await env.DB.prepare("SELECT * FROM pets WHERE id = ?").bind(id).first<Record<string, unknown>>();
+    return json(petOut(row!));
+  }
+  const petMatch = /^\/pets\/([0-9a-f-]{36})$/.exec(path);
+  if (petMatch && (m === "PUT" || m === "DELETE")) {
+    const account = await auth(req, env);
+    const p = await env.DB.prepare("SELECT * FROM pets WHERE id = ? AND account_id = ?").bind(petMatch[1], account).first<Record<string, unknown>>();
+    if (!p) throw new HttpError(404, "Pet profile not found.");
+    if (m === "DELETE") {
+      await env.DB.prepare("DELETE FROM pets WHERE id = ?").bind(p.id).run();
+      return json({ ok: true });
+    }
+    throttle(`petput:${account}`, 30, 60_000);
+    const b = await body<{ kind?: string; gameId?: number; data?: unknown }>(req);
+    const kind = b.kind && PET_KINDS.includes(b.kind) ? b.kind : String(p.kind);
+    const gameId = kind === "chocobo" ? 0 : Math.max(0, Math.floor(Number(b.gameId ?? p.game_id)) || 0);
+    await env.DB.prepare("UPDATE pets SET kind = ?, game_id = ?, data = ?, updated = ? WHERE id = ?")
+      .bind(kind, gameId, b.data === undefined ? String(p.data) : petData(b.data), now(), p.id).run();
+    const row = await env.DB.prepare("SELECT * FROM pets WHERE id = ?").bind(p.id).first<Record<string, unknown>>();
+    return json(petOut(row!));
+  }
+
+  // Sphere Cards
+  if (m === "POST" && path === "/cards") {
+    const account = await auth(req, env);
+    await limit(env, `cards:${account}`, 40, 24 * HOUR, "You've made a lot of profiles today. Try again tomorrow.");
+    const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM cards WHERE account_id = ?").bind(account).first<{ n: number }>();
+    if ((n?.n ?? 0) >= MAX_CARDS) throw new HttpError(400, `You can keep up to ${MAX_CARDS} Sphere Cards.`);
+    const b = await body<{ label?: string; characteristics?: unknown; about?: unknown; misc?: unknown }>(req);
+    const id = crypto.randomUUID();
+    await env.DB.prepare(
+      "INSERT INTO cards (id, account_id, label, data_c, data_a, data_m, created, updated) VALUES (?,?,?,?,?,?,?,?)"
+    ).bind(id, account, str(b.label, 40, "label") || "New profile",
+      section(b.characteristics, "characteristics"), section(b.about, "about"), section(b.misc, "misc"), now(), now()).run();
+    const c = await env.DB.prepare("SELECT * FROM cards WHERE id = ?").bind(id).first<Record<string, unknown>>();
+    return json(cardOut(c!));
+  }
+
+  // A card's own picture (so a disguise card can look different). Raw image bytes in the body.
+  // ...and its own uploaded icon (a small square image), stored and moderated the same way.
+  const cardPic = /^\/cards\/([0-9a-f-]{36})\/(picture|icon)$/.exec(path);
+  if (cardPic && (m === "POST" || m === "DELETE")) {
+    const col = cardPic[2] === "icon" ? "icon" : "picture";
+    const what = col === "icon" ? "icon" : "picture";
+    const account = await auth(req, env);
+    const c = await env.DB.prepare("SELECT * FROM cards WHERE id = ? AND account_id = ?").bind(cardPic[1], account).first<Record<string, unknown>>();
+    if (!c) throw new HttpError(404, "Profile not found.");
+    if (!env.IMAGES) throw new HttpError(503, "Picture uploads aren't switched on for this server yet.");
+    if (m === "DELETE") {
+      if (c[col]) await env.IMAGES.delete(String(c[col]));
+      await env.DB.prepare(`UPDATE cards SET ${col}='', v_c=v_c+1, updated=? WHERE id=?`).bind(now(), c.id).run();
+      return json({ ok: true, [col]: "" });
+    }
+    throttle(`pic:${account}`, 4, 60_000);
+    await limit(env, `pic:${account}`, 15, 24 * HOUR, "You've uploaded a lot of pictures today. Try again tomorrow.");
+    const bytes = new Uint8Array(await req.arrayBuffer());
+    if (bytes.length < 100) throw new HttpError(400, `That ${what} is empty.`);
+    const max = col === "icon" ? MAX_ICON : MAX_PICTURE;
+    if (bytes.length > max) throw new HttpError(413, col === "icon" ? "That icon is too big (200 KB at most)." : "That picture is too big (1 MB at most).");
+    const type = sniffImage(bytes);
+    if (!type) throw new HttpError(400, "Only JPEG, PNG or WebP pictures.");
+    const key = `pic/${randomToken(12)}.${type.ext}`;
+    await env.IMAGES.put(key, bytes, { httpMetadata: { contentType: type.mime } });
+    if (c[col]) await env.IMAGES.delete(String(c[col]));
+    // a new upload goes back up visible; a moderator can hide it again
+    await env.DB.prepare(`UPDATE cards SET ${col}=?, picture_hidden=0, v_c=v_c+1, updated=? WHERE id=?`).bind(key, now(), c.id).run();
+    return json({ ok: true, [col]: `/img/${key}` });
+  }
+
+  const cardMatch = /^\/cards\/([0-9a-f-]{36})$/.exec(path);
+  if (cardMatch && (m === "PUT" || m === "DELETE" || m === "GET")) {
+    const account = await auth(req, env);
+    const c = await env.DB.prepare("SELECT * FROM cards WHERE id = ? AND account_id = ?")
+      .bind(cardMatch[1], account).first<Record<string, unknown>>();
+    if (!c) throw new HttpError(404, "Profile not found.");
+    if (m === "GET") return json(cardOut(c));
+
+    if (m === "DELETE") {
+      if (env.IMAGES && c.picture) await env.IMAGES.delete(String(c.picture));
+      if (env.IMAGES && c.icon) await env.IMAGES.delete(String(c.icon));
+      await env.DB.batch([
+        env.DB.prepare("UPDATE characters SET active_card = NULL, v_status = v_status + 1 WHERE active_card = ?").bind(c.id),
+        env.DB.prepare("DELETE FROM cards WHERE id = ?").bind(c.id),
+      ]);
+      return json({ ok: true });
+    }
+
+    // Only the sections sent are replaced, and only changed sections get a new version number.
+    const b = await body<{ label?: string; characteristics?: unknown; about?: unknown; misc?: unknown }>(req);
+    const next = { ...c };
+    if (b.label !== undefined) next.label = str(b.label, 40, "label") || "Profile";
+    for (const [k, col, v] of [["characteristics", "data_c", "v_c"], ["about", "data_a", "v_a"], ["misc", "data_m", "v_m"]] as const) {
+      const val = (b as Record<string, unknown>)[k];
+      if (val === undefined) continue;
+      const s = section(val, k);
+      if (s !== c[col]) { next[col] = s; next[v] = (c[v] as number) + 1; }
+    }
+    await env.DB.prepare("UPDATE cards SET label=?, data_c=?, data_a=?, data_m=?, v_c=?, v_a=?, v_m=?, updated=? WHERE id=?")
+      .bind(next.label, next.data_c, next.data_a, next.data_m, next.v_c, next.v_a, next.v_m, now(), c.id).run();
+    const fresh = await env.DB.prepare("SELECT * FROM cards WHERE id = ?").bind(c.id).first<Record<string, unknown>>();
+    return json(cardOut(fresh!));
+  }
+
+  // Character status: active card, Broadcasting / Off-air, player status, Currently, OOC.
+  const charMatch = /^\/characters\/(\d+)$/.exec(path);
+  if (charMatch && m === "PUT") {
+    const account = await auth(req, env);
+    const c = await ownCharacter(env, account, Number(charMatch[1]));
+    const b = await body<{ activeCard?: string | null; ic?: number; pstatus?: number; currently?: string; ooc?: string; listed?: boolean; lfrp?: boolean; auras?: unknown }>(req);
+
+    let active = c.active_card as string | null;
+    if (b.activeCard !== undefined) {
+      if (b.activeCard === null || b.activeCard === "") active = null;
+      else {
+        const own = await env.DB.prepare("SELECT id FROM cards WHERE id = ? AND account_id = ?").bind(b.activeCard, account).first();
+        if (!own) throw new HttpError(400, "That profile isn't on your account.");
+        active = b.activeCard;
+      }
+    }
+    const ic = b.ic === undefined ? c.ic : (b.ic ? 1 : 0);
+    const pstatus = b.pstatus === undefined ? c.pstatus : Math.max(0, Math.min(2, Math.trunc(b.pstatus)));
+    const currently = b.currently === undefined ? c.currently : str(b.currently, 400, "currently");
+    const ooc = b.ooc === undefined ? c.ooc : str(b.ooc, 400, "ooc");
+
+    const listed = b.listed === undefined ? c.listed : (b.listed ? 1 : 0);
+    const lfrp = b.lfrp === undefined ? (c.lfrp ?? 0) : (b.lfrp ? 1 : 0);
+    const auras = b.auras === undefined ? String(c.auras ?? "[]") : JSON.stringify(cleanAuras(b.auras));
+    await env.DB.prepare("UPDATE characters SET active_card=?, ic=?, pstatus=?, currently=?, ooc=?, listed=?, lfrp=?, auras=?, v_status=v_status+1, updated=? WHERE id=?")
+      .bind(active, ic, pstatus, currently, ooc, listed, lfrp, auras, now(), c.id).run();
+    const fresh = await ownCharacter(env, account, Number(c.id));
+    return json({ id: fresh.id, activeCard: fresh.active_card, status: statusOut(fresh) });
+  }
+
+  if (charMatch && m === "DELETE") {
+    const account = await auth(req, env);
+    const c = await ownCharacter(env, account, Number(charMatch[1]));
+    if (env.IMAGES && c.picture) await env.IMAGES.delete(String(c.picture));
+    await env.DB.batch([
+      env.DB.prepare("DELETE FROM posts WHERE character_id = ?").bind(c.id),
+      env.DB.prepare("DELETE FROM applications WHERE character_id = ?").bind(c.id),
+      env.DB.prepare("DELETE FROM team_members WHERE character_id = ?").bind(c.id),
+      env.DB.prepare("DELETE FROM pets WHERE character_id = ?").bind(c.id),
+    ]);
+    await env.DB.prepare("DELETE FROM characters WHERE id = ?").bind(c.id).run();
+    return json({ ok: true });
+  }
+
+  // Uploaded portrait (a screenshot, so mods show). Raw image bytes in the body.
+  const picMatch = /^\/characters\/(\d+)\/picture$/.exec(path);
+  if (picMatch && (m === "POST" || m === "DELETE")) {
+    const account = await auth(req, env);
+    const c = await ownCharacter(env, account, Number(picMatch[1]));
+    if (!env.IMAGES) throw new HttpError(503, "Picture uploads aren't switched on for this server yet.");
+    if (m === "DELETE") {
+      if (c.picture) await env.IMAGES.delete(String(c.picture));
+      await env.DB.prepare("UPDATE characters SET picture='', picture_hidden=0, v_status=v_status+1, updated=? WHERE id=?").bind(now(), c.id).run();
+      return json({ ok: true });
+    }
+    throttle(`pic:${account}`, 4, 60_000);
+    await limit(env, `pic:${account}`, 15, 24 * HOUR, "You've uploaded a lot of pictures today. Try again tomorrow.");
+    const bytes = new Uint8Array(await req.arrayBuffer());
+    if (bytes.length < 100) throw new HttpError(400, "That picture is empty.");
+    if (bytes.length > MAX_PICTURE) throw new HttpError(413, "That picture is too big (1 MB at most).");
+    const type = sniffImage(bytes);
+    if (!type) throw new HttpError(400, "Only JPEG, PNG or WebP pictures.");
+    const key = `pic/${randomToken(12)}.${type.ext}`;
+    await env.IMAGES.put(key, bytes, { httpMetadata: { contentType: type.mime } });
+    if (c.picture) await env.IMAGES.delete(String(c.picture));
+    await env.DB.prepare("UPDATE characters SET picture=?, picture_hidden=0, v_status=v_status+1, updated=? WHERE id=?").bind(key, now(), c.id).run();
+    return json({ ok: true, picture: `/img/${key}` });
+  }
+
+  // Serve an uploaded portrait. Only while it's still someone's current, visible picture.
+  const imgMatch = /^\/img\/(pic\/[A-Za-z0-9_-]{8,40}\.(?:jpg|png|webp))$/.exec(path);
+  if (imgMatch && m === "GET") {
+    if (!env.IMAGES) throw new HttpError(404, "Not found.");
+    const owner = await env.DB.prepare(
+      `SELECT 1 AS ok FROM characters ch JOIN accounts acc ON acc.id = ch.account_id AND acc.banned = 0 WHERE ch.picture = ? AND ch.picture_hidden = 0
+       UNION ALL
+       SELECT 1 AS ok FROM cards cd JOIN accounts acc ON acc.id = cd.account_id AND acc.banned = 0 WHERE (cd.picture = ? OR cd.icon = ?) AND cd.picture_hidden = 0 AND cd.hidden = 0`)
+      .bind(imgMatch[1], imgMatch[1], imgMatch[1]).first<{ ok: number }>();
+    if (!owner) throw new HttpError(404, "Not found.");
+    const obj = await env.IMAGES.get(imgMatch[1]);
+    if (!obj) throw new HttpError(404, "Not found.");
+    return new Response(obj.body, {
+      headers: {
+        "content-type": obj.httpMetadata?.contentType ?? "application/octet-stream",
+        "cache-control": "public, max-age=3600",
+        "x-content-type-options": "nosniff",
+        "content-security-policy": "default-src 'none'",
+      },
+    });
+  }
+
+  // Re-read the Lodestone portrait after a glamour change (the Lodestone updates when you log out).
+  const portraitMatch = /^\/characters\/(\d+)\/portrait$/.exec(path);
+  if (portraitMatch && m === "POST") {
+    const account = await auth(req, env);
+    throttle(`portrait:${account}`, 6, 60_000);
+    const c = await ownCharacter(env, account, Number(portraitMatch[1]));
+    const img = env.DEV_SKIP_LODESTONE === "1" ? { portrait: "", face: "" } : lodestoneImages(await lodestonePage(c.lodestone_id as string));
+    await env.DB.prepare("UPDATE characters SET portrait=?, face=?, v_status=v_status+1, updated=? WHERE id=?")
+      .bind(img.portrait, img.face, now(), c.id).run();
+    return json({ ok: true, ...img });
+  }
+
+  // Report a profile that breaks the rules. Stored for moderators; nothing is hidden automatically.
+  if (m === "POST" && path === "/report") {
+    throttle(`report:${ip}`, 5, 60_000);
+    await limit(env, `report:${ip}`, 20, 24 * HOUR, "You've sent a lot of reports today. Thank you; try again tomorrow.");
+    const b = await body<{ name: string; world: string; cardId?: string; postId?: string; teamId?: string; pfId?: number; itemId?: string; stashId?: string; reason: string }>(req);
+    const reason = str(b.reason, 500, "reason").trim();
+    if (reason.length < 3) throw new HttpError(400, "Say briefly what's wrong.");
+    let reporter: string | null = null;
+    if (req.headers.get("authorization")) { try { reporter = await auth(req, env); } catch { reporter = null; } }
+    await env.DB.prepare("INSERT INTO reports (reporter, name_key, card_id, reason, created) VALUES (?,?,?,?,?)")
+      .bind(reporter, nameKey(String(b.name ?? ""), String(b.world ?? "")), b.cardId ?? (b.itemId ? `item:${String(b.itemId).slice(0, 40)}` : b.stashId ? `stash:${String(b.stashId).slice(0, 40)}` : b.postId ? `post:${String(b.postId).slice(0, 40)}` : b.teamId ? `team:${String(b.teamId).slice(0, 40)}` : b.pfId ? `pf:${Math.floor(Number(b.pfId))}` : null), reason, now()).run();
+    return json({ ok: true });
+  }
+
+  // LFRP board: public list
+  if (m === "GET" && path === "/board") {
+    throttle(`board:${ip}`, 60, 60_000);
+    const kind = url.searchParams.get("kind") ?? "";
+    const sec = url.searchParams.get("section") ?? "";
+    const world = (url.searchParams.get("world") ?? "").trim().toLowerCase().slice(0, 20);
+    const q = (url.searchParams.get("q") ?? "").trim().toLowerCase().slice(0, 40);
+    const offset = Math.max(0, Math.min(5000, Number(url.searchParams.get("offset") ?? 0) || 0));
+    const where = ["p.expires > ?", "p.hidden = 0"];
+    const args: unknown[] = [now()];
+    if (POST_KINDS.includes(kind)) { where.push("p.kind = ?"); args.push(kind); }
+    if (POST_SECTIONS.includes(sec)) { where.push("p.section = ?"); args.push(sec); }
+    const sub = url.searchParams.get("sub") ?? "";
+    if (sub && (POST_SUBS[sec] ?? []).includes(sub)) { where.push("p.sub = ?"); args.push(sub); }
+    if (world) { where.push("(lower(p.world) = ? OR p.world = '')"); args.push(world); }
+    if (q) { where.push("(lower(p.title) LIKE ? OR lower(p.tags) LIKE ? OR lower(p.body) LIKE ?)"); args.push(`%${q}%`, `%${q}%`, `%${q}%`); }
+    let account: string | null = null;
+    if (req.headers.get("authorization")) { try { account = await auth(req, env); } catch { account = null; } }
+    const rows = await env.DB.prepare(`${POST_SELECT} WHERE ${where.join(" AND ")} ORDER BY p.bumped DESC LIMIT ? OFFSET ?`)
+      .bind(...args, DIRECTORY_PAGE + 1, offset).all<Record<string, unknown>>();
+    return json({
+      results: rows.results.slice(0, DIRECTORY_PAGE).map((r) => postOut(r, account !== null && r.account_id === account)),
+      more: rows.results.length > DIRECTORY_PAGE, offset,
+    });
+  }
+
+  // LFRP board: new post
+  if (m === "POST" && path === "/board") {
+    const account = await auth(req, env);
+    throttle(`post:${account}`, 6, 60 * 60_000);
+    await limit(env, `post:${account}`, 12, 24 * HOUR, "You've made a lot of posts today. Try again tomorrow.");
+    const b = await body<Record<string, unknown>>(req);
+    const ch = await ownCharacter(env, account, Number(b.characterId));
+    const f = postFields(b);
+    await ownTeam(env, account, f.teamId);
+    const live = await env.DB.prepare("SELECT COUNT(*) AS n FROM posts WHERE account_id = ? AND expires > ?").bind(account, now()).first<{ n: number }>();
+    if ((live?.n ?? 0) >= MAX_POSTS) throw new HttpError(400, `You can have ${MAX_POSTS} posts up at once. Take one down first.`);
+    await env.DB.prepare("DELETE FROM posts WHERE expires < ?").bind(now()).run();
+    const id = randomToken(9);
+    const t = now();
+    await env.DB.prepare(`INSERT INTO posts (id, account_id, character_id, kind, section, sub, title, body, tags, world, location, when_text, team_id, mature, starts, created, bumped, expires)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      .bind(id, account, ch.id, f.kind, f.section, f.sub, f.title, f.body, f.tags, f.world || ch.world, f.location, f.when, f.teamId, f.mature, f.starts, t, t,
+        Math.max(t + f.days * DAY, (f.starts ?? 0) + 6 * HOUR)).run();
+    const row = await env.DB.prepare(`${POST_SELECT} WHERE p.id = ?`).bind(id).first<Record<string, unknown>>();
+    return json(postOut(row!, true));
+  }
+
+  // LFRP board: edit, bump, take down
+  const pm = path.match(/^\/board\/([A-Za-z0-9_-]{6,40})(\/bump)?$/);
+  const ap = path.match(/^\/board\/([A-Za-z0-9_-]{6,40})\/(apply|applications)$/);
+  if (ap) return applicationRoutes(req, env, m, ap[1], ap[2]);
+  const am = path.match(/^\/applications\/([A-Za-z0-9_-]{6,40})$/);
+  if (am) return decideApplication(req, env, m, am[1]);
+  if (m === "GET" && path === "/me/applications") return myApplications(req, env);
+  if (path === "/teams" || path.startsWith("/teams/")) return teamRoutes(req, env, m, path, url);
+  if (path.startsWith("/admin/")) return adminRoutes(req, env, m, path, url);
+  if (pm) {
+    const account = await auth(req, env);
+    const post = await env.DB.prepare("SELECT * FROM posts WHERE id = ? AND account_id = ?").bind(pm[1], account).first<Record<string, unknown>>();
+    if (!post) throw new HttpError(404, "Post not found on your account.");
+    if (m === "DELETE" && !pm[2]) {
+      await env.DB.batch([
+        env.DB.prepare("DELETE FROM applications WHERE post_id = ?").bind(post.id),
+        env.DB.prepare("DELETE FROM posts WHERE id = ?").bind(post.id),
+      ]);
+      return json({ ok: true });
+    }
+    if (m === "POST" && pm[2]) {
+      if (now() - Number(post.bumped) < BUMP_EVERY_MS) throw new HttpError(429, "You can bump a post every 12 hours.");
+      await env.DB.prepare("UPDATE posts SET bumped = ? WHERE id = ?").bind(now(), post.id).run();
+      return json({ ok: true });
+    }
+    if (m === "PUT" && !pm[2]) {
+      const b = await body<Record<string, unknown>>(req);
+      const ch = b.characterId !== undefined ? await ownCharacter(env, account, Number(b.characterId)) : { id: post.character_id, world: post.world };
+      const f = postFields(b);
+      await ownTeam(env, account, f.teamId);
+      await env.DB.prepare(`UPDATE posts SET character_id=?, kind=?, section=?, sub=?, title=?, body=?, tags=?, world=?, location=?, when_text=?, team_id=?, mature=?, starts=?, expires=? WHERE id=?`)
+        .bind(ch.id, f.kind, f.section, f.sub, f.title, f.body, f.tags, f.world || String(ch.world), f.location, f.when, f.teamId, f.mature, f.starts, Math.max(Number(post.created) + f.days * DAY, (f.starts ?? 0) + 6 * HOUR), post.id).run();
+      const row = await env.DB.prepare(`${POST_SELECT} WHERE p.id = ?`).bind(post.id).first<Record<string, unknown>>();
+      return json(postOut(row!, true));
+    }
+  }
+
+  // Party Finder: Commsphere players share the RP listings their game receives while they browse PF.
+  if (m === "POST" && path === "/pf") {
+    const account = await auth(req, env);
+    throttle(`pf:${account}`, 30, 60_000);
+    await limit(env, `pf:${account}`, 400, HOUR);
+    const b = await body<{ listings: Record<string, unknown>[] }>(req);
+    const list = Array.isArray(b.listings) ? b.listings.slice(0, 50) : [];
+    const t = now();
+    const stmts = [];
+    for (const l of list) {
+      // the game's ids are 64-bit; fold them into the range the database stores exactly
+      let id: number;
+      try {
+        const big = BigInt(String(l.id ?? "").trim());
+        if (big <= 0n) continue;
+        id = Number(big % 9007199254740881n) + 1;
+      } catch { continue; }
+      const description = String(l.description ?? "").slice(0, 400);
+      if (!isRp(description) && !(l.noDuty === true && isSocial(description))) continue;
+      const secs = Math.max(60, Math.min(3 * 3600, Math.floor(Number(l.secondsLeft ?? 3600) || 3600)));
+      const tag = tagListing(description);
+      stmts.push(env.DB.prepare(
+        `INSERT INTO pf (id, dc, name, home_world, world, description, category, kind, section, sub, tags, location, mature, seen, expires)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+         ON CONFLICT(id) DO UPDATE SET dc=excluded.dc, description=excluded.description, world=excluded.world, kind=excluded.kind, section=excluded.section,
+           sub=excluded.sub, tags=excluded.tags, location=excluded.location, mature=excluded.mature, seen=excluded.seen, expires=excluded.expires`)
+        .bind(id, (dcOfWorld(String(l.world ?? "")) || String(l.dc ?? "")).slice(0, 20), String(l.name ?? "").slice(0, 40), String(l.homeWorld ?? "").slice(0, 20),
+          String(l.world ?? "").slice(0, 20), description, String(l.category ?? "").slice(0, 30),
+          tag.kind, tag.section, tag.sub, tag.tags, tag.location, tag.mature, t, t + secs * 1000));
+    }
+    if (stmts.length) await env.DB.batch(stmts);
+    if (Math.random() < 0.05) await env.DB.prepare("DELETE FROM pf WHERE expires < ?").bind(t - HOUR).run();
+    return json({ ok: true, kept: stmts.length });
+  }
+
+  if (m === "GET" && path === "/pf/status") return json({ xivpf: await pullNote(env) });
+
+  if (m === "GET" && path === "/pf") {
+    throttle(`pfget:${ip}`, 60, 60_000);
+    // the timer refreshes the feed every 2 minutes; if it's gone quiet, someone looking at the board starts one
+    const last = await pullNote(env);
+    if (ctx && (!last || now() - Number(last.at ?? 0) > 3 * 60_000)) {
+      await env.DB.prepare("INSERT INTO meta (key, value) VALUES ('xivpf', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+        .bind(JSON.stringify({ ...(last ?? {}), at: now(), starting: true })).run().catch(() => {});
+      ctx.waitUntil(runPull(env));
+    }
+    const dc = (url.searchParams.get("dc") ?? "").trim().slice(0, 20);
+    const where = ["expires > ?", "hidden = 0"];
+    const args: unknown[] = [now()];
+    if (dc) { where.push("lower(dc) = lower(?)"); args.push(dc); }
+    const kind = url.searchParams.get("kind") ?? "";
+    if (POST_KINDS.includes(kind)) { where.push("kind = ?"); args.push(kind); }
+    const sec = url.searchParams.get("section") ?? "";
+    if (POST_SECTIONS.includes(sec)) { where.push("section = ?"); args.push(sec); }
+    const sub = url.searchParams.get("sub") ?? "";
+    if (sub) { where.push("sub = ?"); args.push(sub); }
+    const q = (url.searchParams.get("q") ?? "").trim().toLowerCase().slice(0, 40);
+    if (q) { where.push("(lower(description) LIKE ? OR lower(tags) LIKE ? OR lower(name) LIKE ?)"); args.push(`%${q}%`, `%${q}%`, `%${q}%`); }
+    const rows = await env.DB.prepare(`SELECT * FROM pf WHERE ${where.join(" AND ")} ORDER BY seen DESC LIMIT 400`).bind(...args).all<Record<string, unknown>>();
+    const once = new Set<string>();
+    const unique = rows.results.filter((r) => {
+      const k = `${String(r.name).toLowerCase()}|${String(r.home_world).toLowerCase()}|${String(r.description).slice(0, 60)}`;
+      if (once.has(k)) return false;
+      once.add(k);
+      return true;
+    }).slice(0, 300);   // every data centre fits
+    return json({
+      results: unique.map((r) => ({
+        id: r.id, dc: r.dc, name: r.name, homeWorld: r.home_world, world: r.world, description: r.description, category: r.category,
+        kind: r.kind, section: r.section, sub: r.sub, tags: r.tags, location: r.location, mature: r.mature === 1, seen: r.seen, expires: r.expires,
+      })),
+    });
+  }
+
+  // Public: the network directory. Characters with a card on, who haven't opted out. IC first, then most recent.
+  if (m === "GET" && path === "/directory") {
+    throttle(`dir:${ip}`, 60, 60_000);
+    const q = (url.searchParams.get("q") ?? "").trim().toLowerCase().slice(0, 40);
+    const world = (url.searchParams.get("world") ?? "").trim().toLowerCase().slice(0, 20);
+    const icOnly = url.searchParams.get("ic") === "1";
+    const offset = Math.max(0, Math.min(5000, Number(url.searchParams.get("offset") ?? 0) || 0));
+    const where = ["ch.listed = 1", "ch.active_card IS NOT NULL"];
+    const args: unknown[] = [];
+    if (q) {
+      where.push("(ch.name_key LIKE ? OR lower(json_extract(cd.data_c, '$.first') || ' ' || json_extract(cd.data_c, '$.last')) LIKE ?)");
+      args.push(`%${q}%`, `%${q}%`);
+    }
+    if (world) { where.push("lower(ch.world) = ?"); args.push(world); }
+    if (icOnly) where.push("ch.ic = 1");
+    const rows = await env.DB.prepare(
+      `SELECT ch.name, ch.world, ch.ic, ch.face, ch.updated, ch.currently,
+              json_extract(cd.data_c, '$.title') AS title, json_extract(cd.data_c, '$.first') AS first,
+              json_extract(cd.data_c, '$.last') AS last, json_extract(cd.data_c, '$.fullTitle') AS fullTitle,
+              json_extract(cd.data_c, '$.race') AS race
+       FROM characters ch JOIN cards cd ON cd.id = ch.active_card AND cd.hidden = 0
+       JOIN accounts acc ON acc.id = ch.account_id AND acc.banned = 0
+       WHERE ${where.join(" AND ")}
+       ORDER BY ch.ic DESC, ch.updated DESC LIMIT ? OFFSET ?`
+    ).bind(...args, DIRECTORY_PAGE + 1, offset).all<Record<string, unknown>>();
+    const list = rows.results.slice(0, DIRECTORY_PAGE).map((r) => ({
+      name: r.name, world: r.world, ic: r.ic, face: r.face ?? "", updated: r.updated,
+      display: `${r.first ?? ""} ${r.last ?? ""}`.trim() || r.name,   // First Last only; the title is on the card
+      fullTitle: r.fullTitle ?? "", race: r.race ?? "",
+      currently: String(r.currently ?? "").slice(0, 120),
+    }));
+    return json({ results: list, more: rows.results.length > DIRECTORY_PAGE, offset });
+  }
+
+  // RP Map: share where you are (opt-in, In Character only), stop sharing, and see who's where.
+  if (path === "/map" || path.startsWith("/map/")) return mapRoutes(req, env, m, path, url);
+
+  // Workshop: items, documents and quests people make; bags, gifts and stashes.
+  if (/^\/(items|inventory|trades|stashes|carried)(\/|$)/.test(path)) {
+    const r = await extendedRoutes(req, env, m, path, url);
+    if (r) return r;
+  }
+
+  // Public: someone's profile by name and world.
+  if (m === "GET" && path === "/p") {
+    const name = url.searchParams.get("name") ?? "";
+    const world = url.searchParams.get("world") ?? "";
+    const c = await env.DB.prepare("SELECT ch.* FROM characters ch JOIN accounts acc ON acc.id = ch.account_id AND acc.banned = 0 WHERE ch.name_key = ?")
+      .bind(nameKey(name, world)).first<Record<string, unknown>>();
+    if (!c) return json({ found: false }, 404);
+    const card = c.active_card
+      ? await env.DB.prepare("SELECT * FROM cards WHERE id = ? AND hidden = 0").bind(c.active_card).first<Record<string, unknown>>()
+      : null;
+    const teams = await env.DB.prepare(
+      `SELECT t.id, t.name, t.kind, t.tag, m.position, m.role FROM team_members m JOIN teams t ON t.id = m.team_id AND t.hidden = 0
+       WHERE m.character_id = ? ORDER BY t.kind, t.name`).bind(c.id).all<Record<string, unknown>>();
+    const pets = await env.DB.prepare("SELECT * FROM pets WHERE character_id = ? AND hidden = 0 ORDER BY created").bind(c.id).all<Record<string, unknown>>();
+    let thanks: Record<string, unknown>[] = [];
+    try {
+      thanks = (await env.DB.prepare(
+        `SELECT k.text, k.created, f.name AS from_name, f.world AS from_world FROM kudos k JOIN characters f ON f.id = k.from_char
+         WHERE k.to_char = ? AND k.shown = 1 ORDER BY k.created DESC LIMIT 6`).bind(c.id).all<Record<string, unknown>>()).results;
+    } catch { thanks = []; }
+    return json({
+      found: true, name: c.name, world: c.world, status: statusOut(c), card: card ? cardOut(card) : null, teams: teams.results, pets: pets.results.map(petOut),
+      thanks: thanks.map((k) => ({ from: k.from_name, fromWorld: k.from_world, text: k.text, created: k.created })),
+    });
+  }
+
+  // Public: version numbers for many characters at once (party, nearby players).
+  if (m === "POST" && path === "/versions") {
+    const b = await body<{ chars: { name: string; world: string }[] }>(req);
+    const list = Array.isArray(b.chars) ? b.chars.slice(0, MAX_BATCH) : [];
+    if (list.length === 0) return json({ results: [] });
+    const keys = list.map((x) => nameKey(String(x.name ?? ""), String(x.world ?? "")));
+    const marks = keys.map(() => "?").join(",");
+    const rows = await env.DB.prepare(
+      `SELECT ch.name_key, ch.v_status, ch.ic, ch.lfrp, ch.active_card, cd.v_c, cd.v_a, cd.v_m
+       FROM characters ch LEFT JOIN cards cd ON cd.id = ch.active_card AND cd.hidden = 0
+       JOIN accounts acc ON acc.id = ch.account_id AND acc.banned = 0
+       WHERE ch.name_key IN (${marks})`
+    ).bind(...keys).all<Record<string, unknown>>();
+    const byKey = new Map(rows.results.map((r) => [r.name_key as string, r]));
+    return json({
+      results: keys.map((k) => {
+        const r = byKey.get(k);
+        return r
+          ? { key: k, found: true, ic: r.ic, lfrp: r.lfrp === 1, status: r.v_status, card: r.active_card, c: r.v_c ?? 0, a: r.v_a ?? 0, m: r.v_m ?? 0 }
+          : { key: k, found: false };
+      }),
+    });
+  }
+
+  throw new HttpError(404, "Unknown endpoint.");
+}
+
+async function me(env: Env, account: string) {
+  const chars = await env.DB.prepare("SELECT * FROM characters WHERE account_id = ? ORDER BY created").bind(account).all<Record<string, unknown>>();
+  const cards = await env.DB.prepare("SELECT * FROM cards WHERE account_id = ? ORDER BY created").bind(account).all<Record<string, unknown>>();
+  const pets = await env.DB.prepare("SELECT * FROM pets WHERE account_id = ? ORDER BY created").bind(account).all<Record<string, unknown>>();
+  return {
+    pets: pets.results.map(petOut),
+    account,
+    characters: chars.results.map((c) => ({
+      id: c.id, name: c.name, world: c.world, lodestoneId: c.lodestone_id, activeCard: c.active_card, status: statusOut(c), listed: c.listed === 1,
+    })),
+    cards: cards.results.map((c) => cardOut(c)),
+    admin: await isAdmin(env, account),
+  };
+}
+
+// ---------- applications ("I'm interested") ----------
+
+async function applicationRoutes(req: Request, env: Env, m: string, postId: string, what: string): Promise<Response> {
+  const account = await auth(req, env);
+  const post = await env.DB.prepare("SELECT * FROM posts WHERE id = ? AND hidden = 0 AND expires > ?").bind(postId, now()).first<Record<string, unknown>>();
+  if (!post) throw new HttpError(404, "That post has come down.");
+
+  if (what === "apply" && m === "POST") {
+    if (post.account_id === account) throw new HttpError(400, "That's your own post.");
+    await limit(env, `apply:${account}`, 30, 24 * HOUR, "You've sent a lot today. Try again tomorrow.");
+    const b = await body<{ characterId: number; message?: string }>(req);
+    const ch = await ownCharacter(env, account, Number(b.characterId));
+    const msg = str(b.message ?? "", 500, "message");
+    const existing = await env.DB.prepare("SELECT id FROM applications WHERE post_id = ? AND character_id = ?").bind(post.id, ch.id).first<{ id: string }>();
+    if (existing) {
+      await env.DB.prepare("UPDATE applications SET message = ?, status = 'open', created = ? WHERE id = ?").bind(msg, now(), existing.id).run();
+      return json({ ok: true, id: existing.id });
+    }
+    const id = randomToken(9);
+    await env.DB.prepare("INSERT INTO applications (id, post_id, account_id, character_id, message, status, created) VALUES (?,?,?,?,?, 'open', ?)")
+      .bind(id, post.id, account, ch.id, msg, now()).run();
+    return json({ ok: true, id });
+  }
+
+  if (what === "apply" && m === "DELETE") {
+    await env.DB.prepare("DELETE FROM applications WHERE post_id = ? AND account_id = ?").bind(post.id, account).run();
+    return json({ ok: true });
+  }
+
+  if (what === "applications" && m === "GET") {
+    if (post.account_id !== account) throw new HttpError(403, "Only the poster sees who's interested.");
+    const rows = await env.DB.prepare(
+      `SELECT ap.id, ap.message, ap.status, ap.created, ch.name, ch.world, ch.face, ch.ic
+       FROM applications ap JOIN characters ch ON ch.id = ap.character_id
+       JOIN accounts acc ON acc.id = ap.account_id AND acc.banned = 0
+       WHERE ap.post_id = ? ORDER BY ap.status = 'open' DESC, ap.created DESC LIMIT 200`).bind(post.id).all<Record<string, unknown>>();
+    return json({ results: rows.results.map((r) => ({ ...r, face: r.face ?? "" })) });
+  }
+  throw new HttpError(404, "Not found.");
+}
+
+async function decideApplication(req: Request, env: Env, m: string, id: string): Promise<Response> {
+  if (m !== "POST") throw new HttpError(404, "Not found.");
+  const account = await auth(req, env);
+  const a = await env.DB.prepare(
+    "SELECT ap.*, p.account_id AS owner, p.team_id FROM applications ap JOIN posts p ON p.id = ap.post_id WHERE ap.id = ?").bind(id).first<Record<string, unknown>>();
+  if (!a || a.owner !== account) throw new HttpError(404, "Application not found.");
+  const b = await body<{ status: string; position?: string }>(req);
+  if (!["accepted", "declined", "open"].includes(b.status)) throw new HttpError(400, "Accept or decline.");
+  await env.DB.prepare("UPDATE applications SET status = ? WHERE id = ?").bind(b.status, id).run();
+  let drafted = false;
+  if (b.status === "accepted" && a.team_id) {
+    const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM team_members WHERE team_id = ?").bind(a.team_id).first<{ n: number }>();
+    if ((n?.n ?? 0) >= MAX_ROSTER) throw new HttpError(400, `A roster holds up to ${MAX_ROSTER}.`);
+    await env.DB.prepare("INSERT OR IGNORE INTO team_members (team_id, character_id, position, role, joined) VALUES (?,?,?, 'member', ?)")
+      .bind(a.team_id, a.character_id, position(b.position), now()).run();
+    drafted = true;
+  }
+  return json({ ok: true, drafted });
+}
+
+async function myApplications(req: Request, env: Env): Promise<Response> {
+  const account = await auth(req, env);
+  const rows = await env.DB.prepare(
+    `SELECT ap.id, ap.post_id AS postId, ap.status, ap.message, ap.created, p.title, p.kind, ch.name AS asName
+     FROM applications ap JOIN posts p ON p.id = ap.post_id JOIN characters ch ON ch.id = ap.character_id
+     WHERE ap.account_id = ? ORDER BY ap.created DESC LIMIT 100`).bind(account).all<Record<string, unknown>>();
+  return json({ results: rows.results });
+}
+
+// ---------- teams ----------
+
+const MAX_TEAMS = 8;        // teams one account can own
+const MAX_ROSTER = 60;
+const POSITIONS = ["", "LF", "RF", "MF", "LD", "RD", "GK", "Sub", "Coach"];
+const position = (v: unknown) => (POSITIONS.includes(String(v ?? "")) ? String(v ?? "") : "");
+const hexColor = (v: unknown, d: string) => (/^#[0-9a-fA-F]{6}$/.test(String(v ?? "")) ? String(v) : d);
+
+function teamOut(t: Record<string, unknown>, mine = false) {
+  return {
+    id: t.id, kind: t.kind, parentId: t.parent_id ?? null, parentName: t.parent_name ?? "", name: t.name, tag: t.tag, world: t.world,
+    motto: t.motto, about: t.about, color1: t.color1, color2: t.color2, icon: t.icon, recruiting: t.recruiting === 1,
+    wins: t.wins, losses: t.losses, draws: t.draws, members: Number(t.members ?? 0), mine,
+  };
+}
+
+const TEAM_SELECT = `SELECT t.*, pt.name AS parent_name, (SELECT COUNT(*) FROM team_members m WHERE m.team_id = t.id) AS members
+  FROM teams t LEFT JOIN teams pt ON pt.id = t.parent_id JOIN accounts acc ON acc.id = t.account_id AND acc.banned = 0`;
+
+async function teamFields(env: Env, account: string, b: Record<string, unknown>) {
+  const kind = b.kind === "blitzball" ? "blitzball" : "fc";
+  const name = str(b.name, 40, "name").trim();
+  if (name.length < 2) throw new HttpError(400, "Give the team a name.");
+  let parent: string | null = typeof b.parentId === "string" && b.parentId ? b.parentId : null;
+  if (kind === "fc") parent = null;
+  if (parent) {
+    const pt = await env.DB.prepare("SELECT kind, account_id FROM teams WHERE id = ?").bind(parent).first<Record<string, unknown>>();
+    if (!pt || pt.kind !== "fc" || pt.account_id !== account) throw new HttpError(400, "A Blitzball team can only sit under an FC you run.");
+  }
+  const n = (v: unknown) => Math.max(0, Math.min(9999, Math.floor(Number(v ?? 0) || 0)));
+  return {
+    kind, name, parent,
+    tag: str(b.tag ?? "", 5, "tag").trim(),
+    world: str(b.world ?? "", 20, "world").trim(),
+    motto: str(b.motto ?? "", 120, "motto"),
+    about: str(b.about ?? "", 4000, "about"),
+    color1: hexColor(b.color1, "#3aa0ff"),
+    color2: hexColor(b.color2, "#ffc23a"),
+    icon: Math.max(0, Math.min(999999, Math.floor(Number(b.icon ?? 0) || 0))),
+    recruiting: b.recruiting ? 1 : 0,
+    wins: n(b.wins), losses: n(b.losses), draws: n(b.draws),
+  };
+}
+
+async function teamDetail(env: Env, id: string, account: string | null) {
+  const t = await env.DB.prepare(`${TEAM_SELECT} WHERE t.id = ? AND t.hidden = 0`).bind(id).first<Record<string, unknown>>();
+  if (!t) throw new HttpError(404, "Team not found.");
+  const roster = await env.DB.prepare(
+    `SELECT m.character_id AS id, m.position, m.role, m.joined, ch.name, ch.world, ch.ic, ch.face, ch.account_id
+     FROM team_members m JOIN characters ch ON ch.id = m.character_id
+     JOIN accounts acc ON acc.id = ch.account_id AND acc.banned = 0
+     WHERE m.team_id = ? ORDER BY m.role = 'captain' DESC, m.position = '' , m.position, ch.name`).bind(id).all<Record<string, unknown>>();
+  const subs = await env.DB.prepare(`${TEAM_SELECT} WHERE t.parent_id = ? AND t.hidden = 0 ORDER BY t.name`).bind(id).all<Record<string, unknown>>();
+  const mine = account !== null && t.account_id === account;
+  return {
+    ...teamOut(t, mine),
+    roster: roster.results.map((r) => ({
+      id: r.id, name: r.name, world: r.world, ic: r.ic, face: r.face ?? "", position: r.position, role: r.role, joined: r.joined,
+      me: account !== null && r.account_id === account,
+    })),
+    subTeams: subs.results.map((x) => teamOut(x)),
+  };
+}
+
+
+async function teamRoutes(req: Request, env: Env, m: string, path: string, url: URL): Promise<Response> {
+  // list
+  if (m === "GET" && path === "/teams") {
+    const q = (url.searchParams.get("q") ?? "").trim().toLowerCase().slice(0, 40);
+    const kind = url.searchParams.get("kind") ?? "";
+    const world = (url.searchParams.get("world") ?? "").trim().toLowerCase().slice(0, 20);
+    const offset = Math.max(0, Math.min(5000, Number(url.searchParams.get("offset") ?? 0) || 0));
+    const account = await optionalAuth(req, env);
+    const where = ["t.hidden = 0"];
+    const args: unknown[] = [];
+    if (kind === "fc" || kind === "blitzball") { where.push("t.kind = ?"); args.push(kind); }
+    if (url.searchParams.get("recruiting") === "1") where.push("t.recruiting = 1");
+    if (world) { where.push("lower(t.world) = ?"); args.push(world); }
+    if (q) { where.push("(lower(t.name) LIKE ? OR lower(t.tag) LIKE ?)"); args.push(`%${q}%`, `%${q}%`); }
+    if (url.searchParams.get("mine") === "1") {
+      if (!account) throw new HttpError(401, "Not signed in.");
+      where.push("(t.account_id = ? OR t.id IN (SELECT m.team_id FROM team_members m JOIN characters c ON c.id = m.character_id WHERE c.account_id = ?))");
+      args.push(account, account);
+    }
+    const rows = await env.DB.prepare(`${TEAM_SELECT} WHERE ${where.join(" AND ")} ORDER BY t.recruiting DESC, t.updated DESC LIMIT ? OFFSET ?`)
+      .bind(...args, 51, offset).all<Record<string, unknown>>();
+    return json({ results: rows.results.slice(0, 50).map((t) => teamOut(t, account !== null && t.account_id === account)), more: rows.results.length > 50, offset });
+  }
+
+  // create
+  if (m === "POST" && path === "/teams") {
+    const account = await auth(req, env);
+    await limit(env, `teams:${account}`, 6, 24 * HOUR, "You've made a lot of FC and team pages today. Try again tomorrow.");
+    const b = await body<Record<string, unknown>>(req);
+    const owned = await env.DB.prepare("SELECT COUNT(*) AS n FROM teams WHERE account_id = ?").bind(account).first<{ n: number }>();
+    if ((owned?.n ?? 0) >= MAX_TEAMS) throw new HttpError(400, `You can run up to ${MAX_TEAMS} FC and team pages.`);
+    const f = await teamFields(env, account, b);
+    const captain = b.captainId !== undefined ? await ownCharacter(env, account, Number(b.captainId)) : null;
+    const id = randomToken(9);
+    const t = now();
+    await env.DB.prepare(`INSERT INTO teams (id, account_id, kind, parent_id, name, tag, world, motto, about, color1, color2, icon, recruiting, wins, losses, draws, created, updated)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      .bind(id, account, f.kind, f.parent, f.name, f.tag, f.world || String(captain?.world ?? ""), f.motto, f.about, f.color1, f.color2, f.icon, f.recruiting, f.wins, f.losses, f.draws, t, t).run();
+    if (captain)
+      await env.DB.prepare("INSERT INTO team_members (team_id, character_id, position, role, joined) VALUES (?,?, '', 'captain', ?)").bind(id, captain.id, t).run();
+    return json(await teamDetail(env, id, account));
+  }
+
+  const tm = path.match(/^\/teams\/([A-Za-z0-9_-]{6,40})(?:\/members\/(\d+))?$/);
+  if (!tm) throw new HttpError(404, "Not found.");
+  const id = tm[1];
+
+  if (m === "GET" && !tm[2]) return json(await teamDetail(env, id, await optionalAuth(req, env)));
+
+  const account = await auth(req, env);
+  const team = await env.DB.prepare("SELECT * FROM teams WHERE id = ?").bind(id).first<Record<string, unknown>>();
+  if (!team) throw new HttpError(404, "Team not found.");
+  const owner = team.account_id === account;
+
+  if (!tm[2]) {
+    if (!owner) throw new HttpError(403, "Only the team's owner can change it.");
+    if (m === "PUT") {
+      const f = await teamFields(env, account, await body<Record<string, unknown>>(req));
+      if (f.parent === id) throw new HttpError(400, "A team can't sit under itself.");
+      await env.DB.prepare(`UPDATE teams SET kind=?, parent_id=?, name=?, tag=?, world=?, motto=?, about=?, color1=?, color2=?, icon=?, recruiting=?, wins=?, losses=?, draws=?, updated=? WHERE id=?`)
+        .bind(f.kind, f.parent, f.name, f.tag, f.world || String(team.world), f.motto, f.about, f.color1, f.color2, f.icon, f.recruiting, f.wins, f.losses, f.draws, now(), id).run();
+      return json(await teamDetail(env, id, account));
+    }
+    if (m === "DELETE") {
+      await env.DB.batch([
+        env.DB.prepare("UPDATE teams SET parent_id = NULL WHERE parent_id = ?").bind(id),
+        env.DB.prepare("UPDATE posts SET team_id = NULL WHERE team_id = ?").bind(id),
+        env.DB.prepare("DELETE FROM team_members WHERE team_id = ?").bind(id),
+        env.DB.prepare("DELETE FROM teams WHERE id = ?").bind(id),
+      ]);
+      return json({ ok: true });
+    }
+    throw new HttpError(404, "Not found.");
+  }
+
+  // one roster spot
+  const charId = Number(tm[2]);
+  const member = await env.DB.prepare(
+    "SELECT m.*, ch.account_id FROM team_members m JOIN characters ch ON ch.id = m.character_id WHERE m.team_id = ? AND m.character_id = ?")
+    .bind(id, charId).first<Record<string, unknown>>();
+  if (m === "PUT") {
+    if (!owner) throw new HttpError(403, "Only the team's owner can set positions.");
+    if (!member) throw new HttpError(404, "Not on this roster.");
+    const b = await body<{ position?: string; role?: string }>(req);
+    await env.DB.prepare("UPDATE team_members SET position = ?, role = ? WHERE team_id = ? AND character_id = ?")
+      .bind(position(b.position ?? member.position), b.role === "captain" ? "captain" : "member", id, charId).run();
+    return json(await teamDetail(env, id, account));
+  }
+  if (m === "DELETE") {
+    if (!member) throw new HttpError(404, "Not on this roster.");
+    if (!owner && member.account_id !== account) throw new HttpError(403, "You can only take yourself off a roster.");
+    await env.DB.prepare("DELETE FROM team_members WHERE team_id = ? AND character_id = ?").bind(id, charId).run();
+    return json({ ok: true });
+  }
+  if (m === "POST") {
+    // the owner adds one of their own characters (anyone else joins through a post)
+    if (!owner) throw new HttpError(403, "Join a team by answering one of its posts.");
+    const ch = await ownCharacter(env, account, charId);
+    await env.DB.prepare("INSERT OR IGNORE INTO team_members (team_id, character_id, position, role, joined) VALUES (?,?, '', 'member', ?)").bind(id, ch.id, now()).run();
+    return json(await teamDetail(env, id, account));
+  }
+  throw new HttpError(404, "Not found.");
+}
+
+// ---------- moderation ----------
+
+async function adminRoutes(req: Request, env: Env, m: string, path: string, url: URL): Promise<Response> {
+  const admin = await requireAdmin(req, env);
+
+  if (m === "GET" && path === "/admin/reports") {
+    const status = url.searchParams.get("status") === "closed" ? "closed" : "open";
+    const rows = await env.DB.prepare(
+      `SELECT r.*, ch.id AS char_id, ch.name, ch.world, ch.account_id AS target_account, acc.banned, ch.picture, ch.picture_hidden
+       FROM reports r LEFT JOIN characters ch ON ch.name_key = r.name_key LEFT JOIN accounts acc ON acc.id = ch.account_id
+       WHERE r.status = ? ORDER BY r.created DESC LIMIT 200`).bind(status).all<Record<string, unknown>>();
+    const out = [];
+    for (const r of rows.results) {
+      const target = String(r.card_id ?? "");
+      let what = "character", title = "", hidden = false, targetId = "", cardPicture = "", cardIcon = "", cardPictureHidden = false;
+      if (target.startsWith("post:")) {
+        targetId = target.slice(5); what = "post";
+        const p = await env.DB.prepare("SELECT title, hidden FROM posts WHERE id = ?").bind(targetId).first<Record<string, unknown>>();
+        title = String(p?.title ?? "(post is gone)"); hidden = p?.hidden === 1;
+      } else if (target.startsWith("pf:")) {
+        targetId = target.slice(3); what = "pf";
+        const p = await env.DB.prepare("SELECT description, hidden FROM pf WHERE id = ?").bind(Number(targetId)).first<Record<string, unknown>>();
+        title = String(p?.description ?? "(listing has expired)").slice(0, 80); hidden = p?.hidden === 1;
+      } else if (target.startsWith("item:") || target.startsWith("stash:")) {
+        what = target.startsWith("item:") ? "item" : "stash"; targetId = target.slice(what.length + 1);
+        const t = await env.DB.prepare(`SELECT name, hidden FROM ${what === "item" ? "items" : "stashes"} WHERE id = ?`).bind(targetId).first<Record<string, unknown>>();
+        title = String(t?.name ?? `(${what} is gone)`); hidden = t?.hidden === 1;
+      } else if (target.startsWith("team:")) {
+        targetId = target.slice(5); what = "team";
+        const t = await env.DB.prepare("SELECT name, hidden FROM teams WHERE id = ?").bind(targetId).first<Record<string, unknown>>();
+        title = String(t?.name ?? "(team is gone)"); hidden = t?.hidden === 1;
+      } else if (target) {
+        targetId = target; what = "card";
+        const c = await env.DB.prepare("SELECT label, hidden, picture, icon, picture_hidden FROM cards WHERE id = ?").bind(targetId).first<Record<string, unknown>>();
+        title = String(c?.label ?? "(profile is gone)"); hidden = c?.hidden === 1;
+        cardPicture = c?.picture ? `/img/${c.picture}` : ""; cardIcon = c?.icon ? `/img/${c.icon}` : ""; cardPictureHidden = c?.picture_hidden === 1;
+      }
+      const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM reports WHERE name_key = ?").bind(r.name_key).first<{ n: number }>();
+      out.push({
+        id: r.id, reason: r.reason, created: r.created, status: r.status, note: r.note, nameKey: r.name_key,
+        name: r.name ?? "", world: r.world ?? "", account: r.target_account ?? "", banned: r.banned === 1,
+        what, targetId, title, hidden, reportsOnThem: count?.n ?? 0, byAccount: !!r.reporter,
+        charId: r.char_id ?? null, picture: r.picture ? `/img/${r.picture}` : "", pictureHidden: r.picture_hidden === 1,
+        cardPicture, cardIcon, cardPictureHidden,
+      });
+    }
+    return json({ results: out });
+  }
+
+  const rm = path.match(/^\/admin\/reports\/(\d+)$/);
+  if (m === "POST" && rm) {
+    const b = await body<{ status?: string; note?: string }>(req);
+    await env.DB.prepare("UPDATE reports SET status = ?, note = ?, handled_by = ? WHERE id = ?")
+      .bind(b.status === "open" ? "open" : "closed", str(b.note ?? "", 500, "note"), admin, Number(rm[1])).run();
+    return json({ ok: true });
+  }
+
+  if (m === "POST" && path === "/admin/hide") {
+    const b = await body<{ what: string; id: string; hidden: boolean }>(req);
+    if (b.what === "pf") {
+      await env.DB.prepare("UPDATE pf SET hidden = ? WHERE id = ?").bind(b.hidden ? 1 : 0, Number(b.id)).run();
+      return json({ ok: true });
+    }
+    if (b.what === "cardpicture") {
+      await env.DB.prepare("UPDATE cards SET picture_hidden = ?, v_c = v_c + 1 WHERE id = ?").bind(b.hidden ? 1 : 0, String(b.id)).run();
+      return json({ ok: true });
+    }
+    if (b.what === "picture") {
+      await env.DB.prepare("UPDATE characters SET picture_hidden = ?, v_status = v_status + 1 WHERE id = ?").bind(b.hidden ? 1 : 0, Number(b.id)).run();
+      return json({ ok: true });
+    }
+    const table = b.what === "card" ? "cards" : b.what === "post" ? "posts" : b.what === "team" ? "teams" : b.what === "pet" ? "pets" : b.what === "item" ? "items" : b.what === "stash" ? "stashes" : null;
+    if (!table) throw new HttpError(400, "Hide what?");
+    await env.DB.prepare(`UPDATE ${table} SET hidden = ? WHERE id = ?`).bind(b.hidden ? 1 : 0, String(b.id)).run();
+    if (table === "cards") await env.DB.prepare("UPDATE cards SET v_c = v_c + 1, v_a = v_a + 1, v_m = v_m + 1 WHERE id = ?").bind(String(b.id)).run();
+    return json({ ok: true });
+  }
+
+  if (m === "POST" && path === "/admin/ban") {
+    const b = await body<{ account: string; banned: boolean }>(req);
+    if (b.account === admin) throw new HttpError(400, "You can't suspend yourself.");
+    if (await isAdmin(env, String(b.account))) throw new HttpError(400, "That's a moderator account.");
+    await env.DB.prepare("UPDATE accounts SET banned = ? WHERE id = ?").bind(b.banned ? 1 : 0, String(b.account)).run();
+    if (b.banned) await env.DB.prepare("DELETE FROM tokens WHERE account_id = ?").bind(String(b.account)).run();
+    return json({ ok: true });
+  }
+
+  throw new HttpError(404, "Not found.");
+}
+
+// ---------- RP Map ----------
+const MAP_STALE_MS = 4 * 60 * 1000;   // the plugin re-sends every minute; four missed and you're off the map
+
+async function mapRoutes(req: Request, env: Env, m: string, path: string, url: URL): Promise<Response> {
+  // where I am (sent every minute while sharing)
+  if (m === "POST" && path === "/map") {
+    const account = await auth(req, env);
+    await limit(env, `map:${account}`, 400, HOUR, "Slow down a little.");
+    const b = await body<{ characterId?: unknown; world?: unknown; territory?: unknown; map?: unknown; zone?: unknown; ward?: unknown; plot?: unknown; x?: unknown; z?: unknown }>(req);
+    const cid = Math.floor(Number(b.characterId));
+    if (!Number.isFinite(cid) || cid <= 0) throw new HttpError(400, "Which character?");
+    const c = await ownCharacter(env, account, cid);
+    // hidden characters stay off the map; Out of Character people show grey
+    if (c.listed !== 1) {
+      await env.DB.prepare("DELETE FROM rpmap WHERE character_id = ?").bind(c.id).run();
+      return json({ ok: true, shown: false });
+    }
+    const world = String(b.world ?? "").trim().slice(0, 20);
+    const dc = dcOfWorld(world);
+    if (!dc) throw new HttpError(400, "Unknown world.");
+    const int = (v: unknown, lo: number, hi: number) => Math.max(lo, Math.min(hi, Math.floor(Number(v) || 0)));
+    const num = (v: unknown) => (v === null || v === undefined || !Number.isFinite(Number(v)) ? null : Math.round(Number(v) * 10) / 10);
+    await env.DB.prepare(
+      `INSERT INTO rpmap (character_id, world, dc, territory, map, zone, ward, plot, x, z, updated) VALUES (?,?,?,?,?,?,?,?,?,?,?)
+       ON CONFLICT(character_id) DO UPDATE SET world=excluded.world, dc=excluded.dc, territory=excluded.territory, map=excluded.map,
+         zone=excluded.zone, ward=excluded.ward, plot=excluded.plot, x=excluded.x, z=excluded.z, updated=excluded.updated`)
+      .bind(c.id, world, dc, int(b.territory, 0, 100000), int(b.map, 0, 100000), String(b.zone ?? "").trim().slice(0, 60) || "Somewhere",
+        int(b.ward, 0, 60), int(b.plot, 0, 99), num(b.x), num(b.z), now()).run();
+    return json({ ok: true, shown: true });
+  }
+
+  // stop showing me
+  const dm = path.match(/^\/map\/(\d+)$/);
+  if (m === "DELETE" && dm) {
+    const account = await auth(req, env);
+    const c = await ownCharacter(env, account, Number(dm[1]));
+    await env.DB.prepare("DELETE FROM rpmap WHERE character_id = ?").bind(c.id).run();
+    return json({ ok: true });
+  }
+
+  // Scan: who's sharing on one map (a zone on a world), or across a data centre for the overview.
+  // Their exact spots go only to signed-in Commsphere players; signed out you just see who's where.
+  if (m === "GET" && path === "/map") {
+    throttle(`map:${req.headers.get("cf-connecting-ip") ?? ""}`, 60, 60_000);
+    const dc = (url.searchParams.get("dc") ?? "").trim().slice(0, 20);
+    const world = (url.searchParams.get("world") ?? "").trim().slice(0, 20);
+    const territory = Math.floor(Number(url.searchParams.get("territory") ?? 0)) || 0;
+    const viewer = await optionalAuth(req, env);
+    const where = ["r.updated > ?"];
+    const args: unknown[] = [now() - MAP_STALE_MS];
+    if (dc) { where.push("r.dc = ?"); args.push(dc); }
+    if (world) { where.push("lower(r.world) = lower(?)"); args.push(world); }
+    if (territory > 0) { where.push("r.territory = ?"); args.push(territory); }
+    const rows = await env.DB.prepare(
+      `SELECT r.*, ch.name, ch.world AS home, ch.face, ch.currently, ch.ic, ch.lfrp,
+              json_extract(cd.data_c, '$.first') AS first, json_extract(cd.data_c, '$.last') AS last,
+              json_extract(cd.data_c, '$.nameColor') AS color, json_extract(cd.data_m, '$.adult') AS adult
+       FROM rpmap r JOIN characters ch ON ch.id = r.character_id AND ch.listed = 1
+       JOIN accounts acc ON acc.id = ch.account_id AND acc.banned = 0
+       LEFT JOIN cards cd ON cd.id = ch.active_card AND cd.hidden = 0
+       WHERE ${where.join(" AND ")}
+       ORDER BY r.updated DESC LIMIT 500`)
+      .bind(...args).all<Record<string, unknown>>();
+    const people = rows.results.map((r) => ({
+      name: r.name, homeWorld: r.home, world: r.world, dc: r.dc, territory: r.territory, map: r.map, zone: r.zone,
+      ward: r.ward, plot: r.plot, face: r.face ?? "", currently: String(r.currently ?? "").slice(0, 120),
+      display: `${r.first ?? ""} ${r.last ?? ""}`.trim() || r.name, color: r.color ?? "",
+      ic: r.ic === 1, lfrp: r.lfrp === 1, adult: r.adult === 1 || r.adult === true,
+      x: viewer ? r.x : null, z: viewer ? r.z : null, updated: r.updated,
+    }));
+    // board events happening around now that are pinned to a spot on this map
+    let events: Record<string, unknown>[] = [];
+    if (territory > 0 && world) {
+      try {
+        const ev = await env.DB.prepare(
+          `SELECT p.id, p.title, p.location, p.starts, p.pin, p.mature, ch.name AS host FROM posts p JOIN characters ch ON ch.id = p.character_id
+           WHERE p.kind = 'event' AND p.hidden = 0 AND p.pin <> '' AND lower(p.world) = lower(?) AND p.expires > ?
+             AND p.starts BETWEEN ? AND ? AND json_extract(p.pin, '$.territory') = ? LIMIT 20`)
+          .bind(world, now(), now() - 4 * HOUR, now() + HOUR, territory).all<Record<string, unknown>>();
+        events = ev.results.map((e) => {
+          const pin = JSON.parse(String(e.pin));
+          return { id: e.id, title: e.title, location: e.location, starts: e.starts, host: e.host, mature: e.mature === 1, map: pin.map, ward: pin.ward, x: viewer ? pin.x : null, z: viewer ? pin.z : null };
+        });
+      } catch { events = []; }
+    }
+    return json({ people, spots: !!viewer, events });
+  }
+  throw new HttpError(404, "Unknown endpoint.");
+}
+
+export default {
+  // every 2 minutes (wrangler.toml [triggers]): refresh the Party Finder feed from xivpf.com
+  async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    await ensureColumns(env);
+    ctx.waitUntil(runPull(env));
+    ctx.waitUntil(env.DB.prepare("DELETE FROM rpmap WHERE updated < ?").bind(now() - MAP_STALE_MS).run());
+    ctx.waitUntil(expireTrades(env));
+  },
+
+  async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    try {
+      await ensureColumns(env);
+      return await route(req, env, ctx);
+    } catch (e) {
+      if (e instanceof HttpError) return json({ error: e.message }, e.status);
+      console.error(e);
+      return json({ error: "Server error." }, 500);
+    }
+  },
+};

@@ -1,0 +1,210 @@
+COMMSPHERE RP NETWORK - SETUP (phase 1, Blitzball window)
+=======================================
+
+Two parts:
+  server\   the free Cloudflare server that stores profiles (you set this up once)
+  plugin\   the Dalamud plugin players install
+
+--------------------------------------------------
+PART 1: PUT THE SERVER ONLINE (one time, ~10 minutes)
+--------------------------------------------------
+1. Install Node.js (the "LTS" version) from https://nodejs.org
+2. Open the "server" folder in File Explorer, click the address bar, type  cmd  and press Enter.
+   A terminal opens in that folder. Run each line below, one at a time:
+
+     npm install
+     npx wrangler login
+         (a browser opens: sign up for a free Cloudflare account / log in, then click Allow)
+
+     npx wrangler d1 create commsphere
+         (it prints a block containing  database_id = "xxxxxxxx-...")
+         Open wrangler.toml in Notepad and replace PASTE-YOUR-DATABASE-ID-HERE with that id. Save.
+
+     npx wrangler d1 execute commsphere --remote --file=schema.sql
+     npx wrangler deploy
+         (first time only: it asks you to pick a workers.dev subdomain - any name is fine)
+
+3. Deploy prints your server address, like:
+     https://commsphere.YOURNAME.workers.dev
+   Open that address + /health in a browser. You should see {"ok":true,...}
+
+To update the server later: run  npx wrangler deploy  again in the same folder.
+
+--------------------------------------------------
+PART 2: BUILD AND LOAD THE PLUGIN
+--------------------------------------------------
+1. Double-click build.bat (next to this file).
+2. In game: /xlsettings > Experimental > Dev Plugin Locations, add:
+     D:\FFXIV Images\HP Meter\Commsphere\plugin\Commsphere\bin\Release\Commsphere.dll
+   Save, then enable "Commsphere RP Network" in /xlplugins > Dev Tools.
+
+--------------------------------------------------
+PART 3: FIRST USE IN GAME
+--------------------------------------------------
+1. /commsphere  (or /sphere). Closed it? /commsphere, the crest on the toolbar, or Open in /xlplugins.
+2. Settings > Server: paste your server address, press Save address.
+3. Characters > + Link this character: press "1. Get my code". Copy the BLITZ-XXXXXX code.
+4. Press "Open Lodestone profile settings", paste the code anywhere in your
+   Character Profile text and save. (If the button lands on the wrong page:
+   Lodestone > your character > Edit Profile.)
+5. Back in game press Verify. If it can't see the code yet, wait a minute and press it again.
+   You can delete the code from your Lodestone afterwards.
+6. profiles > + New card. Fill it in on the Edit screen, press Save & close, then W (Wear).
+7. Broadcast: click Status to go In Character, write a Now Playing line, press Update broadcast.
+   /sphere on  and  /sphere off  switch quickly; so does the light on the toolbar.
+8. Target someone who also uses Commsphere: their On Target strip appears.
+   Move it (and the toolbar) with the X / Y boxes in Settings.
+   Right-click a player > Open profile shows their full card under Recently Seen.
+
+To link an alt: log in to the alt and do steps 3-5 again. It joins the same account,
+and every card you've made can be worn by any of your characters.
+
+--------------------------------------------------
+NOTES
+--------------------------------------------------
+- Free Cloudflare limits: 100,000 requests a day. Profiles are looked up only when you
+  target someone (then cached for 2 minutes), so this covers a lot of players.
+- Nobody else can edit your cards. Only a hash of your sign-in token is stored.
+- Settings > "Delete my Commsphere account" removes everything for good.
+- Your portrait is your Lodestone picture. It updates after you log out; then
+  Characters > Refresh portrait.
+- Notes, Relationships, Ignore, Flag mature and Recently Seen stay on this PC only.
+- Server-wide limits stop spam: posts, reports, new cards, teams and sign-ups each have
+  a daily or hourly cap per player.
+- Not in yet: image uploads, avatars in Blitz HUD party badges, images inside About
+  pages, companions, NPC speech, RP names on nameplates and in chat.
+
+UPDATING AN EXISTING SERVER (if you already deployed an earlier version)
+  If you never deployed before, skip this whole section.
+  Skip any ALTER line whose column you already have (it just says "duplicate column").
+  The posts lines only matter if you deployed the version with the LFRP Board.
+  In the server folder run:
+    npx wrangler d1 execute commsphere --remote --command="ALTER TABLE characters ADD COLUMN portrait TEXT NOT NULL DEFAULT ''"
+    npx wrangler d1 execute commsphere --remote --command="ALTER TABLE characters ADD COLUMN face TEXT NOT NULL DEFAULT ''"
+    npx wrangler d1 execute commsphere --remote --command="ALTER TABLE characters ADD COLUMN listed INTEGER NOT NULL DEFAULT 1"
+    npx wrangler d1 execute commsphere --remote --command="ALTER TABLE accounts ADD COLUMN banned INTEGER NOT NULL DEFAULT 0"
+    npx wrangler d1 execute commsphere --remote --command="ALTER TABLE cards ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0"
+    npx wrangler d1 execute commsphere --remote --command="ALTER TABLE reports ADD COLUMN status TEXT NOT NULL DEFAULT 'open'"
+    npx wrangler d1 execute commsphere --remote --command="ALTER TABLE reports ADD COLUMN handled_by TEXT"
+    npx wrangler d1 execute commsphere --remote --command="ALTER TABLE reports ADD COLUMN note TEXT NOT NULL DEFAULT ''"
+    npx wrangler d1 execute commsphere --remote --command="ALTER TABLE posts ADD COLUMN team_id TEXT"
+    npx wrangler d1 execute commsphere --remote --command="ALTER TABLE posts ADD COLUMN mature INTEGER NOT NULL DEFAULT 0"
+    npx wrangler d1 execute commsphere --remote --command="ALTER TABLE posts ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0"
+    npx wrangler d1 execute commsphere --remote --command="ALTER TABLE posts ADD COLUMN starts INTEGER"
+    npx wrangler d1 execute commsphere --remote --file=schema.sql
+    npx wrangler deploy
+
+
+ON AIR AND THE RP TAG
+  In Character follows the game's Role-playing status, like TRP3's IC/OOC:
+    - Going In Character (toolbar light, Broadcast > Status, /sphere on, right-click yourself) runs /roleplaying on.
+    - Going Out of Character runs /roleplaying off.
+    - Turning Role-playing on or off in game (or with /roleplaying) changes In Character to match.
+    - Other statuses (AFK, Busy...) leave In Character as it is.
+  Turn this off in Settings > Menus & chat > Follow the RP tag.
+
+DIRECTORY
+  The Directory page lists everyone on your server who is wearing a card, In Character first.
+  Search by name, filter by world, or show In Character only. Hide a character from it in
+  Characters > Hide from Directory (people who target you still see your card).
+
+LFRP BOARD (Directory > LFRP Board)
+  Recruiting, Looking for, Advert and Event posts, in sections: Free Company
+  (with FC > Blitzball team for drafting players), Linkshell, Venue, Story / campaign,
+  RP partners, Other. Up to 6 live posts per account; each stays up 1-30 days and can be
+  bumped every 12 hours. The posts table is created by the schema.sql line above.
+
+FREE COMPANIES (Directory > Free Companies)
+  Each FC gets a page: emblem (FC colours + a game icon), <TAG>, motto, About and a
+  roster. From your FC's page, "+ Blitzball team" adds a team under it; the list shows
+  each FC with its Blitzball teams nested underneath. Teams have Blitzball positions
+  (LF RF MF LD RD GK, Sub, Coach) and a W-L-D record.
+  Recruit on the board: pick your FC or one of its teams on a Recruiting post. People
+  press "I'm interested", you see them under Interested, and Draft puts them on the
+  roster at the position you pick.
+  Click a roster row to set positions or captain (owner), or to leave (yourself).
+
+MODERATION
+  Moderators are set by Lodestone character ID. In the server folder run:
+    npx wrangler secret put ADMINS
+  and paste your Lodestone ID (the number in your Lodestone page address). Several
+  moderators: separate the IDs with commas. Then /commsphere shows a Moderation page with
+  every report: hide the card, post or team, suspend the account (it can't re-link its
+  characters while suspended), add a note, close the report.
+
+FIRST RUN
+  The first time the window opens it shows the house rules, with a button to hide your
+  characters from the Directory.
+
+EVENTS
+  Event posts on the board take a date and start time (in your local time or server
+  time). Everyone sees it in their own time zone, plus ST and "in 3 days". People press
+  "I'm going", and you see who under Going. Event posts stay up until 6 hours after
+  they start, even if the days you picked run out first.
+
+NEARBY SIGNALS (Directory > Nearby)
+  Commsphere players within 60 yalms, closest first, with their In Character light. It only
+  asks the server while that tab is open (every 20 seconds), so it costs nothing otherwise.
+
+FCS AND TEAMS ON CARDS
+  Under someone's profile, "Plays for" lists their FCs and teams, with positions.
+  Click one to open its page.
+
+SCREENSHOT PORTRAITS (so mods show)
+  The Lodestone portrait never shows mods. Characters > Use a screenshot lets players pick a
+  screenshot (GPose works great), crop it and upload it; everyone then sees that picture.
+  Pictures are stored in Cloudflare R2 (free up to 10 GB; Cloudflare asks for a card on file
+  to switch R2 on, but you aren't charged under the free limits).
+  One-time setup, in the server folder:
+    1. Cloudflare dashboard > R2 > turn it on (add the card if asked).
+    2. npx wrangler r2 bucket create commsphere-images
+    3. npx wrangler d1 execute commsphere --remote --command="ALTER TABLE characters ADD COLUMN picture TEXT NOT NULL DEFAULT ''"
+       npx wrangler d1 execute commsphere --remote --command="ALTER TABLE characters ADD COLUMN picture_hidden INTEGER NOT NULL DEFAULT 0"
+    4. npx wrangler deploy
+  (wrangler.toml already has the [[r2_buckets]] lines.)
+  Moderators get a Hide picture button on reports about a character with an uploaded picture.
+
+PARTY FINDER ON THE LFRP BOARD
+  RP-looking Party Finder listings show on the LFRP board under "In Party Finder now", tagged
+  from their text (venue, FC, event, 18+...). They come from Commsphere players: when anyone's
+  game shows them Party Finder listings while they browse it as usual, the RP ones are shared
+  with the server. Nothing asks Square Enix's servers for anything extra.
+  Turn sharing off in Settings > Menus & chat > Share PF listings. Hide the PF rows with the
+  Party Finder diamond under the board.
+  Server update: npx wrangler d1 execute commsphere --remote --file=schema.sql   then   npx wrangler deploy
+
+CARD PICTURES AND THE NEW CARD EDITOR
+  Each profile can have its own picture (a disguise card can look different); without one
+  it uses your character's picture. Server update, in the server folder:
+    npx wrangler d1 execute commsphere --remote --command="ALTER TABLE cards ADD COLUMN picture TEXT NOT NULL DEFAULT ''"
+    npx wrangler d1 execute commsphere --remote --command="ALTER TABLE cards ADD COLUMN picture_hidden INTEGER NOT NULL DEFAULT 0"
+    npx wrangler deploy
+  The card editor is laid out like TRP3's: Names and titles (with the card icon), Basic
+  information in two columns, Stat rows and Personality bars, and the Picture down the side.
+  Icons are picked from a searchable grid (items, skills, emotes, mounts, minions, jobs).
+
+YOUR OWN CARD ICONS, AND EDITING PICTURES
+  A card's icon can be an image of your own: in the card editor, click "Upload my own" under
+  the icon (or "Upload my own..." in the icon picker), pick any picture, crop a square. It's
+  shrunk to 128 x 128. Picking a game icon again switches back. Moderators hide a card's
+  uploaded picture and icon together ("Hide card images").
+  "Edit picture" / "Edit" reopens the screenshot you used last time with the same crop, so you
+  can move or zoom it. Commsphere remembers which file that was on this PC only; if the file
+  has moved or was uploaded from another PC, pick it again.
+  Server update, in the server folder:
+    npx wrangler d1 execute commsphere --remote --command="ALTER TABLE cards ADD COLUMN icon TEXT NOT NULL DEFAULT ''"
+    npx wrangler deploy
+
+PET PROFILES
+  Pets (in the menu) gives your chocobo companion, minions and mounts profiles of their own,
+  per character: a name, a line under it, About, info rows. Others see them in your profile's
+  Pets section, on your target card while that minion or mount is out ("WITH ..."), and when
+  they target your chocobo. Server update, in the server folder:
+    npx wrangler d1 execute commsphere --remote --file=schema.sql
+    npx wrangler deploy
+
+PARTY FINDER, AUTOMATICALLY
+  The server reads the no-duty Party Finder listings from xivpf.com every 5 minutes (wrangler.toml
+  [triggers]) and keeps the RP / social ones on the LFRP board. Nobody has to open Party Finder.
+  Listings shared from players' games still count too; the same listing only shows once.
+  Server update: npx wrangler deploy

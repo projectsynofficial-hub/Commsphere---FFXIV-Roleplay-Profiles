@@ -1,0 +1,17 @@
+# Copy this file to wrangler.toml and fill in your own database id (see SETUP.txt).
+name = "commsphere"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "commsphere"
+database_id = "PASTE-YOUR-DATABASE-ID-HERE"
+
+[[r2_buckets]]
+binding = "IMAGES"
+bucket_name = "commsphere-images"
+
+# every 2 minutes: refresh the LFRP board's Party Finder feed
+[triggers]
+crons = ["*/2 * * * *"]

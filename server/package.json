@@ -1,0 +1,17 @@
+{
+  "name": "commsphere-server",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Commsphere RP Network API (Cloudflare Worker + D1)",
+  "scripts": {
+    "deploy": "wrangler deploy",
+    "dev": "wrangler dev",
+    "db:init": "wrangler d1 execute commsphere --remote --file=schema.sql",
+    "check": "tsc -p ."
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20251201.0",
+    "typescript": "^5.6.0",
+    "wrangler": "^4.0.0"
+  }
+}

@@ -1,0 +1,205 @@
+/** Shared helpers for the Commsphere server. */
+export interface Env {
+  DB: D1Database;
+  /** Set to "1" only in .dev.vars for local testing: skips the Lodestone fetch. */
+  DEV_SKIP_LODESTONE?: string;
+  /** Lodestone IDs of moderators, comma separated. Set with: npx wrangler secret put ADMINS */
+  ADMINS?: string;
+  /** Uploaded portraits (Cloudflare R2). Optional: without it, uploads are switched off. */
+  IMAGES?: R2Bucket;
+}
+
+
+export const LODESTONE = "https://na.finalfantasyxiv.com/lodestone/character";
+export const CODE_TTL_MS = 30 * 60 * 1000;
+export const MAX_CARDS = 20;
+export const MAX_PETS = 30;
+export const PET_KINDS = ["chocobo", "minion", "mount"];
+export const MAX_CHARACTERS = 40;
+export const MAX_SECTION_BYTES = 48 * 1024;
+export const MAX_BATCH = 48;
+
+// ---------- helpers ----------
+
+export class HttpError extends Error {
+  constructor(public status: number, message: string) { super(message); }
+}
+
+export const json = (data: unknown, status = 200) =>
+  new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "access-control-allow-origin": "*",
+      "access-control-allow-headers": "authorization, content-type",
+      "access-control-allow-methods": "GET, POST, PUT, DELETE, OPTIONS",
+    },
+  });
+
+export const now = () => Date.now();
+
+export function randomToken(bytes = 32): string {
+  const b = crypto.getRandomValues(new Uint8Array(bytes));
+  return btoa(String.fromCharCode(...b)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+export function randomCode(): string {
+  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const b = crypto.getRandomValues(new Uint8Array(6));
+  return "BLITZ-" + Array.from(b, (x) => alphabet[x % alphabet.length]).join("");
+}
+
+export async function sha256(text: string): Promise<string> {
+  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(d)].map((x) => x.toString(16).padStart(2, "0")).join("");
+}
+
+export const nameKey = (name: string, world: string) =>
+  `${name.trim().toLowerCase()}@${world.trim().toLowerCase()}`;
+
+export async function body<T>(req: Request): Promise<T> {
+  try { return (await req.json()) as T; }
+  catch { throw new HttpError(400, "Body must be JSON."); }
+}
+
+export function str(v: unknown, max: number, field: string): string {
+  if (v === undefined || v === null) return "";
+  if (typeof v !== "string") throw new HttpError(400, `${field} must be text.`);
+  if (v.length > max) throw new HttpError(400, `${field} is too long (max ${max}).`);
+  return v;
+}
+
+export function validName(name: string, world: string) {
+  if (!/^[A-Za-z'\-]{2,15} [A-Za-z'\-]{2,15}$/.test(name)) throw new HttpError(400, "Character name looks wrong.");
+  if (!/^[A-Za-z]{3,20}$/.test(world)) throw new HttpError(400, "World name looks wrong.");
+}
+
+export function section(v: unknown, field: string): string {
+  const s = JSON.stringify(v ?? {});
+  if (new TextEncoder().encode(s).length > MAX_SECTION_BYTES) throw new HttpError(400, `${field} is too large.`);
+  return s;
+}
+
+// Simple per-isolate throttle for the Lodestone endpoints.
+export const hits = new Map<string, number[]>();
+export function throttle(key: string, limit: number, windowMs: number) {
+  const t = now();
+  const list = (hits.get(key) ?? []).filter((x) => t - x < windowMs);
+  if (list.length >= limit) throw new HttpError(429, "Slow down a little and try again in a minute.");
+  list.push(t);
+  hits.set(key, list);
+}
+
+export async function auth(req: Request, env: Env): Promise<string> {
+  const h = req.headers.get("authorization") ?? "";
+  const token = h.startsWith("Bearer ") ? h.slice(7) : "";
+  if (!token) throw new HttpError(401, "Not signed in.");
+  const row = await env.DB.prepare("SELECT t.account_id, a.banned FROM tokens t JOIN accounts a ON a.id = t.account_id WHERE t.hash = ?")
+    .bind(await sha256(token)).first<{ account_id: string; banned: number }>();
+  if (!row) throw new HttpError(401, "Sign-in expired. Link your character again.");
+  if (row.banned) throw new HttpError(403, "This Commsphere account is suspended.");
+  return row.account_id;
+}
+
+export async function isAdmin(env: Env, account: string): Promise<boolean> {
+  const ids = (env.ADMINS ?? "").split(",").map((x) => x.trim()).filter((x) => /^\d+$/.test(x));
+  if (ids.length === 0) return false;
+  const r = await env.DB.prepare(`SELECT 1 AS ok FROM characters WHERE account_id = ? AND lodestone_id IN (${ids.map(() => "?").join(",")}) LIMIT 1`)
+    .bind(account, ...ids).first<{ ok: number }>();
+  return !!r;
+}
+
+export async function requireAdmin(req: Request, env: Env): Promise<string> {
+  const account = await auth(req, env);
+  if (!(await isAdmin(env, account))) throw new HttpError(403, "Moderators only.");
+  return account;
+}
+
+// Write limits kept in the database, so they hold across every copy of the server.
+export async function limit(env: Env, key: string, max: number, windowMs: number, message = "That's a lot at once. Try again later.") {
+  const t = now();
+  const w = Math.floor(t / windowMs);
+  const r = await env.DB.prepare("INSERT INTO limits (key, n, expires) VALUES (?, 1, ?) ON CONFLICT(key) DO UPDATE SET n = n + 1 RETURNING n")
+    .bind(`${key}:${w}`, (w + 1) * windowMs).first<{ n: number }>();
+  if (Math.random() < 0.02) await env.DB.prepare("DELETE FROM limits WHERE expires < ?").bind(t).run();
+  if ((r?.n ?? 0) > max) throw new HttpError(429, message);
+}
+
+export const HOUR = 60 * 60 * 1000;
+export const MAX_PICTURE = 1_000_000;
+export const MAX_ICON = 200_000;
+
+export function sniffImage(b: Uint8Array): { ext: string; mime: string } | null {
+  if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return { ext: "jpg", mime: "image/jpeg" };
+  if (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return { ext: "png", mime: "image/png" };
+  if (b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50)
+    return { ext: "webp", mime: "image/webp" };
+  return null;
+}
+
+export async function ownCharacter(env: Env, account: string, id: number) {
+  const c = await env.DB.prepare("SELECT * FROM characters WHERE id = ? AND account_id = ?")
+    .bind(id, account).first<Record<string, unknown>>();
+  if (!c) throw new HttpError(404, "Character not found on your account.");
+  return c;
+}
+
+
+export async function optionalAuth(req: Request, env: Env): Promise<string | null> {
+  if (!req.headers.get("authorization")) return null;
+  try { return await auth(req, env); } catch { return null; }
+}
+
+// ---------- auras: conditions on a character (Injured, Drunk, Soaked...) ----------
+export const MAX_AURAS = 8;
+export type Aura = { name: string; icon: number; color: string; until: number; note: string };
+
+/** Keep an aura list tidy: known fields, sizes, at most 8, the expired ones gone. */
+export function cleanAuras(v: unknown): Aura[] {
+  const t = Date.now();
+  const list = Array.isArray(v) ? v : [];
+  const out: Aura[] = [];
+  for (const raw of list.slice(0, 20)) {
+    if (!raw || typeof raw !== "object") continue;
+    const a = raw as Record<string, unknown>;
+    const name = typeof a.name === "string" ? a.name.trim().slice(0, 32) : "";
+    if (!name) continue;
+    const until = Math.floor(Number(a.until) || 0);
+    if (until && until < t) continue;
+    out.push({
+      name,
+      icon: Math.max(0, Math.min(999999, Math.floor(Number(a.icon) || 0))),
+      color: typeof a.color === "string" && /^[0-9a-fA-F]{6}$/.test(a.color) ? a.color : "",
+      until: until && until > t + 30 * 24 * 3600 * 1000 ? 0 : until,
+      note: typeof a.note === "string" ? a.note.slice(0, 160) : "",
+    });
+    if (out.length >= MAX_AURAS) break;
+  }
+  return out;
+}
+
+export function liveAuras(stored: unknown): Aura[] {
+  try { return cleanAuras(JSON.parse(String(stored ?? "[]"))); } catch { return []; }
+}
+
+// ---------- columns added after a server was first set up ----------
+// schema.sql makes new tables, but can't add columns to tables that already exist. Each server copy
+// adds any that are missing the first time it starts (an "already there" error just means it's done).
+const LATE_COLUMNS = [
+  "ALTER TABLE characters ADD COLUMN lfrp INTEGER NOT NULL DEFAULT 0",
+  "ALTER TABLE characters ADD COLUMN auras TEXT NOT NULL DEFAULT '[]'",
+  "ALTER TABLE posts ADD COLUMN pin TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE inventory ADD COLUMN shown INTEGER NOT NULL DEFAULT 0",
+  "ALTER TABLE trades ADD COLUMN deliver_at INTEGER NOT NULL DEFAULT 0",
+  "ALTER TABLE inventory ADD COLUMN slot TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE characters ADD COLUMN open_bag INTEGER NOT NULL DEFAULT 0",
+];
+let schemaChecked = false;
+export async function ensureColumns(env: Env) {
+  if (schemaChecked) return;
+  schemaChecked = true;
+  for (const sql of LATE_COLUMNS) {
+    try { await env.DB.prepare(sql).run(); }
+    catch { /* already there, or the table doesn't exist yet (run schema.sql) */ }
+  }
+}

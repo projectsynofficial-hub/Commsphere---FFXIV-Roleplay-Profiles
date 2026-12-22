@@ -1,0 +1,13 @@
+{
+  "Author": "SYN.exe",
+  "Name": "Commsphere - FFXIV Roleplay Profiles",
+  "Punchline": "Roleplay profiles for FFXIV, TRP3-style, styled after Final Fantasy X.",
+  "Description": "Commsphere is a roleplay profile plugin for FFXIV, inspired by Total RP 3 and styled after Final Fantasy X's menus. Write your character's profile (about, personality, preferences, pets), mark yourself In Character, and see other players' profiles on your target, over their heads and in chat.\n\nAlso includes: an FFX-style party menu, a full-screen character page with Equipment and Inventory, items, letters and quests you make yourself, gifts and trades, stashes in the world, scenes with shared dice, an RP map that shows who's RPing nearby, a Looking for RP board, teams and events.\n\nProfiles, positions shared on the RP map and posts are stored on the shared Commsphere server. You choose what to share; map sharing can be turned off in Config.\n\nUnofficial fan project by SYN.exe. Not affiliated with Total RP 3. Final Fantasy X and Final Fantasy XIV belong to Square Enix. Not affiliated with or endorsed by them.",
+  "Tags": [
+    "rp",
+    "roleplay",
+    "profile",
+    "blitzball",
+    "ffx"
+  ]
+}
