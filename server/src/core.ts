@@ -215,6 +215,9 @@ const LATE_COLUMNS = [
   "ALTER TABLE teams ADD COLUMN page TEXT NOT NULL DEFAULT '{}'",
   "ALTER TABLE team_members ADD COLUMN rank INTEGER NOT NULL DEFAULT 0",
   "ALTER TABLE team_members ADD COLUMN title TEXT NOT NULL DEFAULT ''",
+  // things with a few uses in them, or a wait between uses
+  "ALTER TABLE inventory ADD COLUMN spent INTEGER NOT NULL DEFAULT 0",
+  "ALTER TABLE inventory ADD COLUMN used_at INTEGER NOT NULL DEFAULT 0",
   // so the directory and Tonight stay quick with a lot of people in them
   "CREATE INDEX IF NOT EXISTS characters_lfrp ON characters(seen) WHERE lfrp = 1",
   "CREATE INDEX IF NOT EXISTS characters_seen ON characters(listed, seen)",
@@ -241,6 +244,7 @@ const LATE_TABLES = [
   "CREATE INDEX IF NOT EXISTS matches_home ON matches(home_team, starts)",
   "CREATE INDEX IF NOT EXISTS matches_away ON matches(away_team, starts)",
   "CREATE INDEX IF NOT EXISTS matches_when ON matches(status, starts)",
+  "CREATE TABLE IF NOT EXISTS claims ( character_id INTEGER NOT NULL, item_id TEXT NOT NULL, rule TEXT NOT NULL, created INTEGER NOT NULL, PRIMARY KEY (character_id, item_id, rule) )",
 ];
 let schemaReady: Promise<void> | null = null;
 export function ensureColumns(env: Env): Promise<void> {

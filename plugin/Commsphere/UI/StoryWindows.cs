@@ -15,6 +15,7 @@ namespace Commsphere.UI;
 public sealed class DocumentWindow : Window
 {
     private WsItem? doc;
+    private bool live;            // read from your bag, not a preview: its links do things
     private int page;
     private bool leftHeld, rightHeld;
     private int step;
@@ -29,9 +30,11 @@ public sealed class DocumentWindow : Window
         RespectCloseHotkey = true;
     }
 
-    public void Show(WsItem item)
+    public void Show(WsItem item, bool preview = false)
     {
         doc = item;
+        live = !preview;
+        if (live) Cues.Fire(item, null, "opened");
         page = 0;
         IsOpen = true;
         BringToFront();
@@ -113,7 +116,13 @@ public sealed class DocumentWindow : Window
             {
                 ImGui.SetWindowFontScale(Plugin.Config.UiScale * Plugin.Config.ReadingScale / 1.25f);
                 ImGui.PushTextWrapPos(ImGui.GetContentRegionAvail().X);
-                Markup(Workshop.Fill(pages[page]), ink);
+                var d = doc;
+                Markup(Cues.Links(Cues.Shape(pages[page], doc)), ink, name =>
+                {
+                    Sfx.Request(Sfx.Kind.Confirm);
+                    if (live) Cues.Fire(d, null, "link", name);
+                    else Plugin.Session.Note($"This link runs the rules for \"{name}\". Read it from your bag to try them.");
+                });
                 ImGui.PopTextWrapPos();
             }
         }
@@ -165,6 +174,9 @@ public sealed class DialogueWindow : Window
     private bool focused;
     private Action? after;        // a memory sphere: what to do once it's played out
     private bool memory;
+    private WsItem? from;         // the quest the lines belong to
+    private string? rolled;       // a check was just rolled: how it went, shown before going on
+    private Action? onward;
 
     /// <summary>Space goes on to the next line while the talk box has focus (taken from the game so you don't jump).</summary>
     public void TakeKeys(Dalamud.Plugin.Services.IFramework _)
@@ -199,7 +211,10 @@ public sealed class DialogueWindow : Window
         this.quest = progress;
         after = null;
         memory = false;
-        lines = steps[stepIndex].Dialogue;
+        lines = steps[stepIndex].Dialogue.ToList();
+        from = quest;
+        rolled = null;
+        onward = null;
         title = quest.Name;
         line = 0;
         shown = 0;
@@ -216,6 +231,9 @@ public sealed class DialogueWindow : Window
         quest = null;
         after = then;
         memory = true;
+        from = null;
+        rolled = null;
+        onward = null;
         lines = said.Select(l => new DlgLine { Speaker = l.Speaker, Text = l.Text, Icon = l.Icon }).ToList();
         title = name;
         line = 0;
@@ -226,7 +244,7 @@ public sealed class DialogueWindow : Window
         Sfx.Request(Sfx.Kind.OnAir);
     }
 
-    public override void OnClose() { lines = new(); after = null; }
+    public override void OnClose() { lines = new(); after = null; rolled = null; onward = null; }
 
     public override void PreDraw()
     {
@@ -246,7 +264,15 @@ public sealed class DialogueWindow : Window
         S = ImGuiHelpers.GlobalScale;
         if (lines.Count == 0 || line >= lines.Count) { IsOpen = false; return; }
         var ln = lines[line];
-        var text = Workshop.Fill(ln.Text);
+        var text = Said(ln.Text);
+        // a line that's all {if:...} and has nothing to say right now is skipped
+        while (rolled == null && text.Trim() == "" && ln.Text.Trim() != "" && ln.Choices.Count == 0)
+        {
+            if (++line >= lines.Count) { line--; Next(); return; }
+            ln = lines[line];
+            text = Said(ln.Text);
+        }
+        if (rolled != null) { ln = new DlgLine(); text = rolled; }
         var min = ImGui.GetWindowPos();
         var max = min + ImGui.GetWindowSize();
         var dl = ImGui.GetWindowDrawList();
@@ -312,7 +338,8 @@ public sealed class DialogueWindow : Window
         }
 
         // answers, or a little "more" mark
-        var choices = done ? ln.Choices.Where(c => c.Text.Trim() != "").ToList() : new List<DlgChoice>();
+        var choices = done ? ln.Choices.Where(c => from == null ? c.Text.Trim() != "" : Cues.Offered(c, from)).ToList() : new List<DlgChoice>();
+        pick = Math.Clamp(pick, 0, Math.Max(0, choices.Count - 1));
         var advance = false;
         focused = ImGui.IsWindowFocused();
         var spacePressed = spaceTap;
@@ -328,7 +355,7 @@ public sealed class DialogueWindow : Window
                     var (clicked, hov) = Hit($"##choice{i}", p - new Vector2(10 * S, 2 * S), new Vector2(max.X - p.X - 30 * S, 28 * S));
                     if (hov && pick != i) { pick = i; Sfx.Request(Sfx.Kind.Move); }
                     if (pick == i) { GlowBar(p - new Vector2(10 * S, 2 * S), new Vector2(max.X - 40 * S, p.Y + 26 * S)); Cursor(new Vector2(p.X - 44 * S, p.Y + 12 * S)); }
-                    Text(p, Workshop.Fill(choices[i].Text), pick == i ? White : Soft);
+                    Text(p, Said(choices[i].Text) + (Cues.IsDice(choices[i].Dice) ? $"  ({choices[i].Dice}, {choices[i].Need} or more)" : ""), pick == i ? White : Soft);
                     if (clicked) { Choose(choices[i]); return; }
                 }
             }
@@ -352,6 +379,7 @@ public sealed class DialogueWindow : Window
         if (advance)
         {
             if (!done) { shown = full; return; }
+            if (rolled != null) { rolled = null; shown = 0; var go = onward; onward = null; go?.Invoke(); return; }
             Next();
         }
     }
@@ -369,10 +397,31 @@ public sealed class DialogueWindow : Window
         then?.Invoke();
     }
 
+    private string Said(string text) => from == null ? Workshop.Fill(text) : Cues.Shape(text, from);
+
     private void Choose(DlgChoice c)
     {
         Sfx.Request(Sfx.Kind.Confirm);
-        switch (c.Goto)
+        if (Cues.IsDice(c.Dice) && Cues.Roll(c.Dice) is { } got)
+        {
+            var made = got >= c.Need;
+            rolled = $"You rolled {got}. You needed {c.Need}{(made ? ", and made it." : ".")}";
+            shown = 0;
+            onward = () => { if (made) Take(c, c.Goto); else Go(c.Fail); };
+            return;
+        }
+        Take(c, c.Goto);
+    }
+
+    private void Take(DlgChoice c, int to)
+    {
+        if (from != null && quest is { Done: false } q) Cues.Answered(from, q, c);
+        Go(to);
+    }
+
+    private void Go(int to)
+    {
+        switch (to)
         {
             case -1: Next(); break;
             case -2: IsOpen = false; break;
@@ -384,9 +433,7 @@ public sealed class DialogueWindow : Window
                 IsOpen = false;
                 if (quest != null && !quest.Done)
                 {
-                    Workshop.GoToStep(quest, c.Goto);
-                    if (!quest.Done && quest.Quest != null)
-                        Plugin.Chat.Print($"[Commsphere] {quest.Quest.Name}: {Workshop.Fill(quest.Quest.Data.Steps[quest.Step].Title)}");
+                    Workshop.Advance(quest, to);
                 }
                 break;
         }

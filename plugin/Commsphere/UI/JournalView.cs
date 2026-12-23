@@ -60,7 +60,7 @@ public sealed partial class MainWindow
             RightClickMenu(a, b, it.Name, () =>
             [
                 new MenuItem("Talk", () => Plugin.Talk.Play(qq, qq.Quest!, qq.Step)),
-                new MenuItem(qq.Done ? "Play again" : "Start over", () => { qq.Step = 0; qq.Done = false; qq.Cleared.Clear(); Cfg.Save(); }),
+                new MenuItem(qq.Done ? "Play again" : "Start over", () => Workshop.StartOver(qq)),
                 new MenuItem("Abandon", () => Confirm.Ask($"Abandon {qq.Quest!.Name}?", "Your progress is forgotten. You can start it again from the scroll if you still have it.", "Abandon", () => Workshop.Abandon(qq)), Danger: true, Gap: true),
             ]);
             y += rh;
@@ -76,16 +76,11 @@ public sealed partial class MainWindow
         if (!p.Done && cur?.Dialogue.Count > 0) hints.Add(("T", "Talk", () => Plugin.Talk.Play(p, p.Quest, p.Step)));
         if (!p.Done) hints.Add(("D", p.Step + 1 >= p.Quest.Data.Steps.Count ? "Finish" : "Step done", () =>
         {
-            Workshop.GoToStep(p, p.Step + 1);
-            Sfx.Request(Sfx.Kind.Confirm);
-            if (!p.Done && p.Quest.Data.Steps.ElementAtOrDefault(p.Step) is { } next)
-            {
-                Plugin.Chat.Print($"[Commsphere] {p.Quest.Name}: {Workshop.Fill(next.Title)}");
-                if (next.Dialogue.Count > 0) Plugin.Talk.Play(p, p.Quest, p.Step);
-            }
+            Workshop.Advance(p, p.Step + 1);
         }));
         if (!p.Done && p.Step > 0) hints.Add(("B", "Step back", () => { p.Cleared.Remove(p.Step - 1); p.Step--; Cfg.Save(); }));
-        if (p.Done) hints.Add(("R", "Play again", () => { p.Step = 0; p.Done = false; p.Cleared.Clear(); Cfg.Save(); }));
+        if (p.Done) hints.Add(("R", "Play again", () => Workshop.StartOver(p)));
+        if (p.Done && p.Due) hints.Add(("C", "Claim reward", () => Cues.Fire(p.Quest, p, "finished")));
         hints.Add(("A", "Abandon", () => Confirm.Ask($"Abandon {p.Quest.Name}?", "Your progress is forgotten.", "Abandon", () => Workshop.Abandon(p))));
         Hints(pMin, max, hints.ToArray());
     }
@@ -110,6 +105,7 @@ public sealed partial class MainWindow
             {
                 ImGui.SetWindowFontScale(Blitz.Fs * Cfg.ReadingScale / 1.25f);
                 ImGui.PushTextWrapPos(w);
+                if (d.Campaign != "") UText(Aqua, d.Chapter > 0 ? $"{d.Campaign}, Chapter {d.Chapter}" : d.Campaign);
                 if (d.Summary != "") UText(Soft, Workshop.Fill(d.Summary));
                 if (it.Maker != "") ImGui.TextColored(Dim, $"From {it.Maker} @ {it.MakerWorld}");
                 ImGui.Dummy(new Vector2(1, 10 * S));
@@ -132,14 +128,15 @@ public sealed partial class MainWindow
                     if (current)
                     {
                         ImGui.Indent(46 * S);
-                        if (st.Text != "") Markup(Workshop.Fill(st.Text), White);
+                        if (st.Text != "") Markup(Cues.Shape(st.Text, it), White);
+                        if (Workshop.GoalText(st.Goal) is { Length: > 0 } goal) UText(Aqua, goal);
                         if (st.Hint != "") ImGui.TextColored(Teal, "Hint: " + Workshop.Fill(st.Hint));
                         if (st.Dialogue.Count > 0) ImGui.TextColored(Gold, "Press Talk to hear what they have to say.");
                         ImGui.Unindent(46 * S);
                     }
                     ImGui.Dummy(new Vector2(1, 8 * S));
                 }
-                if (p.Done && d.Reward != "") { ImGui.Dummy(new Vector2(1, 6 * S)); ImGui.TextColored(Gold, "Reward: " + Workshop.Fill(d.Reward)); }
+                if (Workshop.RewardText(d) is { Length: > 0 } rw) { ImGui.Dummy(new Vector2(1, 6 * S)); UText(Gold, "Reward: " + Workshop.Fill(rw) + (p.Due ? " (waiting for you)" : "")); }
                 ImGui.PopTextWrapPos();
             }
         }

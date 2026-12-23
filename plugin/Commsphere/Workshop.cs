@@ -43,6 +43,9 @@ public class ItemData
     public string UseVerb { get; set; } = "";
     public string UseText { get; set; } = "";
     public bool Consumable { get; set; }
+    public int Uses { get; set; } = 1;                // used up after this many
+    public int Cooldown { get; set; }                 // minutes to wait between uses
+    public List<Rule> Rules { get; set; } = new();     // when this happens, if that, then these
     public bool Unique { get; set; }
     public string Dice { get; set; } = "";
     public string CraftNote { get; set; } = "";
@@ -55,6 +58,9 @@ public class ItemData
     // quests
     public string Summary { get; set; } = "";
     public string Reward { get; set; } = "";
+    public List<RulePart> Rewards { get; set; } = new();   // handed over by the server when it's finished, once per character
+    public string Campaign { get; set; } = "";        // the bigger story it's part of
+    public int Chapter { get; set; }
     public List<QuestStep> Steps { get; set; } = new();
 }
 
@@ -79,10 +85,10 @@ public class Ingredient
     public int Count { get; set; } = 1;
 }
 
-/// <summary>A step that finishes by itself: reach a place, or have something in your bag.</summary>
+/// <summary>A step that finishes by itself: somewhere to be, something to have, or something to do.</summary>
 public class StepGoal
 {
-    public string Kind { get; set; } = "";      // "place" | "item"
+    public string Kind { get; set; } = "";      // place | item | emote | say | talk | time | weather
     public uint Territory { get; set; }
     public int Ward { get; set; }
     public float X { get; set; }
@@ -92,6 +98,13 @@ public class StepGoal
     public string Item { get; set; } = "";
     public string ItemName { get; set; } = "";
     public int Count { get; set; } = 1;
+    public int Emote { get; set; }
+    public string Text { get; set; } = "";      // the words to say
+    public uint Npc { get; set; }                // to someone in particular, by the game's own number for them (0 = anyone)
+    public string NpcName { get; set; } = "";
+    public int From { get; set; }               // Eorzea hours
+    public int To { get; set; }
+    public int Weather { get; set; }
 }
 
 public class QuestStep
@@ -116,6 +129,12 @@ public class DlgChoice
     public string Text { get; set; } = "";
     /// <summary>-1 carry on talking, -2 end the talk, -3 finish the quest, 0 and up: go to that step.</summary>
     public int Goto { get; set; } = -1;
+    public string Id { get; set; } = "";
+    public List<RulePart> If { get; set; } = new();      // only offered when these hold
+    public List<RulePart> Then { get; set; } = new();
+    public string Dice { get; set; } = "";               // a check: roll this...
+    public int Need { get; set; }                        // ...reach this...
+    public int Fail { get; set; } = -1;                  // ...or go here instead
 }
 
 public class BagEntry
@@ -126,6 +145,8 @@ public class BagEntry
     public bool Shown { get; set; }
     public string Slot { get; set; } = "";             // equipped here (weapon, head...), "" = just in the bag
     public long Got { get; set; }
+    public int Spent { get; set; }                      // uses gone from the one in hand
+    public long UsedAt { get; set; }
     public WsItem Item { get; set; } = new();
 }
 
@@ -207,7 +228,7 @@ public class Stash
 public class StashList { public List<Stash> Results { get; set; } = new(); }
 public class Created { public bool Ok { get; set; } public string Id { get; set; } = ""; }
 public class DiceRoll { public string Spec { get; set; } = ""; public List<int> Rolls { get; set; } = new(); public int Total { get; set; } }
-public class UseResult { public bool Ok { get; set; } public DiceRoll? Roll { get; set; } public bool Used { get; set; } public int Left { get; set; } public string Aura { get; set; } = ""; }
+public class UseResult : RunResult { public bool Ok { get; set; } public DiceRoll? Roll { get; set; } public bool Used { get; set; } public int Left { get; set; } public int UsesLeft { get; set; } public bool Counted { get; set; } = true; }
 
 // ---------- calls ----------
 
@@ -237,7 +258,7 @@ public sealed partial class Api
     public Task<CarriedList> Carried(string name, string world) =>
         Send<CarriedList>(HttpMethod.Get, $"/carried?name={Uri.EscapeDataString(name)}&world={Uri.EscapeDataString(world)}");
     public Task<JsonElement> Discard(long entryId, int count) => Send<JsonElement>(HttpMethod.Delete, $"/inventory/{entryId}?count={count}");
-    public Task<UseResult> UseItem(long entryId) => Send<UseResult>(HttpMethod.Post, $"/inventory/{entryId}/use", new { });
+    public Task<UseResult> UseItem(long entryId, List<string> rules) => Send<UseResult>(HttpMethod.Post, $"/inventory/{entryId}/use", new { rules });
     public Task<JsonElement> Give(long entryId, string toName, string toWorld, int count, string message, int delayMinutes = 0) =>
         Send<JsonElement>(HttpMethod.Post, $"/inventory/{entryId}/give", new { toName, toWorld, count, message, delayMinutes });
     public Task<JsonElement> Craft(string itemId, long characterId) => Send<JsonElement>(HttpMethod.Post, "/craft", new { itemId, characterId });
@@ -493,6 +514,70 @@ public static class Workshop
         return p;
     }
 
+    /// <summary>How many of something you carry.</summary>
+    public static int Carrying(string itemId) => Bag != null && BagFor == CharacterId ? Bag.Results.Where(e => e.Item.Id == itemId).Sum(e => e.Count) : 0;
+
+    /// <summary>Use a quest scroll: start it (or start a finished one again), and play its first talk.</summary>
+    public static void Begin(WsItem it)
+    {
+        if (!it.IsQuest || CharacterId < 0) return;
+        var already = Progress(it.Id);
+        if (already is { Done: true }) Cues.Restart(it);
+        var p = StartQuest(it);
+        if (already is { Done: false }) return;
+        Plugin.Chat.Print($"[Commsphere] Quest started: {it.Name}");
+        Cues.Fire(it, p, "started");
+        Arrive(p);
+    }
+
+    /// <summary>From the top, with what it remembered wiped.</summary>
+    public static void StartOver(QuestProgress p)
+    {
+        if (p.Quest != null) Cues.Restart(p.Quest);
+        p.Step = 0;
+        p.Done = false;
+        p.Cleared.Clear();
+        Plugin.Config.Save();
+        if (p.Quest != null) { Cues.Fire(p.Quest, p, "started"); Arrive(p); }
+    }
+
+    /// <summary>Move a quest on and let the new step begin: its rules, then its talk.</summary>
+    public static void Advance(QuestProgress p, int step)
+    {
+        GoToStep(p, step);
+        if (p.Done || p.Quest?.Data.Steps.ElementAtOrDefault(p.Step) is not { } next) return;
+        Sfx.Request(Sfx.Kind.Confirm);
+        Plugin.Chat.Print($"[Commsphere] {p.Quest.Name}: {Fill(next.Title)}");
+        Arrive(p);
+    }
+
+    private static void Arrive(QuestProgress p)
+    {
+        if (p.Done || p.Quest is not { } q || p.Step >= q.Data.Steps.Count) return;
+        var step = p.Step;
+        Cues.Fire(q, p, "step", step: step);
+        if (!p.Done && p.Step == step && q.Data.Steps[step].Dialogue.Count > 0) Plugin.Talk.Play(p, q, step);
+    }
+
+    /// <summary>What a step is waiting for you to do, for the kinds a player should be told about.</summary>
+    public static string GoalText(StepGoal? g)
+    {
+        var to = g is { Npc: not 0 } && g.NpcName != "" ? $" to {g.NpcName}" : "";
+        return g?.Kind switch
+        {
+            "emote" when g.Emote > 0 => $"Do the {Cues.EmoteName((uint)g.Emote)} emote{to}.",
+            "talk" when g.NpcName != "" => $"Go up to {g.NpcName} and target them.",
+            "say" => $"Say the right words out loud{to}.",
+            "time" => $"Wait until it's between {g.From}:00 and {g.To}:00 Eorzea time.",
+            "weather" when g.Weather > 0 => $"Wait for the weather: {Cues.WeatherList().FirstOrDefault(w => w.Id == g.Weather).Name}.",
+            _ => "",
+        };
+    }
+
+    /// <summary>What finishing a quest brings, in words.</summary>
+    public static string RewardText(ItemData d) => string.Join(", ",
+        new[] { d.Reward.Trim() }.Concat(d.Rewards.Where(g => g.Item != "").Select(g => $"{(g.N > 1 ? $"{g.N}x " : "")}{g.ItemName}")).Where(s => s != ""));
+
     /// <summary>Move a quest on: to a step, or past its last one to finished.</summary>
     public static void GoToStep(QuestProgress p, int step)
     {
@@ -512,7 +597,8 @@ public static class Workshop
         p.Finished = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         Plugin.Config.Save();
         Sfx.Request(Sfx.Kind.Confirm);
-        Plugin.Chat.Print($"[Commsphere] Quest complete: {p.Quest?.Name}{(p.Quest?.Data.Reward is { Length: > 0 } r ? $". Reward: {r}" : "")}");
+        Plugin.Chat.Print($"[Commsphere] Quest complete: {p.Quest?.Name}{(p.Quest != null && RewardText(p.Quest.Data) is { Length: > 0 } r ? $". Reward: {Fill(r)}" : "")}");
+        if (p.Quest != null) Cues.Fire(p.Quest, p, "finished");
     }
 
     public static void Abandon(QuestProgress p)
@@ -554,16 +640,14 @@ public static class Workshop
                 var dz = h.Pos.Z - g.Z;
                 met = Math.Sqrt(dx * dx + dz * dz) <= Math.Max(3, g.Radius);
             }
-            else if (g.Kind == "item" && Bag != null && BagFor == CharacterId && g.Item != "")
-                met = Bag.Results.Where(e => e.Item.Id == g.Item).Sum(e => e.Count) >= Math.Max(1, g.Count);
+            else if (g.Kind == "item" && g.Item != "")
+                met = Carrying(g.Item) >= Math.Max(1, g.Count);
+            else if (g.Kind is "emote" or "say") met = Cues.TakeMet(p);
+            else if (g.Kind == "talk") met = g.Npc != 0 && Cues.WithThem(g, 6f);
+            else if (g.Kind == "time") met = Cues.HourBetween(g.From, g.To);
+            else if (g.Kind == "weather") met = g.Weather > 0 && Cues.IsWeather(g.Weather);
             if (!met) continue;
-            GoToStep(p, p.Step + 1);
-            Sfx.Request(Sfx.Kind.Confirm);
-            if (!p.Done && p.Quest.Data.Steps.ElementAtOrDefault(p.Step) is { } next)
-            {
-                Plugin.Chat.Print($"[Commsphere] {p.Quest.Name}: {Fill(next.Title)}");
-                if (next.Dialogue.Count > 0) Plugin.Talk.Play(p, p.Quest, p.Step);
-            }
+            Advance(p, p.Step + 1);
             return;   // one at a time
         }
     }

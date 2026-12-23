@@ -279,9 +279,20 @@ CREATE TABLE IF NOT EXISTS inventory (
   note         TEXT NOT NULL DEFAULT '',   -- the owner's own note on this copy
   shown        INTEGER NOT NULL DEFAULT 0, -- 1 = others can see they carry it
   slot         TEXT NOT NULL DEFAULT '',   -- equipped in this slot (weapon, head, body...); '' = just in the bag
+  spent        INTEGER NOT NULL DEFAULT 0, -- uses gone from the one in hand, for things with a few uses
+  used_at      INTEGER NOT NULL DEFAULT 0, -- last used, for things with a wait between uses
   created      INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS inventory_character ON inventory(character_id);
+
+-- What quests and documents have already handed someone, so it's only once per character.
+CREATE TABLE IF NOT EXISTS claims (
+  character_id INTEGER NOT NULL,
+  item_id      TEXT NOT NULL,
+  rule         TEXT NOT NULL,
+  created      INTEGER NOT NULL,
+  PRIMARY KEY (character_id, item_id, rule)
+);
 
 -- Giving: the items leave your bag at once and wait here until they're accepted, declined or a week passes.
 CREATE TABLE IF NOT EXISTS trades (

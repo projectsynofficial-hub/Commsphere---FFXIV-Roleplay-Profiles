@@ -42,6 +42,7 @@ public static class ChatNames
             Scenes.OnChat(kind, m.Sender.TextValue, m.Message.TextValue);
             Scenes.OnRoll(kind, m.Sender.TextValue, m.Message.TextValue);
             Story.Record(kind, m.Sender.TextValue, m.Message.TextValue);
+            Cues.Heard(kind, m.Sender.TextValue, m.Message.TextValue);
             if (cfg.ChatLinks && ChatLinks.Has(m.Message.TextValue))
                 m.Message = ChatLinks.Rewrite(m.Message);
         }

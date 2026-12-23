@@ -337,28 +337,27 @@ public sealed partial class MainWindow
         if (it.IsDoc) { Plugin.Doc.Show(it); return; }
         if (it.IsQuest)
         {
-            var already = Workshop.Progress(it.Id);
-            var p = Workshop.StartQuest(it);
             journalSel = it.Id;
             Page = Page.Journal;
             journalTab = 0;
-            if (already == null || already.Done)
-            {
-                Plugin.Chat.Print($"[Commsphere] Quest started: {it.Name}");
-                if (it.Data.Steps.Count > 0 && it.Data.Steps[0].Dialogue.Count > 0) Plugin.Talk.Play(p, it, 0);
-            }
+            Workshop.Begin(it);
             return;
         }
-        Ses.Act(api => api.UseItem(e.Id), r =>
+        var holds = Cues.UsedNow(it);
+        Ses.Act(api => api.UseItem(e.Id, holds), r =>
         {
-            var said = Workshop.Fill(it.Data.UseText.Trim());
+            var said = r.Counted ? Workshop.Fill(it.Data.UseText.Trim()) : "";
             var roll = r.Roll != null ? $"Rolled {r.Roll.Spec}: {string.Join(" + ", r.Roll.Rolls)} = {r.Roll.Total}" : "";
             var aura = r.Aura;
-            Plugin.Chat.Print($"[Commsphere] {it.Name}: " + string.Join("  ", new[] { said, roll, aura }.Where(s => s != "")).Trim() + (said == "" && roll == "" && aura == "" ? $"You {it.UseLabel.ToLowerInvariant()} it." : ""));
+            var also = Cues.AfterUse(it, r);
+            var line = string.Join("  ", new[] { said, roll, also, aura }.Where(s => s != ""));
+            Plugin.Chat.Print($"[Commsphere] {it.Name}: " + (line != "" ? line : r.Counted ? $"You {it.UseLabel.ToLowerInvariant()} it." : "Nothing happens."));
             Workshop.Load();
             if (aura != "") { Ses.Refresh(); Plugin.Cache.Forget(); }
-        }, it.Data.Consumable ? $"Used. {Math.Max(0, e.Count - 1)} left." : "Used.");
+        }, r => !r.Counted ? "Nothing was used up." : r.UsesLeft > 0 ? $"Used. {r.UsesLeft} {(r.UsesLeft == 1 ? "use" : "uses")} left in it." : it.Data.Consumable ? $"Used. {Math.Max(0, r.Left)} left." : "Used.");
     }
+
+    private static string Span(TimeSpan t) => t.TotalMinutes < 1 ? "a moment" : t.TotalHours < 1 ? $"{Math.Ceiling(t.TotalMinutes):0} min" : t.Minutes == 0 ? $"{(int)t.TotalHours} h" : $"{(int)t.TotalHours} h {t.Minutes} min";
 
     private void Inspect(float x0, float x1, float y, float bottom, Vector2 max, BagEntry e, string? owner = null)
     {
@@ -400,6 +399,12 @@ public sealed partial class MainWindow
         if (it.Maker != "") rows.Add(("Made by", $"{it.Maker} @ {it.MakerWorld}"));
         if (it.Data.Unique) rows.Add(("Unique", "You can only carry one"));
         if (it.Data.Dice != "") rows.Add(("Roll", it.Data.Dice));
+        if (it.Data is { Usable: true, Consumable: true, Uses: > 1 }) rows.Add(("Uses", theirs ? it.Data.Uses.ToString() : $"{it.Data.Uses - e.Spent} of {it.Data.Uses} left"));
+        if (it.Data is { Usable: true, Cooldown: > 0 })
+        {
+            var ready = TimeSpan.FromMilliseconds(e.UsedAt + it.Data.Cooldown * 60_000L - DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+            rows.Add(("Ready", theirs || ready <= TimeSpan.Zero ? $"Now, then every {Span(TimeSpan.FromMinutes(it.Data.Cooldown))}" : $"In {Span(ready)}"));
+        }
         if (e.Slot != "") rows.Insert(0, ("Equipped", SlotName(e.Slot)));
         var ry = y;
         foreach (var (k, v) in rows)
@@ -430,7 +435,7 @@ public sealed partial class MainWindow
                     ImGui.TextColored(Gold, ab.Name);
                     if (ab.Text.Trim() != "") UText(White, ab.Text);
                 }
-                if (it.IsQuest && it.Data.Reward != "") { ImGui.Dummy(new Vector2(1, 6 * S)); ImGui.TextColored(Gold, "Reward: " + it.Data.Reward); }
+                if (it.IsQuest && Workshop.RewardText(it.Data) is { Length: > 0 } rw) { ImGui.Dummy(new Vector2(1, 6 * S)); UText(Gold, "Reward: " + rw); }
                 if (e.Note != "" && !theirs) { ImGui.Dummy(new Vector2(1, 6 * S)); ImGui.TextColored(Teal, "Your note: " + e.Note); }
                 if (theirs && (it.IsDoc || it.IsQuest)) { ImGui.Dummy(new Vector2(1, 6 * S)); ImGui.TextColored(Soft, "What it says inside stays private to them."); }
                 ImGui.PopTextWrapPos();
@@ -1156,7 +1161,9 @@ public sealed partial class MainWindow
                     ImGui.InputTextMultiline("##wsuse", ref ut, 400, new Vector2(o.ValueW, 56 * S)); d.UseText = ut;
                     o.Finish();
                     var dice = d.Dice; o.TextField("Dice", ref dice, 20, "Rolled fairly by the server each use, e.g. 1d10 or 2d6+1. Leave empty for none.", "1d20"); d.Dice = dice;
-                    var co = d.Consumable; o.Toggle("Used up", ref co, "One is taken away each time it's used."); d.Consumable = co;
+                    var co = d.Consumable; o.Toggle("Used up", ref co, "One is taken away when it's used."); d.Consumable = co;
+                    if (co) { var un = d.Uses; o.Int("After this many uses", ref un, 1, 99, ""); d.Uses = un; }
+                    var cd = d.Cooldown; o.Int("Wait between uses", ref cd, 0, 10080, "In minutes. 0 = no wait."); d.Cooldown = cd;
 
                     o.Heading("Conditions");
                     var hasAura = d.Aura != null;
@@ -1174,6 +1181,7 @@ public sealed partial class MainWindow
                 }
             }
 
+            if (e.IsDoc || e.IsQuest || d.Usable) RuleFields(o, e);
             if (!e.IsQuest) RecipeFields(o, e);
 
             ImGui.SetCursorScreenPos(new Vector2(o0.X, o.Y));
@@ -1186,7 +1194,7 @@ public sealed partial class MainWindow
         {
             ("S", e.Id == "" ? "Save + add to bag" : "Save", SaveCreation),
         };
-        if (e.IsDoc) hints.Add(("R", "Preview", () => Plugin.Doc.Show(e.Clone())));
+        if (e.IsDoc) hints.Add(("R", "Preview", () => Plugin.Doc.Show(e.Clone(), true)));
         if (e.IsQuest && e.Data.Steps.Count > 0) hints.Add(("T", "Play talk", () => Plugin.Talk.Play(null, e.Clone(), Math.Clamp(wsStep, 0, e.Data.Steps.Count - 1))));
         if (e.Id != "")
         {
@@ -1243,6 +1251,7 @@ public sealed partial class MainWindow
         if (e.Name.Trim() == "") { Ses.Note("Give it a name first.", true); return; }
         var copy = e.Clone();
         copy.Data.Abilities.RemoveAll(a => a.Name.Trim() == "");
+        if (Unfinished(copy) is { } gap) { Ses.Note(gap, true); return; }
         if (copy.Id == "")
             Ses.Act(api => api.CreateItem(copy, c.Id, true), made =>
             {
@@ -1276,14 +1285,15 @@ public sealed partial class MainWindow
         ImGui.SameLine();
         if (d.Pages.Count > 1 && Options.Btn("Remove page")) { d.Pages.RemoveAt(wsPage); wsPage = Math.Max(0, wsPage - 1); }
         o.Finish();
-        o.Begin("Text", "{h1}Title{/h1}, {h2}Heading{/h2}, {col:FFC83A}colour{/col}, {icon:60001:24} work here like on About pages. {me} becomes the reader's name.");
+        o.Begin("Text", "{h1}Title{/h1}, {h2}Heading{/h2}, {col:FFC83A}colour{/col}, {icon:60001:24} work here like on About pages. {me} becomes the reader's name. {do*open*Open the box} makes words they can click; say what happens under What it does.");
         var t = d.Pages[wsPage];
         ImGui.InputTextMultiline("##wspage", ref t, 6000, new Vector2(o.ValueW + 120 * S, 260 * S));
         d.Pages[wsPage] = t;
         o.Finish();
     }
 
-    private static readonly string[] GoalKinds = ["Step done (by hand)", "They reach a place", "They have an item"];
+    private static readonly string[] GoalKeys = ["", "place", "item", "talk", "emote", "say", "time", "weather"];
+    private static readonly string[] GoalKinds = ["Step done (by hand)", "They reach a place", "They have an item", "They go up to someone", "They do an emote", "They say something", "It's a certain time", "It's a certain weather"];
 
     private static string[] GotoNames(ItemData d)
     {
@@ -1299,7 +1309,10 @@ public sealed partial class MainWindow
         var sm = d.Summary;
         ImGui.InputTextMultiline("##wssum", ref sm, 600, new Vector2(o.ValueW, 60 * S)); d.Summary = sm;
         o.Finish();
-        var rw = d.Reward; o.TextField("Reward", ref rw, 200, "Told to the player when they finish. Hand the real thing over yourself.", "A bag of gil, a favour owed..."); d.Reward = rw;
+        var rw = d.Reward; o.TextField("Reward", ref rw, 200, "Told to the player: a thank you, a favour owed.", "A bag of gil, a favour owed..."); d.Reward = rw;
+        RewardFields(o, e);
+        var camp = d.Campaign; o.TextField("Campaign", ref camp, 60, "The bigger story this quest is part of. Leave empty if it stands alone."); d.Campaign = camp;
+        if (camp.Trim() != "") { var chn = d.Chapter; o.Int("Chapter", ref chn, 0, 99, "To hand over the next chapter, add \"When the quest is finished\" further down."); d.Chapter = chn; }
 
         o.Heading("Steps");
         if (d.Steps.Count == 0) d.Steps.Add(new QuestStep { Title = "First step" });
@@ -1308,9 +1321,9 @@ public sealed partial class MainWindow
         var names = d.Steps.Select((s, i) => $"{i + 1}. {(s.Title == "" ? "(untitled)" : s.Title)}").ToArray();
         Options.Dropdown("##wsstep", "Step", ref wsStep, names, Math.Min(o.ValueW, 320 * S));
         ImGui.SameLine();
-        if (d.Steps.Count < 30 && Options.Btn("Add step")) { d.Steps.Insert(wsStep + 1, new QuestStep { Title = "Next step" }); wsStep++; }
+        if (d.Steps.Count < 30 && Options.Btn("Add step")) { ShiftSteps(d, wsStep + 1, 1); d.Steps.Insert(wsStep + 1, new QuestStep { Title = "Next step" }); wsStep++; }
         ImGui.SameLine();
-        if (d.Steps.Count > 1 && Options.Btn("Remove step")) { d.Steps.RemoveAt(wsStep); wsStep = Math.Max(0, wsStep - 1); }
+        if (d.Steps.Count > 1 && Options.Btn("Remove step")) { d.Steps.RemoveAt(wsStep); ShiftSteps(d, wsStep, -1); wsStep = Math.Max(0, wsStep - 1); }
         o.Finish();
         var st = d.Steps[wsStep];
         var ti = st.Title; o.TextField("Title", ref ti, 80, "The objective, e.g. \"Speak to the innkeeper\"."); st.Title = ti;
@@ -1321,14 +1334,15 @@ public sealed partial class MainWindow
         var hi = st.Hint; o.TextField("Hint", ref hi, 200, "Shown under the step if they're stuck."); st.Hint = hi;
 
         // finishes by itself: reach a place, or have something in your bag
-        var gk = st.Goal?.Kind switch { "place" => 1, "item" => 2, _ => 0 };
-        o.Choice("Finishes when", ref gk, GoalKinds, "Leave it to Step done, or let the step finish by itself when they get somewhere or have something.");
+        var gk = Math.Max(0, Array.IndexOf(GoalKeys, st.Goal?.Kind ?? ""));
+        o.Choice("Finishes when", ref gk, GoalKinds, "Leave it to Step done, or let the step finish by itself.");
         if (gk == 0) st.Goal = null;
         else
         {
             st.Goal ??= new StepGoal();
-            st.Goal.Kind = gk == 1 ? "place" : "item";
-            if (gk == 1)
+            st.Goal.Kind = GoalKeys[gk];
+            if (gk > 2) GoalFields(o, st.Goal);
+            else if (gk == 1)
             {
                 o.Begin("The place", "");
                 ImGui.TextColored(st.Goal.Territory > 0 ? White : Soft, st.Goal.Territory > 0 ? $"{st.Goal.Zone}{(st.Goal.Ward > 0 ? $", Ward {st.Goal.Ward}" : "")} ({st.Goal.X:0}, {st.Goal.Z:0})" : "Not set yet");
@@ -1356,7 +1370,7 @@ public sealed partial class MainWindow
         }
 
         o.Heading("Talk at this step");
-        o.Note("Played with Talk in the Journal, one line at a time. Give a line answers to choose from; an answer can carry on, end the talk, jump to another step or finish the quest.");
+        o.Note("Played one line at a time. An answer can carry on, end the talk, jump to another step or finish the quest. More adds conditions, a dice check, and things it does.");
         var gotoNames = GotoNames(d);
         for (var li = 0; li < st.Dialogue.Count; li++)
         {
@@ -1394,8 +1408,13 @@ public sealed partial class MainWindow
                 Options.Dropdown("##cg", "Then", ref gi, gotoNames, 240 * S);
                 ch.Goto = gi < 3 ? -(gi + 1) : gi - 3;
                 ImGui.SameLine();
+                if (ch.Id == "") ch.Id = Rule.NewId();
+                var extra = ch.If.Count > 0 || ch.Then.Count > 0 || ch.Dice != "";
+                if (Options.SmallBtn(moreOpen.Contains(ch.Id) ? "Less" : extra ? "More *" : "More")) { if (!moreOpen.Remove(ch.Id)) moreOpen.Add(ch.Id); }
+                ImGui.SameLine();
                 var remove = Options.SmallBtn("x");
                 o.Y = ImGui.GetCursorScreenPos().Y + 2 * S;
+                if (moreOpen.Contains(ch.Id)) ChoiceMore(o, e, ch, gotoNames);
                 ImGui.PopID();
                 if (remove) { ln.Choices.RemoveAt(ci); break; }
             }

@@ -29,6 +29,7 @@ public sealed class Plugin : IDalamudPlugin
     [PluginService] public static IGameGui Gui { get; private set; } = null!;
     [PluginService] public static IPartyList Party { get; private set; } = null!;
     [PluginService] public static IKeyState Keys { get; private set; } = null!;
+    [PluginService] public static IGameInteropProvider Hooks { get; private set; } = null!;
 
     public static Configuration Config { get; private set; } = null!;
     public static Api Api { get; private set; } = null!;
@@ -114,6 +115,7 @@ public sealed class Plugin : IDalamudPlugin
         RollCommand.Init();
         RollStats.Init();
         Story.Init();
+        Cues.Init();
 
         if (Session.SignedIn && !string.IsNullOrEmpty(Config.ServerUrl))
             Session.Refresh();
@@ -325,6 +327,7 @@ public sealed class Plugin : IDalamudPlugin
         Cs.Logout -= OnLogout;
         RollCommand.Dispose();
         RollStats.Dispose();
+        Cues.Dispose();
         Cmd.RemoveHandler("/commsphere");
         Cmd.RemoveHandler("/sphere");
         windows.RemoveAllWindows();

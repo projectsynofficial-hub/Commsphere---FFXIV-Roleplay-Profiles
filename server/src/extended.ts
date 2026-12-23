@@ -6,18 +6,18 @@
  * a typo every copy shows the fix. Deleting a blueprint only retires it: copies keep working, no new ones.
  *
  * Items can't run anything in the game. "Use" can roll dice on the server, show the item's own text to
- * the user, open a document or start a quest. Nothing an item does can make your character say or do
+ * the user, open a document, start a quest, or hand over other things its maker made (rules.ts). Nothing an item does can make your character say or do
  * something in game chat, so there's nothing rigged to guard against.
  */
 import {
   Env, HttpError, json, now, randomToken, nameKey, body, str, auth, limit, HOUR, ownCharacter, optionalAuth, throttle,
-  cleanAuras, liveAuras,
 } from "./core";
+import { cleanIf, cleanRules, cleanThen, changeAuras, runRules, usedRules, RULE_ID, Ran } from "./rules";
 import { dcOfWorld } from "./pf";
 
 const MAX_ITEM_DATA = 64 * 1024;
 const MAX_BLUEPRINTS = 1000;      // per account
-const MAX_BAG = 200;              // stacks per character
+export const MAX_BAG = 200;              // stacks per character
 const MAX_STACK = 999;
 const SLOTS = ["weapon", "offhand", "head", "body", "hands", "legs", "feet", "ears", "neck", "wrists", "ring", "ring2"];
 const MAX_SHOWN = 60;            // things a character can show others they carry
@@ -27,6 +27,7 @@ const STASH_REACH = 15;          // yalms
 const TRADE_DAYS = 7;
 const MAX_OPEN_GIVES = 60;
 const KINDS = ["item", "document", "quest"];
+const GOALS = ["place", "item", "emote", "say", "talk", "time", "weather"];
 const STYLES = ["parchment", "letter", "book", "sphere", "plain"];
 
 type Obj = Record<string, unknown>;
@@ -55,6 +56,9 @@ function itemData(kind: string, v: unknown): string {
     useVerb: txt(d.useVerb, 24),
     useText: txt(d.useText, 400),
     consumable: flag(d.consumable),
+    uses: int(d.uses, 1, 99, 1),               // used up after this many
+    cooldown: int(d.cooldown, 0, 10080, 0),    // minutes to wait between uses
+    rules: cleanRules(d.rules),
     unique: flag(d.unique),
     dice: DICE.test(txt(d.dice, 20)) ? txt(d.dice, 20).replace(/\s+/g, "") : "",
     craftNote: txt(d.craftNote, 200),
@@ -75,6 +79,10 @@ function itemData(kind: string, v: unknown): string {
   if (kind === "quest") {
     out.summary = txt(d.summary, 600);
     out.reward = txt(d.reward, 200);
+    out.campaign = txt(d.campaign, 60).trim();   // quests that belong together, and where this one comes
+    out.chapter = int(d.chapter, 0, 99, 0);
+    // really handed over when it's finished, once per character
+    out.rewards = arr(d.rewards, 6).map((g) => ({ item: txt(obj(g).item, 24), itemName: txt(obj(g).itemName, 60), n: int(obj(g).n, 1, 99, 1) })).filter((g) => /^IT-[A-Za-z0-9]{6,20}$/.test(g.item));
     out.steps = arr(d.steps, 30).map((s) => {
       const st = obj(s);
       return {
@@ -84,11 +92,14 @@ function itemData(kind: string, v: unknown): string {
         // finishes by itself when you get somewhere, or have something in your bag
         goal: (() => {
           const g = obj(st.goal);
-          const kind = g.kind === "place" || g.kind === "item" ? g.kind : "";
+          const kind = GOALS.includes(String(g.kind)) ? String(g.kind) : "";
           if (!kind) return null;
           return {
             kind, territory: int(g.territory, 0, 100000), ward: int(g.ward, 0, 60), x: Number(g.x) || 0, z: Number(g.z) || 0,
             radius: int(g.radius, 3, 200, 10), zone: txt(g.zone, 60), item: txt(g.item, 20), itemName: txt(g.itemName, 60), count: int(g.count, 1, 99, 1),
+            // an emote or a few words, maybe to someone in particular; an hour or a weather to wait for
+            emote: int(g.emote, 0, 65535, 0), text: txt(g.text, 80).trim(), npc: int(g.npc, 0, 4294967295, 0), npcName: txt(g.npcName, 60),
+            from: int(g.from, 0, 23, 0), to: int(g.to, 0, 23, 0), weather: int(g.weather, 0, 255, 0),
           };
         })(),
         dialogue: arr(st.dialogue, 40).map((l) => {
@@ -98,7 +109,15 @@ function itemData(kind: string, v: unknown): string {
             speaker: txt(ln.speaker, 40),
             text: txt(ln.text, 600),
             // goto: -1 = carry on, -2 = end the talk, -3 = finish the quest, 0..29 = go to that step
-            choices: arr(ln.choices, 4).map((c) => ({ text: txt(obj(c).text, 120), goto: int(obj(c).goto, -3, 29, -1) })),
+            choices: arr(ln.choices, 4).map((c) => {
+              const ch = obj(c), id = String(ch.id ?? "");
+              return {
+                text: txt(ch.text, 120), goto: int(ch.goto, -3, 29, -1),
+                id: RULE_ID.test(id) && id !== "reward" ? id : "", if: cleanIf(ch.if, 5), then: cleanThen(ch.then, 8),
+                // a check: roll this, reach that, or go somewhere else instead
+                dice: DICE.test(txt(ch.dice, 20)) ? txt(ch.dice, 20).replace(/\s+/g, "") : "", need: int(ch.need, 0, 999, 0), fail: int(ch.fail, -3, 29, -1),
+              };
+            }),
           };
         }),
       };
@@ -158,9 +177,10 @@ export async function addToBag(env: Env, cid: number, itemId: string, count: num
   }
   if ((await bagCount(env, cid)) >= MAX_BAG) throw new HttpError(400, "That bag is full.");
   if (unique) {
-    const have = await env.DB.prepare("SELECT 1 AS x FROM inventory WHERE character_id = ? AND item_id = ? LIMIT 1").bind(cid, itemId).first();
-    if (have) throw new HttpError(400, "They can only carry one of that.");
-    count = 1;
+    const put = await env.DB.prepare("INSERT INTO inventory (character_id, item_id, count, note, created) SELECT ?1, ?2, 1, ?3, ?4 WHERE NOT EXISTS (SELECT 1 FROM inventory WHERE character_id = ?1 AND item_id = ?2)")
+      .bind(cid, itemId, note, now()).run();
+    if (!put.meta.changes) throw new HttpError(400, "They can only carry one of that.");
+    return;
   }
   await env.DB.prepare("INSERT INTO inventory (character_id, item_id, count, note, created) VALUES (?,?,?,?,?)")
     .bind(cid, itemId, Math.min(count, MAX_STACK), note, now()).run();
@@ -298,6 +318,21 @@ export async function extendedRoutes(req: Request, env: Env, m: string, path: st
     }
   }
 
+  // A document's or quest's rules: what a link, an answer or finishing gives, takes and changes.
+  const rm = path.match(/^\/items\/(IT-[A-Za-z0-9]{6,20})\/run$/);
+  if (m === "POST" && rm) {
+    const account = await auth(req, env);
+    throttle(`run:${account}`, 600, HOUR);
+    const b = await body<Obj>(req);
+    const c = await ownCharacter(env, account, int(b.characterId, 0, 1e12));
+    const it = await env.DB.prepare("SELECT id, account_id, kind, name, data FROM items WHERE id = ? AND hidden = 0").bind(rm[1]).first<Obj>();
+    if (!it || it.kind === "item") throw new HttpError(404, "That isn't here any more.");
+    const has = await env.DB.prepare("SELECT 1 AS x FROM inventory WHERE character_id = ? AND item_id = ? LIMIT 1").bind(c.id, it.id).first();
+    if (!has) throw new HttpError(400, `You need ${it.name} in your bag for that.`);
+    const res = await runRules(env, Number(c.id), it, arr(b.rules, 30).map(String), null);
+    return json({ ok: true, ...res });
+  }
+
   // Import by share code: one copy of something its maker has marked "Anyone with the code".
   if (m === "POST" && path === "/items/import") {
     const account = await auth(req, env);
@@ -317,12 +352,12 @@ export async function extendedRoutes(req: Request, env: Env, m: string, path: st
     const account = await auth(req, env);
     const c = await ownCharacter(env, account, int(url.searchParams.get("characterId"), 0, 1e12));
     const r = await env.DB.prepare(
-      `SELECT v.id AS vid, v.count, v.note, v.shown, v.slot, v.created AS got, ${ITEM_COLS}, (i.account_id = ?) AS mine
+      `SELECT v.id AS vid, v.count, v.note, v.shown, v.slot, v.created AS got, v.spent, v.used_at, ${ITEM_COLS}, (i.account_id = ?) AS mine
        FROM inventory v JOIN items i ON i.id = v.item_id LEFT JOIN characters mk ON mk.id = i.character_id
        WHERE v.character_id = ? AND i.hidden = 0 ORDER BY v.created`).bind(account, c.id).all<Obj>();
     const open = await env.DB.prepare("SELECT COUNT(*) AS n FROM trades WHERE to_char = ? AND status = 'open' AND deliver_at <= ?").bind(c.id, now()).first<{ n: number }>();
     return json({
-      results: r.results.map((x) => ({ id: x.vid, count: x.count, note: x.note, shown: x.shown === 1, slot: String(x.slot ?? ""), got: x.got, item: itemOut(x) })),
+      results: r.results.map((x) => ({ id: x.vid, count: x.count, note: x.note, shown: x.shown === 1, slot: String(x.slot ?? ""), got: x.got, spent: Number(x.spent ?? 0), usedAt: Number(x.used_at ?? 0), item: itemOut(x) })),
       size: MAX_BAG, incoming: open?.n ?? 0, open: Number(c.open_bag ?? 0) === 1,
     });
   }
@@ -369,31 +404,46 @@ export async function extendedRoutes(req: Request, env: Env, m: string, path: st
     }
     if (m === "POST" && vm[2] === "use") {
       throttle(`use:${account}`, 600, HOUR);
-      const it = await env.DB.prepare("SELECT data FROM items WHERE id = ?").bind(stack.item_id).first<{ data: string }>();
+      const b = await body<Obj>(req).catch(() => ({}) as Obj);
+      const it = await env.DB.prepare("SELECT id, account_id, kind, data FROM items WHERE id = ?").bind(stack.item_id).first<Obj>();
       let d: Obj = {};
-      try { d = JSON.parse(it?.data ?? "{}"); } catch { d = {}; }
-      const roll = d.dice ? rollDice(String(d.dice)) : null;
-      if (d.consumable) await takeFromStack(env, stack, 1);
-      // conditions it puts on or takes off
-      const a = obj(d.aura);
-      let auraChange = "";
-      if (a.name || d.clearAura) {
-        const ch = await env.DB.prepare("SELECT auras FROM characters WHERE id = ?").bind(stack.character_id).first<{ auras: string }>();
-        let list = liveAuras(ch?.auras);
-        if (d.clearAura) {
-          const before = list.length;
-          list = list.filter((x) => x.name.toLowerCase() !== String(d.clearAura).toLowerCase());
-          if (list.length < before) auraChange = `${d.clearAura} wore off.`;
-        }
-        if (a.name) {
-          list = list.filter((x) => x.name.toLowerCase() !== String(a.name).toLowerCase());
-          const minutes = Number(a.minutes) || 0;
-          list.unshift({ name: String(a.name), icon: Number(a.icon) || 0, color: String(a.color ?? ""), until: minutes ? now() + minutes * 60_000 : 0, note: String(a.note ?? "") });
-          auraChange = `You're now ${a.name}${minutes ? ` for ${minutes >= 60 ? `${Math.round(minutes / 60)} hour${minutes >= 120 ? "s" : ""}` : `${minutes} minutes`}` : ""}.`;
-        }
-        await env.DB.prepare("UPDATE characters SET auras = ?, v_status = v_status + 1 WHERE id = ?").bind(JSON.stringify(cleanAuras(list)), stack.character_id).run();
+      try { d = JSON.parse(String(it?.data ?? "{}")); } catch { d = {}; }
+      const t = now(), wait = int(d.cooldown, 0, 10080, 0) * 60_000, since = t - Number(stack.used_at ?? 0);
+      if (wait && since < wait) {
+        const left = Math.ceil((wait - since) / 60_000);
+        throw new HttpError(400, `Not yet. You can use it again in ${left >= 60 ? `${Math.floor(left / 60)}h ${left % 60}m` : `${left} minute${left === 1 ? "" : "s"}`}.`);
       }
-      return json({ ok: true, roll, used: !!d.consumable, left: d.consumable ? Number(stack.count) - 1 : Number(stack.count), aura: auraChange });
+      if (wait) {
+        const r = await env.DB.prepare("UPDATE inventory SET used_at = ? WHERE id = ? AND used_at = ?").bind(t, stack.id, Number(stack.used_at ?? 0)).run();
+        if (!r.meta.changes) throw new HttpError(409, "You just used it.");
+      }
+      const roll = d.dice ? rollDice(String(d.dice)) : null;
+      // its rules: the plugin says which ones hold as far as it can see, and the rest is decided here
+      let res: Ran = { ran: [], failed: [], tried: false, gave: [], took: [], aura: "" };
+      const rules = usedRules(d);
+      try {
+        if (it && rules.length) res = await runRules(env, Number(stack.character_id), it, arr(b.rules, 30).map(String), roll?.total ?? null);
+      } catch (e) {
+        if (wait) await env.DB.prepare("UPDATE inventory SET used_at = ? WHERE id = ?").bind(Number(stack.used_at ?? 0), stack.id).run();
+        throw e;
+      }
+      // a locked chest isn't used up by finding out it's locked, but a try that came down to luck is
+      const counts = rules.length === 0 || res.ran.length > 0 || res.tried;
+      if (!counts && wait) await env.DB.prepare("UPDATE inventory SET used_at = ? WHERE id = ?").bind(Number(stack.used_at ?? 0), stack.id).run();
+      const uses = int(d.uses, 1, 99, 1), spent = Number(stack.spent ?? 0) + 1;
+      let left = Number(stack.count), usesLeft = 0, gone = false;
+      if (d.consumable && counts) {
+        if (spent < uses) { await env.DB.prepare("UPDATE inventory SET spent = ? WHERE id = ?").bind(spent, stack.id).run(); usesLeft = uses - spent; }
+        else {
+          // the rules may have taken from this same stack, so go by what's there now
+          await env.DB.prepare("UPDATE inventory SET count = count - 1, spent = 0 WHERE id = ?").bind(stack.id).run();
+          await env.DB.prepare("DELETE FROM inventory WHERE id = ? AND count <= 0").bind(stack.id).run();
+          left--; gone = true;
+        }
+      }
+      const a = obj(d.aura);
+      const own = counts ? await changeAuras(env, Number(stack.character_id), a.name ? [a] : [], d.clearAura ? [String(d.clearAura)] : []) : "";
+      return json({ ok: true, roll, used: gone, left, usesLeft, counted: counts, aura: [own, res.aura].filter(Boolean).join(" "), ran: res.ran, failed: res.failed, gave: res.gave, took: res.took });
     }
     if (m === "POST" && vm[2] === "give") {
       await limit(env, `give:${account}`, 60, HOUR);
@@ -434,6 +484,7 @@ export async function extendedRoutes(req: Request, env: Env, m: string, path: st
       found: true, name: ch.name, world: ch.world, open: openBag,
       results: r.results.map((x) => {
         const it = itemOut(x) as Record<string, unknown> & { data: Obj; kind: string };
+        delete it.data.rules;   // what it does when used stays a surprise
         if (it.kind !== "item") it.data = { description: String(it.data.description ?? ""), category: String(it.data.category ?? "") };
         return { id: x.vid, count: x.count, note: "", shown: openBag || x.shown === 1, slot: String(x.slot ?? ""), item: it };
       }),

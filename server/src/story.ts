@@ -237,6 +237,7 @@ export function forgetCharacters(env: Env, sql: string, arg: unknown) {
     q("DELETE FROM bonds WHERE to_char IN ($C)"),
     q("DELETE FROM memory_people WHERE character_id IN ($C)"),
     q("DELETE FROM scene_people WHERE character_id IN ($C)"),
+    q("DELETE FROM claims WHERE character_id IN ($C)"),
   ];
 }
 

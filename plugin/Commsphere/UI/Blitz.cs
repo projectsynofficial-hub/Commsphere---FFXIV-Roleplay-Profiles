@@ -459,8 +459,10 @@ public static class Blitz
 
     private record Seg(string Text, Vector4 Color, uint Icon = 0, int IconSize = 0, string? Link = null, int Rule = 0);
 
-    public static void Markup(string text, Vector4 baseColor)
+    /// <summary>Text with formatting. A link made with {do*name*words} runs <paramref name="run"/> instead of copying an address.</summary>
+    public static void Markup(string text, Vector4 baseColor, Action<string>? run = null)
     {
+        string? go = null;
         var linkId = 0;
         foreach (var raw in text.Replace("\r", "").Split('\n'))
         {
@@ -499,7 +501,7 @@ public static class Blitz
                 else if (m.Value == "{/col}") cur = color;
                 else if (m.Groups[2].Success && uint.TryParse(m.Groups[2].Value, out var icon))
                     segs.Add(new Seg("", cur, icon, m.Groups[3].Success ? int.Parse(m.Groups[3].Value) : 20));
-                else if (m.Groups[4].Success) segs.Add(new Seg(m.Groups[5].Value, Aqua, Link: m.Groups[4].Value));
+                else if (m.Groups[4].Success) segs.Add(new Seg(m.Groups[5].Value, m.Groups[4].Value.StartsWith("do:") ? (baseColor.X + baseColor.Y + baseColor.Z > 1.5f ? Gold : new Vector4(0.55f, 0.16f, 0.05f, 1f)) : Aqua, Link: m.Groups[4].Value));
                 else if (m.Groups[6].Success && int.TryParse(m.Groups[7].Value, out var h) && h <= 6) segs.Add(new Seg("", cur, Rule: int.Parse(m.Groups[6].Value)));
                 last = m.Index + m.Length;
             }
@@ -566,10 +568,20 @@ public static class Blitz
                         UText(s.Color, word);
                         if (s.Link != null)
                         {
-                            if (ImGui.IsItemHovered())
-                                ImGui.SetTooltip($"{s.Link}\nClick to copy the link.");
-                            if (ImGui.IsItemClicked())
-                                ImGui.SetClipboardText(s.Link);
+                            var act = s.Link.StartsWith("do:");
+                            if (act)
+                            {
+                                var (ua, ub) = (ImGui.GetItemRectMin(), ImGui.GetItemRectMax());
+                                DL.AddLine(new Vector2(ua.X, ub.Y), new Vector2(ub.X - (word.EndsWith(' ') ? ImGui.CalcTextSize(" ").X : 0), ub.Y), U(s.Color with { W = ImGui.IsItemHovered() ? 1f : 0.55f }), 1.4f * S);
+                                if (ImGui.IsItemClicked()) go = s.Link[3..];
+                            }
+                            else
+                            {
+                                if (ImGui.IsItemHovered())
+                                    ImGui.SetTooltip($"{s.Link}\nClick to copy the link.");
+                                if (ImGui.IsItemClicked())
+                                    ImGui.SetClipboardText(s.Link);
+                            }
                             linkId++;
                         }
                         first = false;
@@ -577,5 +589,6 @@ public static class Blitz
                 }
             }
         }
+        if (go != null) run?.Invoke(go);
     }
 }
