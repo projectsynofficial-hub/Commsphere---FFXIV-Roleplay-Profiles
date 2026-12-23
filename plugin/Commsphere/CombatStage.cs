@@ -1,0 +1,2165 @@
+using System.Numerics;
+using Dalamud.Game.ClientState.Conditions;
+using Dalamud.Game.ClientState.Objects.Types;
+using Dalamud.Game.Text;
+using FFXIVClientStructs.FFXIV.Client.Game;
+using FFXIVClientStructs.FFXIV.Client.Game.Character;
+using FFXIVClientStructs.FFXIV.Client.Game.Control;
+using CharacterBase = FFXIVClientStructs.FFXIV.Client.Graphics.Scene.CharacterBase;
+using ObjectType = FFXIVClientStructs.FFXIV.Client.Graphics.Scene.ObjectType;
+using GameObj = FFXIVClientStructs.FFXIV.Client.Game.Object.GameObject;
+using ActionRow = Lumina.Excel.Sheets.Action;
+
+namespace Commsphere;
+
+/// <summary>
+/// The fight as you see it: who's acting, the run up, the swing, the number, the camera and the music.
+/// It only changes how characters are drawn on this screen, apart from turning you to face who you're dealing with. Nobody's position moves, and
+/// everything is put back when the fight ends, you change zone, get into a real fight, or the plugin unloads.
+/// </summary>
+public static unsafe class CombatStage
+{
+    public enum Phase { None, Glass, Pick, Write, Act, Theirs, Won, Lost }
+
+    // ActionTimeline rows
+    private const ushort Idle = 3, BattleIdle = 34, BattleRun = 58, Sprint = 30, Hop = 59, Landed = 61, Flinch = 68, Fall = 72, Fallen = 73,
+        Struck = 1875, Guard = 78, Swing = 112, ChargeLoop = 93, WindedStart = 6234, Winded = 6235, WinPose = 3779;
+    private const uint CureAction = 120, FireAction = 141;
+
+    public static Fight? Fight { get; private set; }
+    public static Phase Now { get; private set; }
+    public static double Age => (DateTime.UtcNow - since).TotalSeconds;
+    private static DateTime since;
+    private static uint zone;
+    private static DateTime musicAt = DateTime.MaxValue;
+    private static CombatConfig Cfg => Plugin.Config.Combat;
+
+    // your pick, waiting on your post
+    public static Move? Picked { get; private set; }
+    public static Fighter? PickedTarget { get; private set; }
+    private static readonly List<string> posts = [];
+    private static DateTime fireAt = DateTime.MaxValue;
+    public static bool Heard => posts.Count > 0;
+    public static double FiresIn => fireAt == DateTime.MaxValue ? -1 : Math.Max(0, (fireAt - DateTime.UtcNow).TotalSeconds);
+
+    // what's on screen right now
+    public sealed record Pop(Fighter On, string Text, Outcome Kind, bool Overkill, DateTime At, bool Spell, int Index = 0, int Count = 1);
+    public static readonly List<Pop> Pops = [];
+    public static DateTime Flash = DateTime.MinValue;
+    public static Blow? Acting { get; private set; }
+
+    private static DateTime curtain = DateTime.MaxValue;
+
+    /// <summary>How long since the winners finished their pose and the screen started to fade; below zero, it hasn't yet.</summary>
+    public static float Curtain => curtain == DateTime.MaxValue ? -1 : (float)(DateTime.UtcNow - curtain).TotalSeconds;
+
+    /// <summary>The pose plays right through, however long it is (a modded one may be longer), up to twelve seconds.</summary>
+    private static void Posing()
+    {
+        if (Now != Phase.Won) { curtain = DateTime.MaxValue; return; }
+        if (curtain != DateTime.MaxValue || Age < 2.6) return;
+        if (Age > 12 || !Fight!.Side(true).Any(f => f.Up && Of(f) is { } a && a.Playing(WinPose))) curtain = DateTime.UtcNow.AddSeconds(0.2);
+    }
+
+    private static void To(Phase p) { Now = p; since = DateTime.UtcNow; }
+
+    // ---------- starting and stopping ----------
+
+    public static string CantStart()
+    {
+        if (Plugin.Ot.LocalPlayer == null) return "Log in first.";
+        if (Plugin.Cond[ConditionFlag.InCombat]) return "Not while you're in a real fight.";
+        if (Plugin.Cond[ConditionFlag.BoundByDuty] || Plugin.Cond[ConditionFlag.BoundByDuty56] || Plugin.Cond[ConditionFlag.BoundByDuty95]) return "Not in a duty.";
+        if (Plugin.Cond[ConditionFlag.Mounted]) return "Dismount first.";
+        return "";
+    }
+
+    /// <summary>With other players: moves come from them, and leaving means something.</summary>
+    public static bool Online { get; private set; }
+
+    /// <summary>Somebody else's, seen from outside: nothing of yours is touched and there's no battle screen.</summary>
+    public static bool Watching { get; private set; }
+    /// <summary>You're in one.</summary>
+    public static bool Busy => Fight != null && !Watching;
+
+    public static bool Watch(List<Fighter> who, bool shared)
+    {
+        if (Fight != null || Plugin.Ot.LocalPlayer == null || !who.Any(f => f.Ours) || who.All(f => f.Ours)) return false;
+        Watching = true;
+        Online = false;
+        Fight = new Fight { Shared = shared };
+        Fight.All.AddRange(who);
+        Fight.Begin();
+        zone = Plugin.Cs.TerritoryType;
+        Pops.Clear(); actors.Clear(); Pins.Clear(); beats.Clear();
+        Acting = null;
+        Unpick();
+        camSaved = false;
+        opened = false;
+        To(Phase.Glass);
+        return true;
+    }
+
+    /// <summary>A move from before you were watching: what came of it, without showing it. False if it makes no sense or it's over.</summary>
+    public static bool CatchUp(Fighter? by, DuelMove d)
+    {
+        if (Fight == null || by == null) return false;
+        if (d.Left != 0) return !Fight.Leave(by);
+        if (Fight.Now != by || Spectate.Target(d) is not { } to) return false;
+        var b = Fight.Receive(d, to);
+        Fight.Land(b);
+        Fight.Next(b.Move);
+        return !Fight.Over;
+    }
+
+    /// <summary>Everyone as they are by now: down, winded or standing.</summary>
+    public static void Poses()
+    {
+        foreach (var f in Fight?.All ?? [])
+            if (Of(f) is { } a) { if (!f.Up) a.Pose(Fallen, Fall); else if (f.Low) a.Pose(Winded, WindedStart); }
+    }
+
+    public static bool Start(List<Fighter> who, bool online = false)
+    {
+        if (Watching) Stop();
+        if (Fight != null || CantStart() != "" || !who.Any(f => f.Ours) || who.All(f => f.Ours)) return false;
+        Online = online;
+        Fight = new Fight { Shared = online };
+        Fight.All.AddRange(who);
+        Fight.Begin();
+        if (!online && Cfg.FullOverdrive) foreach (var f in who.Where(f => f.Me)) f.Overdrive = 1;
+        zone = Plugin.Cs.TerritoryType;
+        Pops.Clear();
+        actors.Clear(); Pins.Clear();
+        beats.Clear();
+        Acting = null;
+        Unpick();
+        CameraSave();
+        opened = false;
+        if (Cfg.Glass) { UI.GlassBreak.Start(); }
+        To(Phase.Glass);
+        BattleScreen.Clear(true);
+        // quiet for the shatter, then the battle theme comes in as the pieces go
+        if (Cfg.Glass) { BattleMusic.Hush(); musicAt = DateTime.UtcNow.AddSeconds(2.1); }
+        else BattleMusic.Battle();
+        if (!online) Spectate.Show(who);
+        return true;
+    }
+
+    /// <summary>End it and put everything back. Safe to call at any time.</summary>
+    public static void Stop()
+    {
+        if (Fight == null && actors.Count == 0) return;
+        var finished = Now is Phase.Won or Phase.Lost;
+        Fight = null;
+        if (Watching)
+        {
+            Watching = false;
+            Now = Phase.None;
+            beats.Clear(); Pops.Clear();
+            Acting = null;
+            foreach (var a in actors.Values) a.Restore();
+            actors.Clear(); Pins.Clear();
+            Spectate.Forget();
+            return;
+        }
+        if (Online) { Online = false; Duel.Leave(finished); }
+        else Spectate.End(finished);
+        Now = Phase.None;
+        musicAt = DateTime.MaxValue;
+        beats.Clear();
+        Pops.Clear();
+        Acting = null;
+        Unpick();
+        foreach (var a in actors.Values) a.Restore();
+        actors.Clear(); Pins.Clear();
+        Sheathe();
+        CameraRestore();
+        BattleScreen.Clear(false);
+        BattleMusic.Stop();
+        UI.GlassBreak.Stop();
+    }
+
+    // ---------- your turn ----------
+
+    private static void Unpick() { Picked = null; PickedTarget = null; posts.Clear(); fireAt = DateTime.MaxValue; }
+
+    public static void Pick(Move m, Fighter to)
+    {
+        if (Now != Phase.Pick || Fight?.Now is not { } f || !Fight.Can(f, m)) return;
+        Picked = m;
+        PickedTarget = to;
+        posts.Clear();
+        fireAt = Cfg.WaitForPost && f.Me ? DateTime.MaxValue : DateTime.UtcNow;
+        To(Phase.Write);
+    }
+
+    public static void Change() { if (Now == Phase.Write) { Unpick(); To(Phase.Pick); } }
+    public static void Go() { if (Now == Phase.Write) fireAt = DateTime.UtcNow; }
+
+    /// <summary>Your side turns and runs. The screen goes dark and the fight is over, with nobody beaten.</summary>
+    public static void Flee()
+    {
+        if (Fight?.Now is not { } who || Now is not (Phase.Pick or Phase.Write)) return;
+        Unpick();
+        Acting = new Blow(0, who, who, new Move("Flee", MoveKind.Special), Outcome.Defend, 0, 0, 0, false, false, "");
+        To(Phase.Act);
+        beats.Clear();
+        beatStart = DateTime.UtcNow;
+        var foes = Fight.Side(false).Select(Of).Where(a => a != null).Select(a => a!.Home).ToList();
+        foreach (var f in Fight.Side(true).Where(f => f.Up && (!Online || f.Me)))
+        {
+            if (Of(f) is not { } a) continue;
+            var away = foes.Count == 0 ? new Vector3(MathF.Sin(a.Yaw), 0, MathF.Cos(a.Yaw)) : a.Home - foes.Aggregate((x, y) => x + y) / foes.Count;
+            away.Y = 0;
+            away = away.LengthSquared() < 0.01f ? Vector3.UnitZ : Vector3.Normalize(away);
+            On(0.15, () => { a.Face(a.Home + away * 5); a.Pose(a.Drawn ? BattleRun : Sprint); });
+            During(0.2, 1.3, k => a.Move(away * 9 * k));
+        }
+        var line = $"[Commsphere] {who.Name} {(!Online && Fight.Side(true).Count() > 1 ? "and the others flee" : "flees")}.";
+        On(0.8, () => Dark = DateTime.UtcNow);
+        On(1.32, () => { Plugin.Chat.Print(Disguise.Of(line)); Stop(); });
+    }
+
+    /// <summary>When the screen last went dark for a moment.</summary>
+    public static DateTime Dark = DateTime.MinValue;
+
+    /// <summary>Something said in chat. Yours sets the move off once you've stopped posting. /echo counts too, so you can test alone.</summary>
+    public static void OnChat(XivChatType kind, string sender, string text)
+    {
+        if (Now != Phase.Write || Fight?.Now?.Me != true || text.Trim() == "") return;
+        if (kind is not (XivChatType.Say or XivChatType.Yell or XivChatType.Shout or XivChatType.CustomEmote or XivChatType.Party or XivChatType.CrossParty
+            or XivChatType.Alliance or XivChatType.FreeCompany or XivChatType.Echo)) return;
+        var me = Plugin.Ot.LocalPlayer?.Name.TextValue ?? "";
+        if (kind == XivChatType.Echo ? text.TrimStart().StartsWith('[') : me == "" || !(sender.Contains(me) || kind == XivChatType.CustomEmote && text.TrimStart().StartsWith(me))) return;
+        posts.Add(text.Trim());
+        fireAt = DateTime.UtcNow.AddSeconds(Commsphere.Fight.MoreComing(text) ? 90 : 3);
+    }
+
+    // ---------- the actors ----------
+
+    private static readonly Dictionary<Fighter, Actor> actors = [];
+
+    private static IGameObject? Find(ulong id) => Plugin.Ot.FirstOrDefault(o => o.GameObjectId == id);
+
+    /// <summary>Where they're drawn right now, or null if they've gone.</summary>
+    public static Vector3? At(Fighter f) => Of(f) is { } a ? a.Home + a.Shift : null;
+    public static float HeightOf(Fighter f) => Of(f)?.Tall ?? 2f;
+
+    private static Actor? Of(Fighter f)
+    {
+        if (Find(f.ObjectId) is not ICharacter o || o.Address == 0) return null;
+        if (!actors.TryGetValue(f, out var a) || a.Address != o.Address)
+            actors[f] = a = new Actor(o.Address, f.ObjectId);
+        return a;
+    }
+
+    /// <summary>One character on the stage, and what they looked like before we touched them.</summary>
+    private sealed class Actor
+    {
+        public readonly nint Address;
+        private readonly ulong id;
+        private readonly ushort oldBase;
+        private readonly Vector3 oldOffset;
+        private bool posed, shifted, faced;
+        private float oldYaw, drawnYaw;
+        private CharacterModes oldMode;
+        private byte oldParam;
+        private float twist;        // how far off the drawn direction came out, once measured
+        private int settle;
+        public Vector3 Shift;       // how far from their real spot they're drawn
+        public ushort Holding;
+        private float? facing;
+
+        public Actor(nint address, ulong id)
+        {
+            Address = address;
+            this.id = id;
+            oldBase = Ch->Timeline.BaseOverride;
+            var d = Go->DrawOffset;
+            // SimpleHeels adds its height to whatever we ask for, so with it the starting point is zero
+            oldOffset = SimpleHeels ? Vector3.Zero : new Vector3(d.X, d.Y, d.Z);
+        }
+
+        private Character* Ch => (Character*)Address;
+        private GameObj* Go => (GameObj*)Address;
+        /// <summary>Where they really are.</summary>
+        public Vector3 Real { get { var p = Go->Position; return new Vector3(p.X, p.Y, p.Z); } }
+        /// <summary>How far from there their place in the battle line is. Only how it's drawn here.</summary>
+        public Vector3 Station;
+        /// <summary>Their place in the battle, which every move starts from and comes back to.</summary>
+        public Vector3 Home => Real + Station;
+        public int Index => Go->ObjectIndex;
+        public bool Npc => Find(id) is not Dalamud.Game.ClientState.Objects.SubKinds.IPlayerCharacter;
+        public float Radius => Math.Clamp(Go->HitboxRadius, 0.3f, 6f);
+        public float Tall => Math.Clamp(Math.Max(Go->Height, Size().Tall), 0.6f, 14f);
+
+        /// <summary>How far out from the middle they really reach.</summary>
+        public float Wide => Math.Clamp(Size().Wide, 0.35f, 9f);
+
+        private (float Tall, float Wide) size;
+        private DateTime sized;
+
+        /// <summary>Their size as they're drawn, from where their bones are, looked at again every few seconds.</summary>
+        private (float Tall, float Wide) Size()
+        {
+            if ((DateTime.UtcNow - sized).TotalSeconds < 4) return size;
+            sized = DateTime.UtcNow;
+            var body = Body;
+            if ((Shift != Vector3.Zero || Acting != null) && size.Tall > 0 || body == null || body->Skeleton == null || body->Skeleton->PartialSkeletonCount == 0 || body->Skeleton->PartialSkeletons == null) return size;
+            var pose = body->Skeleton->PartialSkeletons[0].GetHavokPose(0);
+            if (pose == null || pose->ModelPose.Data == null || pose->ModelPose.Length is <= 1 or > 2000) return size;
+            var scale = body->Skeleton->Transform.Scale;
+            float high = 0, wide = 0;
+            for (var i = 1; i < pose->ModelPose.Length; i++)
+            {
+                var b = pose->ModelPose.Data[i].Translation;
+                if (!float.IsFinite(b.X + b.Y + b.Z)) continue;
+                high = Math.Max(high, b.Y * scale.Y);
+                wide = Math.Max(wide, new Vector2(b.X * scale.X, b.Z * scale.Z).Length());
+            }
+            return size = (high * 1.08f, wide);      // the last bone isn't quite the top of the head
+        }
+        public float Yaw => Go->Rotation;
+        private bool Free => Ch->Mode is CharacterModes.Normal or CharacterModes.AnimLock;
+
+        /// <summary>Still in the middle of this animation.</summary>
+        public bool Playing(ushort timeline) => timeline != 0 && (Ch->Timeline.TimelineSequencer.GetSlotTimeline(0) == timeline || Ch->Timeline.TimelineSequencer.GetSlotTimeline(1) == timeline);
+
+        /// <summary>How far into this animation the game itself says they are, in its own units; null if it isn't playing.</summary>
+        public float? Into(ushort timeline)
+        {
+            var s = &Ch->Timeline.TimelineSequencer;
+            for (var i = 0u; i < 4; i++)
+                if (s->GetSlotTimeline(i) == timeline && s->GetSchedulerTimeline(i) is var line && line != null) return line->CurrentTimestamp;
+            return null;
+        }
+
+        public void Play(ushort timeline) { if (timeline != 0) Ch->Timeline.TimelineSequencer.PlayTimeline(timeline); }
+
+        // the request that goes with an action's animation, kept for good so the game may look at it whenever it likes
+        private static readonly byte* request = (byte*)System.Runtime.InteropServices.NativeMemory.AllocZeroed(0x80);
+
+        /// <summary>
+        /// An action's animation, used on someone. The effects and sounds made for whoever it's on have nowhere to go unless the
+        /// request says who that is, so it's the character's own blank request with that filled in.
+        /// </summary>
+        public void Play(ushort timeline, Actor on, bool moves = true)
+        {
+            if (timeline == 0) return;
+            var s = &Ch->Timeline.TimelineSequencer;
+            var blank = (byte*)s + 0x10;
+            // an ordinary speed and an empty target, where they've always been; anything else and it's played the plain way
+            if (*(float*)(blank + 0x24) != 1f || *(uint*)(blank + 0x38) != 0xE0000000) { Plugin.Log.Debug("Commsphere battle: no blank request to fill in"); Play(timeline); return; }
+            Buffer.MemoryCopy(blank, request, 0x80, 0x60);
+            *(ulong*)(request + 0x38) = on.id;
+            // what sort of animation it is, which the game fills in itself for a plain one; without it there are effects but no movement
+            *(uint*)(request + 0x44) = !moves ? 0u : Plugin.Dm.GetExcelSheet<Lumina.Excel.Sheets.ActionTimeline>().TryGetRow(timeline, out var row) ? row.Type : 3u;
+            s->PlayTimeline(timeline, request);
+        }
+
+        /// <summary>Hold a looping pose, with an optional way into it. People sitting or mid-emote are left as they are.</summary>
+        public void Pose(ushort loop, ushort intro = 0, Actor? on = null)
+        {
+            Holding = loop;
+            if (!Free) { if (on != null) Play(loop, on); else Play(intro != 0 ? intro : loop); return; }
+            if (!posed) { oldMode = Ch->Mode; oldParam = Ch->ModeParam; }
+            // without this the game puts the ordinary idle back over it straight away
+            Ch->Mode = CharacterModes.AnimLock;
+            Ch->ModeParam = 0;
+            Ch->Timeline.BaseOverride = loop;
+            posed = true;
+            if (on != null) Play(loop, on); else Play(intro != 0 ? intro : loop);
+        }
+
+        public void Unpose()
+        {
+            Holding = 0;
+            if (!posed) return;
+            if (still != 0) { Ch->Timeline.BaseOverride = still; Play(still); return; }
+            posed = false;
+            Ch->Timeline.BaseOverride = oldBase;
+            if (Ch->Mode == CharacterModes.AnimLock) { Ch->Mode = oldMode; Ch->ModeParam = oldParam; }
+            Play(oldBase != 0 ? oldBase : Idle);
+        }
+
+        /// <summary>Back to standing, from whatever it is.</summary>
+        public void Settle() { if (posed) Unpose(); else Play(oldBase != 0 ? oldBase : Drawn ? BattleIdle : Idle); }
+
+        /// <summary>
+        /// Drawn this far from their place in the line, on whatever ground is there: up a slope, down a step. Height is how far
+        /// off the ground, for a leap.
+        /// </summary>
+        public void Move(Vector3 by)
+        {
+            hop = by.Y;
+            Shift = OnGround(by);
+            Put();
+        }
+
+        private float hop, floor;
+
+        /// <summary>The same spot, at the height of the ground there.</summary>
+        public Vector3 OnGround(Vector3 by)
+        {
+            if (by.X * by.X + by.Z * by.Z < 0.0004f) { floor = 0; return Vector3.Zero; }
+            var at = Home;
+            // from just over the last height first, so a branch or a bridge overhead isn't taken for the ground
+            foreach (var over in new[] { 1.4f, 4f })
+                if (Solid(new Vector3(at.X + by.X, at.Y + floor + over, at.Z + by.Z), -Vector3.UnitY, over + 4) is { } down) { floor += over - down; break; }
+            return by with { Y = floor };
+        }
+
+        private void Put()
+        {
+            var by = Station + Shift + new Vector3(0, hop, 0);
+            shifted = by != Vector3.Zero;
+            drawnYaw = Yaw;
+            drawnAt = Real;
+            // the game reads this from where they're facing: X to the side, Z ahead
+            var (sin, cos) = MathF.SinCos(Yaw + twist);
+            var o = oldOffset + new Vector3(by.X * cos - by.Z * sin, by.Y, by.X * sin + by.Z * cos);
+            Go->SetDrawOffset(o.X, o.Y, o.Z);
+            settle = 0;
+        }
+
+        private Vector3 drawnAt;
+        private bool setting;
+        private Vector3? pin;
+        private ushort still;       // what they stand in when nothing's happening, once pinned
+
+        /// <summary>
+        /// Drawn standing in one place from here on. The real one goes on wandering wherever the game takes it; that just isn't
+        /// what's shown.
+        /// </summary>
+        public void Pin()
+        {
+            pin = Home;
+            realYaw = Yaw;
+            if (facing == null) { if (!faced) oldYaw = Yaw; faced = true; facing = Yaw; }
+            Pins.Add(this);
+            if (!Free) return;
+            still = Drawn ? BattleIdle : Idle;
+            if (!posed) { Pose(still); Holding = 0; }
+        }
+
+        public bool Pinned => pin != null;
+        private float realYaw;     // the way the game has them facing, whatever's shown
+        private int turned, moved, late, walked, modes;
+        private DateTime stillAt;
+
+        /// <summary>The game wants them facing this way. Noted for afterwards; what's shown stays as it is.</summary>
+        public float Turning(float to)
+        {
+            if (facing is not { } f || setting) return to;
+            realYaw = to;
+            if (Math.Abs(MathF.IEEERemainder(to - f, MathF.Tau)) > 0.01f) turned++;
+            return f;
+        }
+
+        /// <summary>The game has just moved them: put right there and then, so not even one frame shows it.</summary>
+        public void Moved(bool atOnce)
+        {
+            if (pin is not { } spot) return;
+            var off = Vector3.DistanceSquared(Home, spot) > 0.000001f;
+            var yaw = facing is { } f && Math.Abs(MathF.IEEERemainder(Yaw - f, MathF.Tau)) > 0.01f;
+            if (!off && !yaw && Yaw == drawnYaw) return;
+            if (atOnce) moved++; else late++;
+            if (yaw) realYaw = Yaw;
+            Hold();
+        }
+
+        /// <summary>Keeps the real one's walking and turning on the spot from showing through.</summary>
+        public void Stand()
+        {
+            if (pin == null || still == 0) return;
+            if (posed && Ch->Mode == CharacterModes.Normal) { modes++; Ch->Mode = CharacterModes.AnimLock; Ch->ModeParam = 0; }
+            var loop = Holding != 0 ? Holding : still;
+            if (posed && Ch->Timeline.BaseOverride != loop) Ch->Timeline.BaseOverride = loop;
+            if (Holding != 0 || DateTime.UtcNow < stillAt) return;
+            var now = Ch->Timeline.TimelineSequencer.GetSlotTimeline(0);
+            if (now == still || !Walks(now)) return;
+            walked++;
+            stillAt = DateTime.UtcNow.AddSeconds(0.25);
+            Play(still);
+        }
+
+        public void Face(Vector3 there)
+        {
+            var d = there - (Home + Shift);
+            if (d.X * d.X + d.Z * d.Z <= 0.01f) return;
+            if (!faced) oldYaw = Yaw;
+            faced = true;
+            facing = MathF.Atan2(d.X, d.Z);
+            Hold();
+        }
+
+        /// <summary>Back to how they stood before any of this, unless they've turned themselves since.</summary>
+        public void FaceAsBefore()
+        {
+            if (facing is { } f && Math.Abs(MathF.IEEERemainder(Yaw - f, MathF.Tau)) < 0.05f) Turn(oldYaw);
+            facing = null;
+        }
+
+        /// <summary>
+        /// Checks where they were really drawn against where they were meant to be, and corrects the direction if it's off
+        /// (something else may be turning them).
+        /// </summary>
+        public void Check()
+        {
+            var all = Station + Shift;
+            // if they've moved or turned since they were placed, that's the difference, and the direction is fine
+            if (Yaw != drawnYaw || Real != drawnAt) return;
+            if (!shifted || Go->DrawObject == null || ++settle < 2 || all.X * all.X + all.Z * all.Z < 0.5f) return;
+            var p = Go->DrawObject->Position;
+            var h = Real;
+            float x = p.X - h.X, z = p.Z - h.Z;
+            if (x * x + z * z < 0.25f) return;
+            var off = MathF.IEEERemainder(MathF.Atan2(x, z) - MathF.Atan2(all.X, all.Z), MathF.Tau);
+            if (Math.Abs(off) < 0.12f) return;
+            Plugin.Log.Debug($"Commsphere battle: drawn {off:0.00} off, correcting");
+            twist += off;
+            Put();
+        }
+
+        public bool Drawn => Ch->IsWeaponDrawn;
+
+        private CharacterBase* Body => Go->DrawObject != null && Go->DrawObject->GetObjectType() == ObjectType.CharacterBase ? (CharacterBase*)Go->DrawObject : null;
+
+        /// <summary>A person, rather than a monster or a dummy.</summary>
+        public bool Human => Body != null && Body->GetModelType() == CharacterBase.ModelType.Human;
+
+        /// <summary>Which of the game's bodies they have, as its files number them (0201 is a Midlander woman). 0 for anything that isn't a person.</summary>
+        public ushort Build => Human ? ((FFXIVClientStructs.FFXIV.Client.Graphics.Scene.Human*)Go->DrawObject)->RaceSexId : (ushort)0;
+
+        private bool armed;
+
+        /// <summary>
+        /// Weapon out, for people other than you. It's only how they're drawn here (their own game decides what everyone else sees);
+        /// yours is drawn with the game's own command.
+        /// </summary>
+        public void Arm(bool on)
+        {
+            if (on == armed || on && (Drawn || !Human || !Free)) return;
+            armed = on;
+            if (on) Ch->Timeline.Flags3 |= 0x40; else Ch->Timeline.Flags3 &= 0xBF;
+            if (on && still != 0) { still = BattleIdle; if (Holding == 0) Ch->Timeline.BaseOverride = still; }
+            Play(on ? (ushort)1 : (ushort)2);
+        }
+
+        /// <summary>Where the hands are, measured from the body, so running and turning don't count.</summary>
+        public bool Hands(out Vector3 right, out Vector3 left)
+        {
+            right = left = default;
+            var body = Body;
+            if (body == null || body->Skeleton == null || body->Skeleton->PartialSkeletonCount == 0 || body->Skeleton->PartialSkeletons == null) return false;
+            var pose = body->Skeleton->PartialSkeletons[0].GetHavokPose(0);
+            if (pose == null || pose->Skeleton == null || pose->ModelPose.Data == null || pose->Skeleton->Bones.Data == null) return false;
+            var count = Math.Min(pose->ModelPose.Length, pose->Skeleton->Bones.Length);
+            if (count is <= 0 or > 2000) return false;
+            if (handsFor != (nint)pose->Skeleton)
+            {
+                handsFor = (nint)pose->Skeleton;
+                handR = handL = -1;
+                for (var i = 0; i < count; i++)
+                {
+                    var n = (byte*)((ulong)pose->Skeleton->Bones.Data[i].Name.StringAndFlag & ~1UL);
+                    if (n == null || n[0] != 'j' || n[1] != '_' || n[2] != 't' || n[3] != 'e' || n[4] != '_' || n[6] != 0) continue;
+                    if (n[5] == 'r') handR = i; else if (n[5] == 'l') handL = i;
+                }
+            }
+            if (handR < 0 || handL < 0 || handR >= count || handL >= count) return false;
+            var r = pose->ModelPose.Data[handR].Translation;
+            var l = pose->ModelPose.Data[handL].Translation;
+            right = new Vector3(r.X, r.Y, r.Z);
+            left = new Vector3(l.X, l.Y, l.Z);
+            return float.IsFinite(right.X + right.Y + right.Z + left.X + left.Y + left.Z);
+        }
+
+        /// <summary>
+        /// How far the animation itself has taken them from where they're standing: up in a jump, forward in a dash. Taken from
+        /// their hips, which a crouch or a flip hardly moves.
+        /// </summary>
+        public Vector3 Away
+        {
+            get
+            {
+                var body = Body;
+                if (!Human || body->Skeleton == null || body->Skeleton->PartialSkeletonCount == 0 || body->Skeleton->PartialSkeletons == null) return Vector3.Zero;
+                var pose = body->Skeleton->PartialSkeletons[0].GetHavokPose(0);
+                if (pose == null || pose->Skeleton == null || pose->ModelPose.Data == null || pose->Skeleton->Bones.Data == null) return Vector3.Zero;
+                var count = Math.Min(pose->ModelPose.Length, pose->Skeleton->Bones.Length);
+                if (count is <= 0 or > 2000) return Vector3.Zero;
+                if (hipsFor != (nint)pose->Skeleton)
+                {
+                    hipsFor = (nint)pose->Skeleton;
+                    hips = -1;
+                    for (var i = 0; i < count && hips < 0; i++)
+                    {
+                        var n = (byte*)((ulong)pose->Skeleton->Bones.Data[i].Name.StringAndFlag & ~1UL);
+                        if (n != null && n[0] == 'j' && n[1] == '_' && n[2] == 'k' && n[3] == 'o' && n[4] == 's' && n[5] == 'i' && n[6] == 0) hips = i;
+                    }
+                }
+                if (hips < 0 || hips >= count) return Vector3.Zero;
+                var at = pose->ModelPose.Data[hips].Translation;
+                var scale = body->Skeleton->Transform.Scale;
+                float x = at.X * scale.X, y = Math.Max(0, at.Y * scale.Y - Tall * 0.6f), z = at.Z * scale.Z;
+                if (!float.IsFinite(x + y + z) || Math.Abs(x) + y + Math.Abs(z) > 40) return Vector3.Zero;
+                var far = MathF.Sqrt(x * x + z * z);
+                var k = far < 0.5f ? 0 : (far - 0.5f) / far;        // a step or a lean isn't going anywhere
+                var (sin, cos) = MathF.SinCos(Yaw);
+                return new Vector3((x * cos + z * sin) * k, y, (z * cos - x * sin) * k);
+            }
+        }
+
+        private nint hipsFor;
+        private int hips = -1;
+
+        private nint handsFor;
+        private int handR = -1, handL = -1;
+
+        /// <summary>Kept up each frame, since other people's facing keeps arriving from the game.</summary>
+        public void Hold()
+        {
+            if (facing is { } f && Math.Abs(MathF.IEEERemainder(Yaw - f, MathF.Tau)) > 0.01f) Turn(f);
+            if (pin is { } spot && Vector3.DistanceSquared(Home, spot) > 0.000001f) { Station = spot - Real; Put(); }     // they've wandered
+            else if (shifted && Yaw != drawnYaw) Put();      // they turned by themselves, and where they're drawn turns with them
+        }
+
+        /// <summary>Free to turn on their own, without being turned back.</summary>
+        public void Release() => facing = null;
+
+        private void Turn(float yaw)
+        {
+            setting = true;
+            try { Go->SetRotation(yaw); } finally { setting = false; }
+            if (shifted) Put();       // where they're drawn goes by which way they face
+        }
+
+        public void Restore()
+        {
+            if (pin != null)
+            {
+                Pins.Remove(this);
+                BattleTrace.Say($"stood still {id:X}: turns {turned}, moves {moved}, late {late}, walks {walked}, modes {modes}, mode {(Find(id) is { } x && x.Address == Address ? Ch->Mode : 0)}");
+                if (faced) oldYaw = realYaw;
+            }
+            // the object may have gone, or its slot been reused, since
+            if (Find(id) is not { } o || o.Address != Address) return;
+            try
+            {
+                Station = Vector3.Zero;
+                pin = null; still = 0;
+                if (shifted) Move(Vector3.Zero);
+                FaceAsBefore();
+                Unpose();
+                Arm(false);
+            }
+            catch (Exception e) { Plugin.Log.Warning(e, "Commsphere battle: couldn't put a character back"); }
+        }
+    }
+
+    // ---------- the game's own characters, kept still ----------
+
+    /// <summary>
+    /// The real ones go on walking about and turning, and are drawn some way from where they really are, so a turn the game makes
+    /// after they've been placed would swing them round for a frame. These catch it as it happens. Only what's drawn here.
+    /// </summary>
+    private static class Pins
+    {
+        private delegate void TurnFn(GameObj* o, float yaw);
+        private delegate void MoveFn(GameObj* o, float x, float y, float z);
+        private delegate void UpdateFn(GameObj* o);
+        private static Dalamud.Hooking.Hook<TurnFn>? turn;
+        private static Dalamud.Hooking.Hook<MoveFn>? move;
+        private static readonly Dictionary<nint, Dalamud.Hooking.Hook<UpdateFn>> update = [];
+        private static readonly Dictionary<nint, Actor> held = [];
+        private static bool bad, busy;
+
+        public static void Add(Actor a)
+        {
+            held[a.Address] = a;
+            if (bad) return;
+            try
+            {
+                turn ??= Plugin.Hooks.HookFromAddress<TurnFn>((nint)GameObj.Addresses.SetRotation.Value, OnTurn);
+                move ??= Plugin.Hooks.HookFromAddress<MoveFn>((nint)GameObj.Addresses.SetPosition.Value, OnMove);
+                turn.Enable(); move.Enable();
+                // each kind of character has its own
+                var at = (*(nint**)a.Address)[36];
+                if (!update.TryGetValue(at, out var u))
+                {
+                    Dalamud.Hooking.Hook<UpdateFn>? own = null;
+                    own = Plugin.Hooks.HookFromAddress<UpdateFn>(at, o => { own!.Original(o); After((nint)o, false); });
+                    update[at] = u = own;
+                }
+                u.Enable();
+            }
+            catch (Exception e) { bad = true; Off(); Plugin.Log.Warning(e, "Commsphere battle: opponents may twitch while they wander"); }
+        }
+
+        public static void Remove(Actor a) { if (held.TryGetValue(a.Address, out var x) && x == a) held.Remove(a.Address); if (held.Count == 0) Off(); }
+        public static void Clear() { held.Clear(); Off(); }
+
+        /// <summary>Once more, as late as there is before the picture's drawn.</summary>
+        public static void Last() { foreach (var a in held.Values.ToArray()) After(a.Address, false); }
+
+        private static void OnTurn(GameObj* o, float yaw)
+        {
+            if (held.TryGetValue((nint)o, out var a)) yaw = a.Turning(yaw);
+            turn!.Original(o, yaw);
+        }
+
+        private static void OnMove(GameObj* o, float x, float y, float z)
+        {
+            move!.Original(o, x, y, z);
+            After((nint)o, true);
+        }
+
+        private static void After(nint o, bool atOnce)
+        {
+            if (busy || !held.TryGetValue(o, out var a)) return;
+            busy = true;
+            try { a.Moved(atOnce); }
+            catch (Exception e) { held.Remove(o); Plugin.Log.Warning(e, "Commsphere battle: couldn't keep someone still"); }
+            finally { busy = false; }
+        }
+
+        private static void Off()
+        {
+            try { turn?.Disable(); move?.Disable(); foreach (var u in update.Values) u.Disable(); } catch { }
+        }
+
+        public static void Dispose()
+        {
+            Clear();
+            turn?.Dispose(); move?.Dispose(); foreach (var u in update.Values) u.Dispose();
+            turn = null; move = null; update.Clear();
+        }
+    }
+
+    private static readonly Dictionary<ushort, bool> walks = [];
+
+    /// <summary>One of the game's animations for walking, running or turning on the spot.</summary>
+    private static bool Walks(ushort timeline)
+    {
+        if (timeline == 0) return false;
+        if (walks.TryGetValue(timeline, out var known)) return known;
+        var key = Plugin.Dm.GetExcelSheet<Lumina.Excel.Sheets.ActionTimeline>().TryGetRow(timeline, out var row) ? row.Key.ExtractText() : "";
+        var name = key[(key.LastIndexOf('/') + 1)..];
+        return walks[timeline] = (key.StartsWith("normal/") || key.StartsWith("battle/")) && (name.Contains("move") || name.Contains("walk") || name.Contains("run") || name.Contains("turn"));
+    }
+
+    private static bool SimpleHeels
+    {
+        get { try { return Plugin.Pi.InstalledPlugins.Any(p => p.InternalName == "SimpleHeels" && p.IsLoaded); } catch { return false; } }
+    }
+
+    // ---------- a move, played out ----------
+
+    // things that happen at a time, and things that run between two times (0 to 1)
+    private sealed record Beat(double From, double To, Action<float> Do) { public bool Done; }
+    private static readonly List<Beat> beats = [];
+    private static DateTime beatStart;
+
+    private static void On(double t, Action a) => beats.Add(new Beat(t, t, _ => a()));
+    private static void During(double a, double b, Action<float> f) => beats.Add(new Beat(a, b, f));
+    private static float Loud => Watching ? 0.4f : 1;
+    private static double Clock => (DateTime.UtcNow - beatStart).TotalSeconds;
+
+    /// <summary>Once this is so, but no sooner than t and no later than `most` after it.</summary>
+    private static void When(double t, double most, Func<bool> so, Action then)
+    {
+        var done = false;
+        beats.Add(new Beat(t, t + most, k => { if (done || k < 1 && !so()) return; done = true; then(); }));
+    }
+
+    private static float Smooth(float t) => t * t * (3 - 2 * t);
+
+    private static (ushort Cast, ushort Go, ushort Hit) Animation(Move m, Fighter by)
+    {
+        var id = m.Action != 0 ? m.Action : m.Kind switch { MoveKind.White => CureAction, MoveKind.Black => FireAction, _ => m.Friendly ? CureAction : by.Me ? Opener() : 0 };
+        // an emote instead: no cast, and nothing for the target
+        if (id >= Commsphere.Move.Emote)
+            return Plugin.Dm.GetExcelSheet<Lumina.Excel.Sheets.Emote>().TryGetRow(id - Commsphere.Move.Emote, out var e) && e.ActionTimeline.Count > 0 && Row(e.ActionTimeline[0].RowId) is > 0 and var em ? ((ushort)0, em, (ushort)0) : ((ushort)0, Swing, (ushort)0);
+        if (id == 0 || !Plugin.Dm.GetExcelSheet<ActionRow>().TryGetRow(id, out var a)) return (0, Swing, Struck);
+        ushort cast = 0;
+        try { if (a.AnimationStart.RowId != 0) cast = Row(a.AnimationStart.Value.Name.RowId); } catch { }
+        var go = Row((uint)a.AnimationEnd.RowId);
+        return (cast, go == 0 ? Swing : go, Row(a.ActionTimelineHit.RowId));
+        static ushort Row(uint r) => r is > 0 and < ushort.MaxValue ? (ushort)r : (ushort)0;
+    }
+
+    /// <summary>How far a move reaches, from the action it is: its range, and if it strikes all around you, how far out.</summary>
+    private static (float Range, float Circle) Reach(Move m, Fighter by)
+    {
+        var id = m.Base != 0 ? m.Base : m.Kind == MoveKind.Attack && by.Me ? Opener() : m.Action;
+        if (id == 0 || !Plugin.Dm.GetExcelSheet<ActionRow>().TryGetRow(id, out var a)) return (25, 0);
+        return (a.Range > 0 ? a.Range : 25, a.Range == 0 && !a.CanTargetHostile && a.EffectRange is > 0 and <= 15 ? a.EffectRange : 0);
+    }
+
+    private static (uint Job, uint Action) opener;
+
+    /// <summary>Your job's first weaponskill, so a plain attack is a real swing of your own weapon. 0 for jobs that have none.</summary>
+    public static uint PlainAttack => Opener();
+
+    private static uint Opener()
+    {
+        if (Plugin.Ot.LocalPlayer is not { } me) return 0;
+        var job = me.ClassJob.RowId;
+        if (opener.Job == job) return opener.Action;
+        uint best = 0, level = uint.MaxValue, parent = 0;
+        try
+        {
+            parent = me.ClassJob.Value.ClassJobParent.RowId;
+            foreach (var a in Plugin.Dm.GetExcelSheet<ActionRow>())
+            {
+                if (!a.IsPlayerAction || a.ActionCategory.RowId != 3 || a.ClassJobLevel == 0 || a.ClassJobLevel >= level || a.AnimationEnd.RowId is 0 or > 60000) continue;
+                if (a.ClassJob.RowId != job && a.ClassJob.RowId != parent) continue;
+                (best, level) = (a.RowId, a.ClassJobLevel);
+            }
+        }
+        catch (Exception e) { Plugin.Log.Debug("Commsphere battle: " + e.Message); }
+        opener = (job, best);
+        return best;
+    }
+
+    private static void Perform(Blow b)
+    {
+        Acting = b;
+        To(Phase.Act);
+        beats.Clear();
+        beatStart = DateTime.UtcNow;
+        var me = Of(b.By);
+        var it = Of(b.To);
+        if (me == null || it == null) { On(0.4, () => Connect(b, null, 0)); On(1.4, EndMove); return; }
+        var m = b.Move;
+
+        if (b.Outcome == Outcome.Defend && !m.Friendly)
+        {
+            On(0.15, () => { me.Play(Guard); Connect(b, me, 0); });
+            On(1.1, EndMove);
+            return;
+        }
+
+        var (cast, go, hit) = m.Kind == MoveKind.Item ? (me.Drawn ? (ushort)89 : (ushort)83, me.Drawn ? (ushort)91 : (ushort)85, m.Hurts > 0 ? Struck : Animation(new Move("", MoveKind.White), b.By).Hit) : Animation(m, b.By);
+        if (b.To != b.By) { me.Face(it.Home); if (!m.Friendly && b.To.Up) it.Face(me.Home); }
+        var gap = it.Home - me.Home;
+        var far = new Vector2(gap.X, gap.Z).Length();
+        var big = m.Weight == 2 || m.Kind == MoveKind.Overdrive;
+        // borrowed effects bring their own timing: the blows land when they do
+        var fx = m.Effects != 0 ? Animation(m with { Action = m.Effects }, b.By) : default;
+        var emote = m.Action >= Commsphere.Move.Emote;
+        var file = me.Human ? AnimationFile.For(fx.Go != 0 ? fx.Go : go, me.Index, me.Build) : null;
+        if (fx.Go != 0) hit = fx.Hit;
+        // an emote keeps its own time, however long it is, unless it's a short one that doesn't say and the effects do
+        double lasts = 0;
+        if (emote && me.Human && AnimationFile.For(go, me.Index, me.Build) is { } own)
+        {
+            lasts = Math.Min(own.Length, 40);
+            if (fx.Go == 0 || file is not { Hits.Length: > 0 } || !own.Guess || own.Length > file.Length + 1) file = own;
+        }
+        double began = 0;
+        var od = m.Kind == MoveKind.Overdrive;
+        taken = false;
+        // as close as it has to be and no closer: arm's length for a swing, inside the circle for one that hits all around, and
+        // for anything with a range, only until they're within it. One that carries them forward starts that much further back.
+        var (range, circle) = Reach(m, b.By);
+        var moves = b.By.Me ? Cfg.Lunges : lunges;
+        var lunge = m.FromAfar ? 0 : moves.GetValueOrDefault(b.By.Me ? go.ToString() : b.By.Name + go);
+        var stop = far - it.Radius - (m.FromAfar ? range : Math.Max(0.9f, circle - 0.5f) + lunge);
+        // something thrown along a path of its own needs them exactly where that path ends, nearer or further
+        var thrown = file is { Room: > 0 } && b.To != b.By && !m.Friendly && far > 0.1f;
+        var front = it.Radius * 0.5f;
+        if (thrown) stop = far - front - file!.Room;
+        // something that goes out to them and back, over and over, only needs a bit of space to be seen doing it
+        var passes = !thrown && file is { Homes: true, Hits.Length: > 1 } && b.To != b.By && !m.Friendly && far > 0.1f;
+        if (passes) stop = far < 7 ? far - 9 : far > 14 ? far - 12 : 0;
+        if (stop < 0) stop = thrown || passes || lunge > 0 && stop < -0.5f ? -Clear(me.Home, gap with { Y = 0 } / -far, -stop) : 0;
+        var near = b.To == b.By || Math.Abs(stop) <= 0.2f || m.Friendly && m.FromAfar && stop > 40 || Math.Abs(gap.Y) >= 8 || far > 60;
+        var there = near ? Vector3.Zero : gap with { Y = 0 } * (stop / far);
+        var run = near ? 0 : stop < 0 ? Math.Clamp(-stop / 11, 0.42, 0.8) : Math.Clamp(stop / 9, 0.4, 2.2);
+        // and it lands when it gets there from wherever they ended up
+        if (thrown && EffectPath.Hits(file!.Flight, Math.Min(far - (near ? 0 : stop) - front, file.Room) - 0.05f) is { Length: > 0 } lands) file = file with { Hits = lands };
+        var had = me.Holding;
+        (Vector3, Vector3)? rest = me.Hands(out var restR, out var restL) ? (restR, restL) : null;     // standing ready, before the run
+        double t = 0.05;
+
+        if (m.FromAfar || b.To == b.By)
+        {
+            // from where they stand: gather it, let it go, and it lands on the target
+            if (run > 0) { CameraRush(me, it, false, there); Run(); On(t, () => { if (od) Announce(me, it); else CameraCast(me, it, true, false); }); }
+            else if (od) Announce(me, it);
+            else CameraCast(me, it, big || cast != 0, false);
+            if (cast != 0) On(t, () => me.Play(cast, it));
+            else if (big) On(t, () => me.Play(ChargeLoop));
+            t += cast != 0 || big ? 1.5 : 0.3;
+            On(t, () => { Swinging(); if (!od) CameraRelease(me, it); if (b.Outcome == Outcome.Critical) Flash = DateTime.UtcNow.AddSeconds(0.35); });
+            if (!od) Film(t, file is { Hits.Length: > 0 } ? file.Hits[^1] : 0);
+            // a kindness shows its number with its last flourish; an attack with each blow
+            var at = lasts > 0 && m.Friendly ? [file!.Hits[^1]] : m.Friendly || m.Kind == MoveKind.Item ? [Math.Clamp(file?.Peak ?? 0.45f, 0.3f, 2.5f)]
+                : m.Hits > 0 || file is { Hits.Length: > 0 } ? new StrikeTiming { At = file?.Hits ?? [0.45f] }.Take(m.Hits) : [0.45f];
+            Strikes(b, it, hit, at, t);
+            if (od) Direct(b, me, it, t, at, Math.Max(file?.Length ?? 2, (float)lasts), thrown || passes);
+            Keep(t, at[^1]);
+            var stay = Math.Max(at[^1] + 0.9, 1.7);
+            t += stay;
+            // a long one plays right through, with whatever effects and sound it has
+            When(t, Math.Clamp(Math.Max(file?.Length ?? 3, lasts) - stay, 0.2, 40), () => !Busy(), Return);
+        }
+        else
+        {
+            if (big) { if (od) Announce(me, it); else CameraCast(me, it, true, true); On(t, () => me.Play(ChargeLoop)); t += od ? 1.5 : 0.9; if (!od || run > 0) On(t, () => CameraRush(me, it, true, there)); }
+            else CameraRush(me, it, false, there);
+            if (run > 0) Run();
+            On(t + 0.01, () => { Swinging(); if (!od) CameraImpact(me, it); if (b.Outcome == Outcome.Critical) Flash = DateTime.UtcNow.AddSeconds(0.2); });
+            var blows = file is { Hits.Length: > 0 } ? new StrikeTiming { At = file.Hits }.Take(m.Hits) : null;
+            if (od) Direct(b, me, it, t, blows ?? [0.45f], Math.Max(file?.Length ?? 2, (float)lasts), thrown || passes);
+            else Film(t, file is { Hits.Length: > 0 } ? file.Hits[^1] : 0);
+            if (blows != null) Keep(t, blows[^1]);
+            t += Blows(b, me, it, go, hit, t + 0.01, rest, file);
+            // the rest of the swing, its effects and its sound get to finish before the hop back, within reason
+            When(t, Math.Max(1.5, lasts), () => !Busy(), Return);
+        }
+
+        void Run()
+        {
+            if (stop < 0)
+            {
+                // too close for it: a leap back, still facing them
+                var from = t;
+                On(from, () => me.Play(Hop));
+                During(from, from + run, k => me.Move(there * Smooth(k) + new Vector3(0, 1.1f * MathF.Sin(MathF.PI * k), 0)));
+                On(from + run + 0.01, () => { me.Move(there); me.Play(Landed); });
+                t += run + 0.35;
+                return;
+            }
+            On(t, () => me.Pose(me.Drawn ? BattleRun : Sprint));
+            During(t, t + run, k => me.Move(there * k));
+            t += run;
+            On(t, () => { me.Move(there); if (had != 0) me.Pose(had); else me.Unpose(); });
+            t += 0.01;
+        }
+
+        void Swinging()
+        {
+            began = Clock;
+            if (!m.FromAfar && !thrown && !passes && me.Human && !m.Friendly && b.To != b.By) On(Clock + (file is { Hits.Length: > 0 } ? file.Hits[0] : 0.4), Learn);
+            // An emote is held as a stance is, or the ordinary idle goes over it. If it sends something at a target it's told who; if
+            // what it sends has a path of its own it isn't, since some of those lose what they're showing when there's one.
+            if (emote && (fx.Go == 0 || file is { Homes: true } or { Room: > 0 }))
+            {
+                me.Pose(go, 0, file is { Room: > 0 } ? null : it);
+                return;
+            }
+            if (fx.Go == 0) { me.Play(go, it); return; }
+            // the movement goes underneath, held as a stance is, and the other one's effects and sounds on top without its movement
+            me.Pose(go);
+            me.Play(fx.Go, it, false);
+        }
+
+        // The game can take a moment to load an animation before it starts, and everything here is timed from when it was asked for.
+        // So once it's going, its own clock is what counts: if it's behind, everything still to come waits for it.
+        void Keep(double from, float until)
+        {
+            if (fx.Go != 0 && lasts == 0) return;       // the timing isn't this animation's own
+            (double At, float Into)? first = null;
+            var unit = 0f;
+            var told = false;
+            During(from, from + until + 0.05, _ =>
+            {
+                if (began == 0 || me.Into(go) is not { } into) return;
+                var now = Clock;
+                if (first is not { } f || into < f.Into) { first = (now, into); return; }
+                if (unit == 0)
+                {
+                    if (now - f.At < 0.12) return;
+                    var rate = (into - f.Into) / (now - f.At);
+                    if (rate is > 22 and < 38) unit = 30; else if (rate is > 0.75 and < 1.25) unit = 1;     // frames, or seconds
+                    else { first = (now, into); return; }
+                }
+                var behind = now - began - into / unit;
+                if (Math.Abs(behind) is < 0.025 or > 3) return;
+                beatStart = beatStart.AddSeconds(behind);
+                if (!told) { told = true; BattleTrace.Say($"{b.Move.Name} ({go}) started {behind:0.000} s after it was asked for"); }
+            });
+        }
+
+        bool Busy() => lasts > 0 ? Clock - began < lasts - 0.1 : me.Playing(fx.Go != 0 ? fx.Go : go);
+
+        // how far the animation itself has carried them forward by the time it lands, for next time
+        void Learn()
+        {
+            if (!me.Hands(out var r, out var l)) return;
+            var by = Math.Min(r.Z, l.Z) - 0.6f;
+            by = by < 0.8f ? 0 : Math.Min(by, 12);
+            var key = b.By.Me ? go.ToString() : b.By.Name + go;
+            if (Math.Abs(by - moves.GetValueOrDefault(key)) < 0.4f) return;
+            if (by == 0) moves.Remove(key); else moves[key] = by;
+            BattleTrace.Say($"{b.Move.Name} ({go}) carries them {by:0.0} forward");
+            if (b.By.Me) Plugin.Config.Save();
+        }
+
+        // a long one gets more than one view: around whoever's doing it as it builds, then both of them for the blow
+        void Film(double from, float strike)
+        {
+            if (strike < 3.5f) return;
+            var hits = file!.Hits;
+            var last = 0.0;
+            for (var i = 0; i < hits.Length; i++)
+            {
+                for (var at = last + 2.4; at < hits[i] - 2; at += 2.8) On(from + at, () => CameraCast(me, it, true, true));
+                if (it != me && (i == 0 || hits[i] - hits[i - 1] > 1.5)) On(from + Math.Max(0.1, hits[i] - 0.9), () => CameraClash(me, it));
+                last = hits[i];
+            }
+        }
+
+        void Return()
+        {
+            var n = Clock;
+            // some emotes never end by themselves
+            if (emote || fx.Go != 0) { if (had != 0) me.Pose(had); else me.Settle(); }
+            if (run > 0)
+            {
+                me.Play(Hop);
+                During(n, n + 0.42, k => me.Move(there * (1 - Smooth(k)) + new Vector3(0, 0.9f * MathF.Sin(MathF.PI * k), 0)));
+                On(n + 0.43, () => { me.Move(Vector3.Zero); me.Play(Landed); });
+                n += 0.43;
+            }
+            On(n + 0.35, Over);
+        }
+
+        void Over() => On(Clock + (b.Outcome == Outcome.Miss ? 0.25 : b.Down ? 0.8 : 0), () =>
+        {
+            if (b.To == b.By && b.Outcome == Outcome.Heal && it.Holding != 0) Stand(b.To, it);
+            Ready(b.By); Ready(b.To); EndMove();
+        });
+    }
+
+    /// <summary>How far they can go that way, up to this: no walls, and ground to stand on.</summary>
+    private static float Clear(Vector3 from, Vector3 way, float want)
+    {
+        if (Solid(from + new Vector3(0, 1, 0), way, want + 0.6f) is { } wall) want = Math.Max(0, Math.Min(want, wall - 0.6f));
+        for (; want > 0.5f; want -= 0.7f)
+            if (Solid(from + way * want + new Vector3(0, 2.5f, 0), -Vector3.UnitY, 5) != null) return want;
+        return 0;
+    }
+
+    private static readonly Dictionary<string, float> lunges = [];
+
+    // what's been learned about other people's animations, this session
+    private static readonly Dictionary<string, StrikeTiming> others = [];
+
+    private static readonly Dictionary<uint, (int Hits, DateTime At)> seenAt = [];
+
+    /// <summary>How many times a move of yours was seen to strike; 0 if it hasn't been watched yet.</summary>
+    public static int Seen(uint action)
+    {
+        if (action == 0) action = Opener();
+        var emote = action >= Commsphere.Move.Emote;
+        ActionRow a = default;
+        if (!emote && !Plugin.Dm.GetExcelSheet<ActionRow>().TryGetRow(action, out a)) return 0;
+        if (seenAt.TryGetValue(action, out var had) && (DateTime.UtcNow - had.At).TotalSeconds < 10) return had.Hits;     // asked for every row, every frame
+        var me = Plugin.Ot.LocalPlayer;
+        var timeline = !emote ? (ushort)a.AnimationEnd.RowId : Plugin.Dm.GetExcelSheet<Lumina.Excel.Sheets.Emote>().TryGetRow(action - Commsphere.Move.Emote, out var e) && e.ActionTimeline.Count > 0 ? (ushort)e.ActionTimeline[0].RowId : (ushort)0;
+        var hits = me == null ? 0 : AnimationFile.For(timeline, me.ObjectIndex, new Actor(me.Address, me.GameObjectId).Build)?.Hits.Length ?? 0;
+        if (!emote && hits == 0 && Cfg.Swings.TryGetValue(((uint)a.AnimationEnd.RowId).ToString(), out var k)) hits = k.At.Length;
+        seenAt[action] = (hits, DateTime.UtcNow);
+        return hits;
+    }
+
+    /// <summary>
+    /// A swing up close: every blow in the animation lands as it connects. The first time an animation is used it's watched and
+    /// answered as it goes; after that its timing is known, and it's still watched, so a changed animation is picked up.
+    /// Returns how long to stay there.
+    /// </summary>
+    private static double Blows(Blow b, Actor me, Actor it, ushort go, ushort hit, double t, (Vector3, Vector3)? rest, AnimationTimes? file)
+    {
+        // its own file says exactly when each blow lands
+        if (file is { Hits.Length: > 0 })
+        {
+            var when = new StrikeTiming { At = file.Hits }.Take(b.Move.Hits);
+            Strikes(b, it, hit, when, t);
+            return Math.Clamp(Math.Max(file.Free, when[^1] + 0.35), 0.7, 40);
+        }
+        var name = b.By.Me ? go.ToString() : b.By.Name + go;
+        var known = (b.By.Me ? Cfg.Swings : others).GetValueOrDefault(name);
+        if (!me.Human) known = new StrikeTiming { At = [0.32f], Power = [1], End = 1 };
+        var eye = new StrikeFinder { Rest = rest };
+        double stay;
+        if (known is { At.Length: > 0 } || b.Move.Hits > 0)
+        {
+            var at = (known ?? new StrikeTiming()).Take(b.Move.Hits);
+            Strikes(b, it, hit, at, t);
+            stay = Math.Clamp(Math.Max(known?.End ?? 1, at[^1] + 0.35), 0.7, 3.5);
+            During(t, t + stay + 0.15, _ => { if (me.Hands(out var r, out var l)) eye.Add((float)((DateTime.UtcNow - beatStart).TotalSeconds - t), r, l); });
+        }
+        else
+        {
+            stay = 1.7;
+            var seen = 0;
+            void Landed() { if (seen++ == 0) Connect(b, it, hit); else if (b.Outcome != Outcome.Miss) Touch(b, it, hit, 0, seen, seen + 1); }
+            During(t, t + stay, _ => { if (me.Hands(out var r, out var l) && eye.Add((float)((DateTime.UtcNow - beatStart).TotalSeconds - t), r, l)) Landed(); });
+            On(t + 0.8, () => { if (seen == 0) Landed(); });
+        }
+        On(t + stay + 0.12, () =>
+        {
+            if (eye.Samples < 12) return;
+            var found = eye.Result();
+            if (found.At.Length == 0) return;
+            Plugin.Log.Information($"Commsphere battle: {b.Move.Name} strikes {found.At.Length} times, at {string.Join(", ", found.At.Select(x => x.ToString("0.00")))}, over by {found.End:0.00}{(found.Back > 0 ? $", back into stance at {found.Back:0.00}" : "")}");
+            (b.By.Me ? Cfg.Swings : others)[name] = found;
+            if (b.By.Me && known?.At.Length != found.At.Length) Plugin.Config.Save();
+        });
+        return stay + 0.05;
+    }
+
+    /// <summary>Lands each blow at its time. The damage is shared between them and taken off with the last.</summary>
+    private static void Strikes(Blow b, Actor it, ushort hit, float[] at, double t)
+    {
+        // a miss is a miss once; they're already moving as the first swing comes
+        if (b.Outcome == Outcome.Miss) { On(t + Math.Max(0, at[0] - 0.12), () => Connect(b, it, hit)); return; }
+        if (b.Outcome is Outcome.Heal or Outcome.Defend) { On(t + at[0], () => Connect(b, it, hit)); return; }
+        var parts = StrikeFinder.Split(b.Amount, at.Length);
+        for (var i = 0; i < at.Length; i++)
+        {
+            var k = i;
+            if (k < at.Length - 1) On(t + at[k], () => Touch(b, it, hit, parts[k], k, at.Length));
+            else On(t + at[k], () => Connect(b, it, hit, parts[k], k, at.Length));
+        }
+    }
+
+    /// <summary>One blow of several, before the last.</summary>
+    private static void Touch(Blow b, Actor it, ushort hit, int amount, int index, int count)
+    {
+        if (Fight == null) return;
+        Pops.Add(new Pop(b.To, amount > 0 ? amount.ToString() : "", b.Outcome, false, DateTime.UtcNow, b.Move.Spell, index, count));
+        Sfx.PlayBuiltIn(b.Outcome == Outcome.Critical ? "critical" : "hit", (b.Outcome == Outcome.Graze ? 0.5f : 0.85f) * Loud);
+        it.Play(hit);
+        if (it.Holding == 0) it.Play(b.To.Defending ? Guard : Flinch);
+    }
+
+    private static void Connect(Blow b, Actor? it, ushort hit, int part = -1, int index = 0, int count = 1)
+    {
+        if (Fight == null) return;
+        var low = b.To.Low;
+        var out_ = !b.To.Up;
+        Fight.Land(b);
+        var text = b.Outcome switch { Outcome.Miss => "MISS", Outcome.Defend => "", Outcome.Heal when b.Amount == 0 && b.Gain > 0 => b.Gain.ToString(), _ => (part >= 0 ? part : b.Amount).ToString() };
+        if (text != "") Pops.Add(new Pop(b.To, text, b.Outcome, b.Overkill, DateTime.UtcNow, b.Move.Spell, index, count));
+        if (b.Outcome is Outcome.Hit or Outcome.Graze or Outcome.Critical) Sfx.PlayBuiltIn(b.Outcome == Outcome.Critical || b.Overkill || b.Move.Kind == MoveKind.Overdrive ? "critical" : "hit", (b.Outcome == Outcome.Graze ? 0.55f : 1) * Loud);
+        Tell(b);
+        if (it == null) return;
+        switch (b.Outcome)
+        {
+            case Outcome.Miss:
+            {
+                Sfx.PlayBuiltIn("miss", Loud);
+                var away = Of(b.By) is { } by ? it.Home - (by.Home + by.Shift) : Vector3.UnitZ;
+                away.Y = 0;
+                away = away.LengthSquared() < 0.001f ? Vector3.UnitZ : Vector3.Normalize(away);
+                var t0 = (DateTime.UtcNow - beatStart).TotalSeconds;
+                if (it.Human && !low)
+                {
+                    // they spring back out of reach, land, and jog up to their place again
+                    var back = away * 2.1f;
+                    var had = it.Holding;
+                    it.Play(Hop);
+                    During(t0, t0 + 0.34, k => it.Move(back * Smooth(k) + new Vector3(0, 0.55f * MathF.Sin(MathF.PI * k), 0)));
+                    On(t0 + 0.35, () => { it.Move(back); it.Play(Landed); });
+                    On(t0 + 0.72, () => it.Pose(it.Drawn ? (ushort)50 : (ushort)22));
+                    During(t0 + 0.72, t0 + 1.16, k => it.Move(back * (1 - k)));
+                    On(t0 + 1.17, () => { it.Move(Vector3.Zero); if (had != 0) it.Pose(had); else it.Unpose(); });
+                }
+                else
+                {
+                    // a dummy or a monster has no leap to use, so it sways aside
+                    During(t0, t0 + 0.18, k => it.Move(away * 1.1f * Smooth(k)));
+                    During(t0 + 0.5, t0 + 0.8, k => it.Move(away * 1.1f * (1 - Smooth(k))));
+                    On(t0 + 0.81, () => it.Move(Vector3.Zero));
+                }
+                break;
+            }
+            case Outcome.Defend:
+                if (b.To != b.By && hit != 0 && hit != Struck) it.Play(hit);
+                break;
+            case Outcome.Heal:
+                // on yourself it would cut your own animation short, so that waits until it's over
+                if (b.To == b.By) break;
+                if (hit != Struck) it.Play(hit);      // the plain one is a flinch
+                if (out_ || low && !b.To.Low) Stand(b.To, it);
+                break;
+            default:
+                it.Play(hit);
+                if (b.Down) it.Pose(Fallen, Fall);
+                else if (!low && b.To.Low) it.Pose(Winded, WindedStart);
+                else if (!b.To.Low) it.Play(b.To.Defending ? Guard : Flinch);
+                break;
+        }
+    }
+
+    /// <summary>The line in your chat: what was tried, what came of it, and the rolls.</summary>
+    private static void Tell(Blow b)
+    {
+        var rolls = b.RollA == 0 || b.Move.Spell && b.Outcome != Outcome.Critical ? "" : $" ({b.RollA}+{b.By.Points[5] + 6} vs {b.RollB}+{b.To.Points[5]})";
+        var line = b.Outcome switch
+        {
+            Outcome.Defend when b.Move.Boosts => $"{b.By.Name} uses {b.Move.Name} on {(b.To == b.By ? "themself" : b.To.Name)}: their next attack hits half as hard again.",
+            Outcome.Defend => b.Move.Shields ? $"{b.By.Name} uses {b.Move.Name} on {(b.To == b.By ? "themself" : b.To.Name)}: damage halved until their next turn." : $"{b.By.Name} defends.",
+            Outcome.Heal => $"{b.By.Name} uses {b.Move.Name} on {(b.To == b.By ? "themself" : b.To.Name)}: {(b.Move.Wakes > 0 ? "back on their feet" : b.Gain > 0 && b.Amount > 0 ? $"{b.Amount} HP and {b.Gain} MP back" : b.Gain > 0 ? $"{b.Gain} MP back" : $"{b.Amount} HP back")}.",
+            Outcome.Miss => $"{b.By.Name} tries {b.Move.Name} on {b.To.Name}: miss{rolls}.",
+            _ => $"{b.By.Name} tries {b.Move.Name} on {b.To.Name}: {(b.Outcome == Outcome.Critical ? "critical, " : b.Outcome == Outcome.Graze ? "a graze, " : "")}{b.Amount} damage{rolls}.{(b.Overkill ? " Overkill!" : "")}{(b.Down ? $" {b.To.Name} is knocked out." : "")}",
+        };
+        if (!Watching) Plugin.Chat.Print(Disguise.Of("[Commsphere] " + line));
+    }
+
+    private static void Stand(Fighter f, Actor a)
+    {
+        if (f.Low) a.Pose(Winded, WindedStart);
+        else a.Unpose();
+    }
+
+    private static void EndMove()
+    {
+        if (Fight == null || Acting is not { } b) return;
+        Acting = null;
+        Fight.Next(b.Move);
+        if (Fight.Over) { Finish(); return; }
+        NextTurn();
+    }
+
+    private static void NextTurn()
+    {
+        Unpick();
+        if (Watching) { To(Phase.Theirs); return; }
+        To(Online ? Fight!.Now!.Me ? Phase.Pick : Phase.Theirs : Fight!.Now!.Ours || !Cfg.TheirsAuto ? Phase.Pick : Phase.Theirs);
+        CameraField();
+        if (Now == Phase.Pick) Sfx.Request(Sfx.Kind.Open);
+    }
+
+    /// <summary>Something another player did, when it's their turn.</summary>
+    private static void Heed(Fighter by, DuelMove d)
+    {
+        if (d.Left != 0) { Went(by); return; }
+        if (Fight!.Now != by || (Watching ? Spectate.Target(d) : Duel.Target(d)) is not { } to)
+        {
+            if (Watching) { Stop(); return; }
+            Plugin.Log.Warning($"Commsphere battle: got {by.Name}'s {d.M} (number {d.N}) on {Fight.Now?.Name}'s turn");
+            Plugin.Chat.Print("[Commsphere] The battle got out of step with the others and was called off.");
+            Stop();
+            return;
+        }
+        Perform(Fight.Receive(d, to));
+    }
+
+    /// <summary>Another player fled or dropped out: they go down as gone, and it carries on without them.</summary>
+    private static void Went(Fighter f)
+    {
+        if (f.Me) { Plugin.Chat.Print("[Commsphere] You dropped out of the battle."); Stop(); return; }
+        if (!Watching) Plugin.Chat.Print(Disguise.Of($"[Commsphere] {f.Name} fled."));
+        var theirs = Fight!.Now == f;
+        var aimed = PickedTarget == f;
+        if (Fight.Leave(f)) { Finish(); return; }
+        if (theirs || aimed) NextTurn();
+    }
+
+    private static void Finish()
+    {
+        var won = Fight!.Won;
+        To(won ? Phase.Won : Phase.Lost);
+        beats.Clear();
+        beatStart = DateTime.UtcNow;
+        if (Watching)
+        {
+            On(0.7, () => { foreach (var f in Fight!.Side(won).Where(f => f.Up)) if (Of(f) is { } a) { a.Unpose(); a.Play(WinPose); } });
+            return;
+        }
+        if (won)
+        {
+            On(0.7, () =>
+            {
+                foreach (var f in Fight.Side(true).Where(f => f.Up)) if (Of(f) is { } a) { a.Unpose(); a.Play(WinPose); }
+                BattleMusic.Victory();
+                CameraWin();
+            });
+        }
+        else
+        {
+            On(0.7, BattleMusic.Defeat);
+            On(0.9, CameraLose);
+        }
+    }
+
+    // ---------- every frame ----------
+
+    private static Vector3 lastSpot;
+
+    /// <summary>A movement key is down (and you're not typing).</summary>
+    private static bool Walking
+    {
+        get
+        {
+            try { return !Dalamud.Bindings.ImGui.ImGui.GetIO().WantTextInput && !BattleScreen.Typing && MoveKeys.Any(k => Plugin.Keys[k]); }
+            catch { return false; }
+        }
+    }
+
+    private static DateTime escSeen = DateTime.MinValue;
+    private static bool escOurs;
+
+    /// <summary>Esc backs out of a battle menu, and the game doesn't hear it. At the first menu, or while you're typing, it's the game's as usual.</summary>
+    private static void Escape()
+    {
+        const Dalamud.Game.ClientState.Keys.VirtualKey esc = Dalamud.Game.ClientState.Keys.VirtualKey.ESCAPE;
+        try
+        {
+            if (!Plugin.Keys[esc]) return;
+            var fresh = (DateTime.UtcNow - escSeen).TotalSeconds > 0.2;      // holding it isn't pressing it again
+            escSeen = DateTime.UtcNow;
+            if (fresh) escOurs = !Dalamud.Bindings.ImGui.ImGui.GetIO().WantTextInput && !BattleScreen.Typing && UI.BattleHud.Back();
+            if (escOurs) Plugin.Keys[esc] = false;
+        }
+        catch { }
+    }
+
+    private static readonly Dalamud.Game.ClientState.Keys.VirtualKey[] MoveKeys =
+        [Dalamud.Game.ClientState.Keys.VirtualKey.W, Dalamud.Game.ClientState.Keys.VirtualKey.A, Dalamud.Game.ClientState.Keys.VirtualKey.S, Dalamud.Game.ClientState.Keys.VirtualKey.D, Dalamud.Game.ClientState.Keys.VirtualKey.SPACE];
+
+    private static void Play()
+    {
+        var t = (DateTime.UtcNow - beatStart).TotalSeconds;
+        foreach (var b in beats.ToArray())
+        {
+            if (b.Done || t < b.From || Fight == null) continue;
+            if (t >= b.To) b.Done = true;
+            b.Do(b.To <= b.From ? 1 : (float)Math.Clamp((t - b.From) / (b.To - b.From), 0, 1));
+        }
+    }
+
+    /// <summary>Every frame of a battle you're only watching.</summary>
+    private static void Look()
+    {
+        if (!Plugin.Cs.IsLoggedIn || Plugin.Ot.LocalPlayer == null || Plugin.Cs.TerritoryType != zone || Plugin.Cond[ConditionFlag.BetweenAreas] || Plugin.Cond[ConditionFlag.BoundByDuty]) { Stop(); return; }
+        Play();
+        if (Fight == null) return;
+        foreach (var a in actors.Values) { a.Check(); a.Hold(); a.Stand(); }
+        Pops.RemoveAll(p => (DateTime.UtcNow - p.At).TotalSeconds > 1.6);
+        if (!opened) { opened = true; LineUp(); }
+        Weapons();
+        if (Now == Phase.Glass && Age > 0.7) To(Phase.Theirs);
+        if (Now is Phase.Won or Phase.Lost && Age > 6) { Stop(); return; }
+        if (Now != Phase.Theirs || Spectate.Next() is not { } said) return;
+        if (said.By == null) { Stop(); return; }
+        Heed(said.By, said.Move);
+    }
+
+    public static void Tick()
+    {
+        if (Fight == null) return;
+        if (Watching) { try { Look(); } catch (Exception e) { Plugin.Log.Error(e, "Commsphere battle nearby"); Stop(); } return; }
+        try
+        {
+            if (!Plugin.Cs.IsLoggedIn || Plugin.Ot.LocalPlayer is not { } me || Plugin.Cs.TerritoryType != zone || Plugin.Cond[ConditionFlag.InCombat] ||
+                Plugin.Cond[ConditionFlag.BetweenAreas] || Plugin.Cond[ConditionFlag.Mounted] || !Online && Fight.All.Any(f => Find(f.ObjectId) == null))
+            {
+                if (Plugin.Cs.IsLoggedIn) Plugin.Chat.Print("[Commsphere] The fight was called off.");
+                Stop();
+                return;
+            }
+
+            // walking ends a held pose, so you're never stuck kneeling
+            var moved = Vector3.DistanceSquared(me.Position, lastSpot) > 0.0004f || Walking;
+            lastSpot = me.Position;
+            if (moved && (Now is Phase.Pick or Phase.Write or Phase.Theirs) && Fight.All.FirstOrDefault(f => f.Me) is { } mine && Of(mine) is { Holding: not 0 } ma) ma.Unpose();
+
+            Escape();
+            Play();
+            if (Fight == null) return;
+            foreach (var a in actors.Values)
+            {
+                a.Check();
+                // you can turn and walk while it isn't anybody's move
+                if (a.Address == me.Address && Now is not (Phase.Act or Phase.Glass)) a.Release();
+                a.Hold();
+                a.Stand();
+            }
+            Pops.RemoveAll(p => (DateTime.UtcNow - p.At).TotalSeconds > 1.6);
+            CameraTick();
+            Posing();
+            if (DateTime.UtcNow >= musicAt) { musicAt = DateTime.MaxValue; BattleMusic.Battle(); }
+            if (Now == Phase.Glass && Age > 0.6 && !opened) { opened = true; LineUp(); CameraOpen(); }
+            if (Now != Phase.Glass || Age > 0.6) Weapons();
+            if (Now != Phase.Glass || Age > 0.6) BattleScreen.Tick();     // after the shatter has its picture of the screen
+
+            if (Online && Now is (Phase.Pick or Phase.Write) && Duel.Gone() is { } gone) Went(gone);
+            if (Fight == null) return;
+
+            switch (Now)
+            {
+                case Phase.Glass when Age > (Cfg.Glass ? 2.9 : 0.4): NextTurn(); break;
+                case Phase.Write when DateTime.UtcNow >= fireAt && Picked is { } m && PickedTarget is { } to:
+                    var blow = Fight.Roll(m, to, string.Join("\n", posts));
+                    Unpick();
+                    if (Online) Duel.Sent(blow); else Spectate.Sent(blow);
+                    Perform(blow);
+                    break;
+                case Phase.Theirs when Online:
+                    if (Duel.Next() is { } said) Heed(said.By, said.Move);
+                    break;
+                case Phase.Theirs when Age > 1.1:
+                    var (mv, tgt) = Fight.Choose();
+                    var theirs = Fight.Roll(mv, tgt);
+                    Spectate.Sent(theirs);
+                    Perform(theirs);
+                    break;
+            }
+        }
+        catch (Exception e)
+        {
+            Plugin.Log.Error(e, "Commsphere battle stopped");
+            Plugin.Chat.Print("[Commsphere] The fight hit a problem and was called off. Details are in /xllog.");
+            Stop();
+        }
+    }
+
+    // ---------- the battle line ----------
+
+    /// <summary>Turns someone to face the other side, ready.</summary>
+    private static void Ready(Fighter f)
+    {
+        if (Fight == null || !f.Up || Of(f) is not { } a) return;
+        var foes = Fight.Side(!f.Ours).Where(x => x.Up).Select(Of).Where(x => x != null).Select(x => x!.Home).ToList();
+        if (foes.Count > 0) a.Face(foes.OrderBy(p => Vector3.DistanceSquared(p, a.Home)).First());
+    }
+
+    /// <summary>
+    /// The two sides facing each other with room between them. Whoever's already well placed stays put; the others are drawn in a
+    /// line: the other side across from you, and yours beside you. You're never moved, so walking still works as you'd expect.
+    /// </summary>
+    private static void LineUp()
+    {
+        // from outside, the line's drawn from whoever's battle it is
+        if ((Fight?.All.FirstOrDefault(f => f.Me) ?? Fight?.All.FirstOrDefault(f => f.Ours && Of(f) != null)) is not { } mine || Of(mine) is not { } me) return;
+        var all = Fight!.All.Where(f => f != mine && Of(f) != null).Select(f => (f.Ours, A: Of(f)!)).ToList();
+        var foes = all.Where(x => !x.Ours).Select(x => x.A).ToList();
+        if (foes.Count == 0) return;
+        var d = foes.Select(a => a.Real).Aggregate((x, y) => x + y) / foes.Count - me.Real;
+        d.Y = 0;
+        var ahead = d.LengthSquared() < 0.3f ? new Vector3(MathF.Sin(me.Yaw), 0, MathF.Cos(me.Yaw)) : Vector3.Normalize(d);
+        var across = new Vector3(ahead.Z, 0, -ahead.X);
+
+        // between the edges of the two sides: about six yalms, more for something big
+        var big = foes.Max(a => a.Wide);
+        var gap = 6f + Math.Min(4, big * 0.5f);
+        if (!foes.All(a => Flat(a.Real, me.Real) - a.Wide is var g && g >= gap - 2 && g <= gap + 4) || Crowded(foes))
+            Row(foes, a => gap + a.Wide, 0);
+        var ours = all.Where(x => x.Ours).Select(x => x.A).ToList();
+        if (ours.Count > 0 && (Crowded([me, .. ours]) || ours.Any(a => Flat(a.Real, me.Real) > 7 || Vector3.Dot(a.Real - me.Real, ahead) > 2)))
+            Row(ours, _ => -0.8f, 1);
+        // the game's own characters stay put; other players are left to stand and move as they like
+        foreach (var (_, a) in all) if (a.Npc) a.Pin();
+        foreach (var f in Fight.All) Ready(f);
+
+        static bool Crowded(List<Actor> who) => who.Any(a => who.Any(b => a != b && Flat(a.Real, b.Real) < (a.Wide + b.Wide) * 0.8f + 0.5f));
+
+        // side by side across the line, in the order they already stand; with a gap in the middle for you on your own side
+        void Row(List<Actor> who, Func<Actor, float> out_, int besideYou)
+        {
+            who = who.OrderBy(a => Vector3.Dot(a.Real - me.Real, across)).ToList();
+            var at = new float[who.Count];
+            if (besideYou == 1)
+                for (var i = 0; i < who.Count; i++) at[i] = (i % 2 == 0 ? 1 : -1) * (i / 2 + 1) * 2.4f;
+            else
+            {
+                for (var i = 1; i < who.Count; i++) at[i] = at[i - 1] + Math.Max(2.4f, who[i - 1].Wide + who[i].Wide + 0.8f);
+                var half = at[^1] / 2;
+                for (var i = 0; i < who.Count; i++) at[i] -= half;
+            }
+            if (besideYou == 1) Array.Sort(at);
+            // the way they already are first; with a wall or a drop there, turned a little either way, then closer in
+            var best = new Vector3?[who.Count];
+            foreach (var near in new[] { 1f, 0.8f, 0.6f })
+                foreach (var turn in besideYou == 1 ? new[] { 0f } : [0f, 0.4f, -0.4f, 0.9f, -0.9f, 1.5f, -1.5f])
+                {
+                    if (best.All(b => b != null)) break;
+                    var by = Quaternion.CreateFromAxisAngle(Vector3.UnitY, turn);
+                    var spots = who.Select((a, i) => Stands(me.Real + Vector3.Transform(ahead * out_(a) + across * at[i], by) * near)).ToArray();
+                    if (spots.Count(x => x != null) > best.Count(x => x != null)) best = spots;
+                }
+            for (var i = 0; i < who.Count; i++)
+                if (best[i] is { } spot) { who[i].Station = spot - who[i].Real; who[i].Move(Vector3.Zero); }
+        }
+
+        // somewhere with ground under it, a slope at most from where you are, and nothing solid on the way there
+        Vector3? Stands(Vector3 p)
+        {
+            if (Solid(p + new Vector3(0, 2.5f, 0), -Vector3.UnitY, 5) is not { } down) return null;
+            p.Y += 2.5f - down;
+            var from = me.Real + new Vector3(0, 1.3f, 0);
+            var way = p + new Vector3(0, 1.3f, 0) - from;
+            return Solid(from, Vector3.Normalize(way), way.Length() + 0.4f) == null ? p : null;
+        }
+    }
+
+    // ---------- weapons ----------
+
+    private static bool drewMine;
+    private static DateTime nextDraw = DateTime.MinValue;
+
+    /// <summary>
+    /// Everyone's weapon comes out. Yours with the game's own /battlemode, so people around you see it as well; it's drawn again
+    /// if the game puts it away while you're writing.
+    /// </summary>
+    private static void Weapons()
+    {
+        if (DateTime.UtcNow < nextDraw || Fight == null || Now is not (Phase.Glass or Phase.Pick or Phase.Write or Phase.Theirs)) return;
+        nextDraw = DateTime.UtcNow.AddSeconds(2.5);
+        foreach (var f in Fight.All)
+        {
+            if (Of(f) is not { } a || a.Holding != 0) continue;
+            if (!f.Me) a.Arm(true);
+            else if (!a.Drawn) { drewMine = true; RpTag.Send("/battlemode on"); }
+        }
+    }
+
+    private static void Sheathe()
+    {
+        nextDraw = DateTime.MinValue;
+        if (!drewMine) return;
+        drewMine = false;
+        if (Plugin.Cs.IsLoggedIn && !Plugin.Cond[ConditionFlag.InCombat]) RpTag.Send("/battlemode off");
+    }
+
+    // ---------- the camera ----------
+
+    // How FFX films a battle, from going through its boss fights second by second: a still, wide view of the field while
+    // you choose, that now and then changes to another; hard cuts, never a glide, when somebody acts; a low view up at whoever
+    // is casting, against the sky; then a cut to the target from behind them, from the caster's side or from high above as it
+    // lands; run-ups from behind the runner or side on; big moves get a close look first. Which one you get is chance, and
+    // never the same one twice running.
+
+    /// <summary>One set-up: what it looks at (followed as it moves), from which way round, how high, how far, and a slow drift.</summary>
+    private sealed record Shot(string Name, Func<Vector3> Focus, float H, float V, float D, float TurnBy = 0, float RiseBy = 0, float BackBy = 0);
+
+    private static bool camSaved, opened;
+    private static bool taken;                       // you've moved the camera yourself since this move began
+    private static float camH, camV, camD;           // where you had it
+    private static float lastH, lastV;               // where we left it, to notice you turning it yourself
+    private static Shot? shot;
+    private static DateTime shotAt;
+    private static string lastShot = "";
+    private static int fieldFor;                     // turns the present view of the field has left
+    private static Vector3? pivot;
+    private static int shoved;                       // frames in a row the camera wasn't where it was put
+    private static float lift, liftWant, level;
+
+    private static FFXIVClientStructs.FFXIV.Client.Game.Camera* Cam => CameraManager.Instance() == null ? null : CameraManager.Instance()->Camera;
+
+    // the game's camera always circles you; this lets it circle any spot instead
+    private delegate void PivotFn(FFXIVClientStructs.FFXIV.Client.Game.Camera* cam, GameObj* who, Vector3* at, byte swap);
+    private static Dalamud.Hooking.Hook<PivotFn>? pivotHook;
+    private static bool pivotBad;
+
+    private static void PivotOver(FFXIVClientStructs.FFXIV.Client.Game.Camera* cam, GameObj* who, Vector3* at, byte swap)
+    {
+        pivotHook!.Original(cam, who, at, swap);
+        Pins.Last();
+        if (pivot is not { } p || at == null || pivotBad || cam != Cam) return;
+        // if what came back isn't near the person it's about, this isn't the function it used to be: leave it alone
+        if (who != null && Vector3.Distance(*at, new Vector3(who->Position.X, who->Position.Y, who->Position.Z)) > 12) { pivotBad = true; return; }
+        *at = p;
+    }
+
+    private static void CameraSave()
+    {
+        camSaved = false; shot = null; pivot = null; lastShot = ""; fieldFor = 0;
+        if (!Cfg.Camera || Cam == null) return;
+        camH = Cam->DirH; camV = Cam->DirV; camD = Cam->Distance;
+        camSaved = true;
+        if (pivotBad) return;
+        try
+        {
+            pivotHook ??= Plugin.Hooks.HookFromAddress<PivotFn>((*(nint**)Cam)[16], PivotOver);
+            pivotHook.Enable();
+        }
+        catch (Exception e) { pivotBad = true; Plugin.Log.Warning(e, "Commsphere battle: the camera will stay on you"); }
+    }
+
+    public static void Dispose() { Stop(); Pins.Dispose(); pivotHook?.Dispose(); pivotHook = null; }
+
+    private static float Side() => Random.Shared.Next(2) == 0 ? 1 : -1;
+    private static bool Chance(int inHundred) => Random.Shared.Next(100) < inHundred;
+    private static Vector3 Chest(Actor a) => a.Home + a.Shift + a.Away + new Vector3(0, a.Tall * 0.62f, 0);
+    private static float Line(Vector3 from, Vector3 to) => MathF.Atan2(to.X - from.X, to.Z - from.Z);
+    private static float Flat(Vector3 a, Vector3 b) => new Vector2(a.X - b.X, a.Z - b.Z).Length();
+
+    private static List<Figure> Bodies() => Fight == null ? [] : Fight.All.Select((f, i) => (f, i)).Where(x => x.f.Up && Of(x.f) != null).Select(x => ToBody(x.i, Of(x.f)!)).ToList();
+    private static Figure ToBody(int i, Actor a) => new(i, a.Home + a.Shift + a.Away, a.Tall, a.Wide);
+
+    private static float? Solid(Vector3 from, Vector3 way, float dist)
+    {
+        try { return FFXIVClientStructs.FFXIV.Common.Component.BGCollision.BGCollisionModule.RaycastMaterialFilter(from, way, out var h, dist) ? Vector3.Distance(from, new Vector3(h.Point.X, h.Point.Y, h.Point.Z)) : null; }
+        catch { return null; }
+    }
+
+    private static bool Cut(Actor[] about, params Shot[] any) => Cut(about, null, Vector3.Zero, any);
+    private static bool inOrder;                     // the first good one, rather than any
+
+    /// <summary>
+    /// Cuts to one of these at random, not the last one used. Each is checked first (see <see cref="BattleView"/>), for where
+    /// they stand now, for how it'll have drifted, and if someone's about to run, for the way there and where they'll end up.
+    /// </summary>
+    private static bool Cut(Actor[] about, Actor? runs, Vector3 there, params Shot[] any)
+    {
+        if (!camSaved || pivotBad || Cam == null || Fight == null) return false;
+        var screen = Dalamud.Bindings.ImGui.ImGui.GetMainViewport().Size;
+        var view = new BattleView(Solid, Math.Clamp(Cam->FoV, 0.4f, 1.3f), screen.X / Math.Max(1, screen.Y));
+        var most = Math.Min(Cam->MaxDistance, 18f);
+        var was = runs?.Shift ?? Vector3.Zero;
+        foreach (var s in (inOrder ? any.OrderBy(x => x.Name == lastShot) : any.OrderBy(x => (x.Name == lastShot ? 1f : 0) + Random.Shared.NextSingle() * 0.99f)))
+        {
+            float v = s.V, d = Math.Clamp(s.D, Cam->MinDistance, most);
+            var good = true;
+            try
+            {
+                for (var round = 0; round < 2 && good; round++)        // twice: raising it for one place can upset another
+                    foreach (var k in runs == null ? [0f] : new[] { 0f, 0.5f, 1f })
+                        foreach (var t in s.TurnBy == 0 && s.BackBy <= 0 ? [0f] : new[] { 0f, 2f })
+                        {
+                            if (runs != null) runs.Shift = runs.OnGround(was with { Y = 0 } + there * k);
+                            var all = Bodies();
+                            var seen = all.Where(b => Fight.All[b.Id] is var f && about.Any(a => Of(f)?.Address == a.Address)).ToList();
+                            if (view.Settle(s.Focus(), s.H + s.TurnBy * t, v, d + Math.Max(0, s.BackBy) * t, most, seen, all) is not { } fix) { good = false; break; }
+                            v = fix.V; d = Math.Max(d, fix.D - Math.Max(0, s.BackBy) * t);
+                        }
+            }
+            finally { if (runs != null) runs.Shift = was; }
+            if (!good) continue;
+            // a push in stops where it was checked
+            shot = s with { V = v, D = d - (s.BackBy < 0 ? s.BackBy * 2.2f : 0) };
+            shotAt = DateTime.UtcNow;
+            lastShot = s.Name;
+            shoved = 0;
+            lift = liftWant = 0;
+            level = float.NaN;
+            Film();
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>Whoever's gathering a move: up at them from low in front, from the side, or over their shoulder.</summary>
+    private static void CameraCast(Actor by, Actor to, bool slow, bool always)
+    {
+        if (!always && !Chance(slow ? 90 : 65)) return;
+        var line = by.Address == to.Address ? by.Yaw : Line(by.Home, to.Home);
+        float q = Side(), tall = by.Tall;
+        var low = new Shot("low", () => Chest(by), line + q * 0.55f, 0.10f, 1.6f + tall * 1.05f, q * 0.06f);
+        var front = new Shot("front", () => Chest(by), line + q * 0.3f, 0, 1.4f + tall * 1.0f, -q * 0.05f);
+        var side = new Shot("profile", () => Chest(by), line + q * 1.25f, 0, 1.9f + tall * 0.95f, 0, 0, -0.12f);
+        var over = new Shot("shoulder", () => Chest(by) + new Vector3(MathF.Sin(line), 0, MathF.Cos(line)) * 1.2f, line + MathF.PI + q * 0.45f, -0.10f, 2.6f + tall, 0, 0, -0.1f);
+        var high = new Shot("above", () => Chest(by), line + q * 0.8f, -0.75f, 3.2f + tall * 1.2f, q * 0.06f);
+        if (always) Cut([by], low, front); else Cut([by], low, low with { Name = "low 2", H = line - q * 0.8f, V = 0.04f }, side, over, high);
+    }
+
+    // How FFX films an overdrive, from stepping through Tidus's, Wakka's and Auron's half a second at a time: a high three-quarter
+    // view while they gather it; then in tight and low, head and shoulders against the sky, pushing in or coming slowly round; hard
+    // cuts every second and a half to two and a half, from low to straight above to behind; over their shoulder as it's let go;
+    // the target from in front, held still, while the hits land; and for the last, a white flash and a low wide view of whoever
+    // took it, held until it's over.
+
+    private static void First(Actor[] about, params Shot[] any)
+    {
+        if (taken || Fight == null) return;
+        inOrder = true;
+        try { Cut(about, any); } finally { inOrder = false; }
+    }
+
+    private static float Toward(Actor by, Actor to) => by.Address == to.Address ? by.Yaw : Line(by.Home + by.Shift, to.Home + to.Shift);
+
+    private static void Announce(Actor by, Actor to)
+    {
+        float line = Toward(by, to), q = Side(), tall = by.Tall;
+        First([by], new Shot("announce", () => Chest(by), line + q * 0.7f, -0.55f, 1.9f + tall * 1.05f, q * 0.05f, 0, -0.18f), new Shot("announce 2", () => Chest(by), line - q * 0.6f, -0.42f, 2f + tall * 1.1f, 0, 0, -0.15f));
+    }
+
+    /// <summary>Close on whoever's doing it. These are meant to crop, so only what's in the way is checked.</summary>
+    private static void Hero(Actor by, Actor to, int which, float q)
+    {
+        float line = Toward(by, to), tall = by.Tall;
+        Vector3 Face() => by.Home + by.Shift + by.Away + new Vector3(0, tall * 0.74f, 0);
+        Shot low = new("hero low", Face, line + q * 0.5f, 0.17f, 1.0f + tall * 0.75f, q * 0.11f),
+            side = new("hero side", Face, line + q * 1.35f, 0.05f, 1.1f + tall * 0.8f, 0, 0, -0.16f),
+            above = new("hero above", () => Chest(by), line + q * 2.2f, -1.2f, 2.4f + tall * 1.2f, q * 0.16f),
+            behind = new("hero behind", Face, line + MathF.PI - q * 0.55f, 0.10f, 1.5f + tall * 0.95f, -q * 0.08f),
+            whole = new("hero whole", () => Chest(by), line - q * 0.8f, 0.10f, 2.0f + tall * 1.3f, -q * 0.09f);
+        First([], (which % 5) switch { 0 => [low, side, whole], 1 => [above, side, low], 2 => [side, low, whole], 3 => [whole, low, side], _ => [behind, low, side] });
+    }
+
+    /// <summary>Past whoever's doing it, to whoever it's for.</summary>
+    private static void Shoulder(Actor by, Actor to, float q)
+    {
+        float line = Toward(by, to), gap = Flat(by.Home + by.Shift, to.Home), size = to.Tall + to.Radius;
+        Vector3 Past() => Vector3.Lerp(Chest(by), Chest(to), 0.6f);
+        var back = gap * 0.6f + 2.1f + by.Tall * 0.5f;
+        // up in the air: from behind and above, down past them
+        if (by.Away.Y > 0.8f)
+        {
+            Shot From(string name, float h, float v, float more) => new(name, () => Vector3.Lerp(Chest(by), Chest(to), 0.45f), line + MathF.PI + h, v, gap * 0.5f + 3 + by.Tall * 0.6f + more);
+            First([by, to], From("in the air", q * 0.4f, -0.12f, 0), From("in the air 2", -q * 0.6f, 0.02f, 0.5f), From("in the air 3", q * 1.0f, -0.05f, 1.5f), From("in the air 4", q * 1.4f, 0, 3));
+            if (shot is { Name: var got } && got.StartsWith("in the air")) return;
+        }
+        First([to], new Shot("past them", Past, line + MathF.PI + q * 0.26f, 0.03f, back), new Shot("past them 2", Past, line + MathF.PI - q * 0.42f, -0.05f, back + 0.4f),
+            new Shot("struck", () => Chest(to), line + MathF.PI + q * 0.6f, -0.26f, 2.6f + size * 1.1f), new Shot("past them high", Past, line + MathF.PI + q * 0.5f, -0.35f, back + 1));
+    }
+
+    private static void CameraStruck(Actor by, Actor to, float q)
+    {
+        float line = Toward(by, to), size = to.Tall + to.Radius;
+        First([to], new Shot("struck", () => Chest(to), line + MathF.PI + q * 0.55f, -0.3f, 2.4f + size * 1.1f, 0, 0, 0.08f), new Shot("struck 2", () => Chest(to), line + MathF.PI - q * 0.8f, -0.12f, 2.6f + size * 1.1f), Wide("wide", 1.3f * q, -0.14f));
+    }
+
+    private static void Both(Actor by, Actor to, float q)
+    {
+        float line = Toward(by, to), gap = Flat(by.Home + by.Shift, to.Home), size = to.Tall * 0.8f + to.Radius;
+        Vector3 Between() => Vector3.Lerp(Chest(by), Chest(to), 0.55f);
+        var d = 2.6f + size + Math.Max(0, gap - 2) * 0.72f;
+        First([by, to], new Shot("side on", Between, line + q * 1.4f, 0.05f, d), new Shot("side on 2", Between, line - q * 1.15f, -0.08f, d + 0.5f), new Shot("struck", () => Chest(to), line + MathF.PI + q * 0.6f, -0.26f, 2.6f + (to.Tall + to.Radius) * 1.1f));
+    }
+
+    private static void Aftermath(Actor by, Actor to, float q)
+    {
+        float line = Toward(by, to), size = to.Tall + to.Radius;
+        Vector3 At() => to.Home + to.Shift + new Vector3(0, to.Tall * 0.5f, 0);
+        First([to], new Shot("aftermath", At, line + MathF.PI + q * 1.0f, 0.09f, 3.0f + size * 1.25f, q * 0.04f, 0, 0.16f), new Shot("aftermath 2", At, line + MathF.PI - q * 0.8f, -0.02f, 3.2f + size * 1.25f, 0, 0, 0.16f), Wide("wide", 1.3f * q, -0.14f));
+    }
+
+    /// <summary>The whole of an overdrive from when they move, planned around when it lands.</summary>
+    private static void Direct(Blow b, Actor me, Actor it, double from, float[] at, float length, bool thrown)
+    {
+        if (!Cfg.Camera) return;
+        float q = Side(), free = 0, cut = -9;
+        var turn = Random.Shared.Next(2) * 2;           // starts low or from the side
+        var alone = it == me || it.Address == me.Address;
+        void Close(float a, float z)
+        {
+            if (z - a < 0.8f) return;
+            var n = Math.Max(1, (int)MathF.Round((z - a) / 2.1f));
+            for (var i = 0; i < n; i++)
+            {
+                var w = turn++;
+                if (w % 2 == 0) q = -q;
+                var side = q;
+                cut = a + (z - a) * i / n;
+                On(from + cut + 0.02, () => Hero(me, it, w, side));
+            }
+        }
+        if (alone) { Close(0, Math.Max(length, 1)); return; }
+        for (var i = 0; i < at.Length; i++)
+        {
+            var last = i == at.Length - 1;
+            var to = Math.Max(0, at[i] - (last ? 0.4f : 0.6f));
+            Close(free, to);
+            if (to - cut >= 0.75f && (i == 0 || to >= free - 0.2f || last && at[i] - at[0] > 1.2f))
+            {
+                var side = q;
+                var how = b.Move.Friendly ? 1 : last || i == 0 ? thrown || i == 0 ? 0 : 2 : i % 2 == 1 ? 1 : 2;
+                cut = to;
+                On(from + to + 0.02, () => { if (how == 0) Shoulder(me, it, side); else if (how == 1) CameraStruck(me, it, side); else Both(me, it, side); });
+            }
+            free = at[i] + 0.8f;
+            if (!last) continue;
+            var end = q;
+            if (b.Outcome is not (Outcome.Miss or Outcome.Heal or Outcome.Defend)) On(from + at[i], () => Flash = DateTime.UtcNow.AddSeconds(0.3));
+            On(from + at[i] + 0.4, () => Aftermath(me, it, end));
+        }
+    }
+
+    /// <summary>It's let go: cut to who it's for.</summary>
+    private static void CameraRelease(Actor by, Actor to)
+    {
+        if (!camSaved || by.Address == to.Address && shot != null || !Chance(shot != null ? 88 : 30)) return;
+        var line = Line(by.Home, to.Home);
+        float q = Side(), size = to.Tall + to.Radius;
+        Cut([to], new Shot("receive", () => Chest(to), line + q * 0.5f, -0.28f, 2.8f + size * 1.1f),
+            new Shot("target", () => Chest(to), line + MathF.PI + q * 0.55f, 0, 2.6f + size * 1.1f, q * 0.03f),
+            new Shot("target side", () => Chest(to), line + q * 1.35f, -0.03f, 2.6f + size * 1.1f),
+            new Shot("overhead", () => to.Home + new Vector3(0, to.Tall * 0.4f, 0), line + q * 0.6f, -1.2f, 4.5f + size * 1.3f, q * 0.08f),
+            Wide("wide", 1.3f * q, -0.14f));
+    }
+
+    /// <summary>Someone runs in: from behind them, alongside, from behind who they're running at, or just the field as it was.</summary>
+    private static void CameraRush(Actor by, Actor to, bool always, Vector3 there)
+    {
+        if (!always && !Chance(70)) return;
+        var line = Line(by.Home, to.Home);
+        float q = Side(), gap = Flat(by.Home, to.Home), size = to.Tall + to.Radius;
+        Cut([by, to], by, there, new Shot("chase", () => Chest(by) + new Vector3(0, 0.1f, 0), line + MathF.PI + q * 0.5f, -0.08f, 2.6f + by.Tall * 0.9f + to.Tall * 0.25f),
+            new Shot("alongside", () => Vector3.Lerp(Chest(by), Chest(to), 0.45f), line + q * 1.4f, -0.04f, 3.2f + gap * 0.45f + to.Tall * 0.5f),
+            new Shot("incoming", () => Vector3.Lerp(Chest(to), Chest(by), 0.25f), line + q * 0.4f, -0.12f, 2.6f + size),
+            new Shot("low field", () => Vector3.Lerp(Chest(by), Chest(to), 0.6f) , line + q * 1.05f, 0.02f, 3.4f + gap * 0.4f + to.Tall * 0.5f),
+            new Shot("above", () => Vector3.Lerp(by.Home + by.Shift, to.Home, 0.6f), line + q * 0.9f, -0.85f, 5f + gap * 0.4f + size * 0.6f));
+    }
+
+    /// <summary>The swing itself, sometimes from closer in.</summary>
+    private static void CameraImpact(Actor by, Actor to)
+    {
+        if (shot != null && Chance(45)) CameraClash(by, to);
+    }
+
+    private static void CameraClash(Actor by, Actor to)
+    {
+        if (!camSaved || shot == null) return;
+        var line = Line(by.Home, to.Home);
+        float q = Side(), size = to.Tall * 0.8f + to.Radius + Math.Max(0, Flat(by.Home + by.Shift, to.Home) - 3) * 0.75f;
+        Vector3 Between() => Vector3.Lerp(Chest(by), Chest(to), 0.5f);
+        Cut([by, to], new Shot("clash", Between, line + q * 1.3f, 0, 2.6f + size, q * 0.10f),
+            new Shot("clash behind", Between, line + MathF.PI + q * 0.8f, -0.06f, 2.8f + size),
+            new Shot("clash high", Between, line + q * 1.0f, -0.5f, 3.0f + size));
+    }
+
+    /// <summary>Everyone in view, from this far round from the line between the two sides.</summary>
+    private static Shot Wide(string name, float round, float v, float near = 0, float push = 0)
+    {
+        var ours = Middle(true);
+        var theirs = Middle(false);
+        var line = Line(ours, theirs);
+        var spread = Flat(ours, theirs);
+        var tall = 2f;
+        foreach (var f in Fight!.All)
+            if (Of(f) is { } a) { tall = Math.Max(tall, a.Tall); spread = Math.Max(spread, Flat(a.Home, (ours + theirs) / 2) * 1.7f); }
+        var mid = Vector3.Lerp(ours, theirs, 0.5f - near) + new Vector3(0, Math.Max(1.1f, tall * 0.45f), 0);
+        return new Shot(name, () => mid, line + round, v, 4.2f + spread * 0.75f + tall * 0.7f + push, 0, 0, push > 0 ? -push / 2.2f : 0);
+    }
+
+    private static Actor[] Everyone() => Fight!.All.Where(f => f.Up).Select(Of).Where(a => a != null).Select(a => a!).ToArray();
+
+    private static Vector3 Middle(bool side)
+    {
+        var all = Fight!.Side(side).Select(Of).Where(a => a != null).Select(a => a!.Home).ToList();
+        return all.Count == 0 ? Vector3.Zero : all.Aggregate((x, y) => x + y) / all.Count;
+    }
+
+    /// <summary>As the glass clears: closing in on the field.</summary>
+    private static void CameraOpen()
+    {
+        if (!camSaved || Fight == null) return;
+        var q = Side();
+        if (Cut(Everyone(), Wide("open side", q * 1.2f, -0.16f, 0, 4), Wide("open behind", MathF.PI - q * 0.5f, -0.10f, 0.1f, 4), Wide("open high", q * 2.0f, -0.6f, 0, 5))) fieldFor = 2;
+    }
+
+    /// <summary>
+    /// Between moves: your own view most of the time, and one of the field's now and then, kept for a few turns. If you turn the
+    /// camera or walk, it's yours again.
+    /// </summary>
+    private static void CameraField()
+    {
+        if (!camSaved || Fight == null) return;
+        if (--fieldFor > 0 && field != null && Cut(Everyone(), field)) return;
+        field = null;
+        if (Chance(45))
+        {
+            var q = Side();
+            if (Cut(Everyone(), Wide("field side", q * 1.35f, -0.14f), Wide("field behind", MathF.PI - q * 0.55f, -0.06f, 0.12f), Wide("field low", q * 1.0f, -0.03f), Wide("field high", q * 2.1f, -0.55f), Wide("field behind low", MathF.PI + q * 0.45f, -0.03f, 0.2f)))
+            {
+                field = shot;
+                fieldFor = Random.Shared.Next(2, 5);
+                return;
+            }
+        }
+        CameraHome();
+    }
+
+    private static Shot? field;
+
+    private static void CameraHome()
+    {
+        shot = null; pivot = null;
+        if (!camSaved || Cam == null) return;
+        Cam->DirH = lastH = camH;
+        Cam->DirV = lastV = camV;
+        Cam->Distance = Cam->InterpDistance = Math.Clamp(camD, Cam->MinDistance, Cam->MaxDistance);
+    }
+
+    private static void CameraWin()
+    {
+        if (Fight?.Side(true).Where(f => f.Up).OrderByDescending(f => f.Me).Select(Of).FirstOrDefault(a => a != null) is not { } a) return;
+        var q = Side();
+        Cut([a], new Shot("win", () => Chest(a), a.Yaw + q * 0.35f, 0.05f, 1.6f + a.Tall * 0.95f, -q * 0.12f),
+            new Shot("win far", () => Chest(a), a.Yaw - q * 0.6f, 0, 3.6f + a.Tall, q * 0.10f, 0, -0.55f));
+    }
+
+    private static void CameraLose()
+    {
+        if (Fight == null) return;
+        var mid = Middle(true) + new Vector3(0, 0.6f, 0);
+        var from = Cam == null ? 0 : Cam->DirH;
+        Cut([], new Shot("lose", () => mid, from, -0.45f, 5, 0.09f, -0.12f, 0.8f));
+    }
+
+    private static float Wrap(float a) { a %= MathF.Tau; return a > MathF.PI ? a - MathF.Tau : a < -MathF.PI ? a + MathF.Tau : a; }
+
+    private static void Film()
+    {
+        if (shot is not { } s || Cam == null) return;
+        var t = (float)(DateTime.UtcNow - shotAt).TotalSeconds;
+        var focus = s.Focus();
+        // height is followed gently, so a step or a bump in the ground is a drift and not a twitch
+        var dt = Math.Min(0.1f, (float)Plugin.Framework.UpdateDelta.TotalSeconds);
+        var ease = 1 - MathF.Exp(-5 * dt);
+        // further than a step, it's a jump, and it keeps up
+        level = float.IsNaN(level) ? focus.Y : level + (focus.Y - level) * (1 - MathF.Exp(-(5 + 14 * Math.Clamp(Math.Abs(focus.Y - level) - 0.35f, 0, 1)) * dt));
+        focus.Y = level;
+        var h = s.H + s.TurnBy * Math.Min(t, 8);
+        var v = s.V + s.RiseBy * Math.Min(t, 6);
+        var d = Math.Clamp(s.D + s.BackBy * Math.Min(t, s.BackBy < 0 ? 2.2f : 6), Cam->MinDistance, Cam->MaxDistance);
+        // if the ground comes up under it, it rises and stays up, rather than fighting the game over it
+        if (liftWant - lift < 0.02f && Solid(focus + BattleView.Way(h, v - lift) * d, -Vector3.UnitY, 0.4f) != null) liftWant = lift + 0.08f;
+        lift += (liftWant - lift) * ease * 0.6f;
+        pivot = focus;
+        Cam->DirH = lastH = Wrap(h);
+        Cam->DirV = lastV = Math.Clamp(v - lift, Cam->DirVMin, Cam->DirVMax);
+        Cam->Distance = Cam->InterpDistance = d;
+        meant = focus + BattleView.Way(lastH, lastV) * d;
+    }
+
+    private static Vector3 meant;
+
+    /// <summary>The game moved the camera off where it was put (something's in the way after all) for several frames running.</summary>
+    private static bool Shoved()
+    {
+        if (DateTime.UtcNow < shotAt.AddSeconds(0.1)) return false;
+        var off = Vector3.Distance(*(Vector3*)((byte*)Cam + 0x60), meant);
+        shoved = off is > 0.6f and < 40 ? shoved + 1 : 0;
+        return shoved >= 4;
+    }
+
+    private static void CameraTick()
+    {
+        if (!camSaved || Cam == null) return;
+        var choosing = Now is Phase.Pick or Phase.Write or Phase.Theirs;
+        if (shot == null)
+        {
+            if (choosing) { camH = Cam->DirH; camV = Cam->DirV; camD = Cam->Distance; }     // your view, wherever you've put it
+            return;
+        }
+        // you turned it, or started walking: it's yours
+        var turned = Math.Abs(Wrap(Cam->DirH - lastH)) > 0.02f || Math.Abs(Cam->DirV - lastV) > 0.02f;
+        if (turned || choosing && Walking)
+        {
+            if (turned) { camH = Cam->DirH; camV = Cam->DirV; taken = true; }
+            fieldFor = 0; field = null;
+            CameraHome();
+            return;
+        }
+        if (Shoved())
+        {
+            Plugin.Log.Debug($"Commsphere battle: the {shot.Name} view was blocked");
+            fieldFor = 0; field = null;
+            CameraHome();
+            return;
+        }
+        Film();
+    }
+
+    private static void CameraRestore()
+    {
+        CameraHome();
+        camSaved = false;
+        field = null;
+        try { pivotHook?.Disable(); } catch { }
+    }
+}
+
+/// <summary>
+/// Battle, victory and defeat music. Your own files win if there are any (battle*.mp3, victory*.mp3, defeat*.mp3 in the battle
+/// music folder), then the tracks you picked, then a few of the game's own battle themes.
+/// </summary>
+public static class BattleMusic
+{
+    private static readonly int[] Bosses = [309, 312, 470, 695, 882, 20084];
+    public const int GameFanfare = 20237;
+    private const int Silence = 270;
+    private static bool ours;
+    private static bool viaOrch;
+
+    public static string Folder => Path.Combine(Plugin.Pi.GetPluginConfigDirectory(), "Battle music");
+
+    /// <summary>A file of yours whose name starts with this, picked at random if there are several.</summary>
+    public static string? File(string start)
+    {
+        try
+        {
+            if (!Directory.Exists(Folder)) return null;
+            var all = Directory.GetFiles(Folder).Where(f => Path.GetExtension(f).ToLowerInvariant() is ".mp3" or ".wav" or ".ogg" or ".aiff").ToList();
+            all = all.Where(f => Path.GetFileName(f).StartsWith(start, StringComparison.OrdinalIgnoreCase)).ToList();
+            return all.Count == 0 ? null : all[Random.Shared.Next(all.Count)];
+        }
+        catch { return null; }
+    }
+
+    public static void Battle()
+    {
+        var picks = Plugin.Config.Combat.BattleSongs;
+        Play(File("battle"), picks.Count > 0 ? picks[Random.Shared.Next(picks.Count)] : Bosses[Random.Shared.Next(Bosses.Length)], true);
+    }
+
+    /// <summary>The zone's music stops.</summary>
+    public static void Hush() { if (Plugin.Config.Combat.Music) Track(Silence); }
+
+    public static void Victory() => Play(File("victory"), Plugin.Config.Combat.VictorySong is > 0 and var v ? v : GameFanfare, false);
+
+    public static void Defeat() => Play(File("defeat"), Plugin.Config.Combat.DefeatSong, false);
+
+    private static void Play(string? file, int track, bool loop)
+    {
+        if (!Plugin.Config.Combat.Music) return;
+        Sfx.StopMusic();
+        if (file != null && Sfx.PlayMusic(file, loop)) { Track(Silence); return; }
+        if (track > 0) Track(track); else if (ours) Track(Silence);
+    }
+
+    private static unsafe void Track(int id)
+    {
+        try
+        {
+            viaOrch = ThemeSong.Orchestrion;
+            if (viaOrch) Plugin.Pi.GetIpcSubscriber<int, bool>("Orch.PlaySong").InvokeFunc(id);
+            else BGMSystem.SetBGM((ushort)id, 0);
+            ours = true;
+        }
+        catch (Exception e) { Plugin.Log.Debug("Commsphere battle music: " + e.Message); }
+    }
+
+    public static unsafe void Stop()
+    {
+        Sfx.StopMusic();
+        if (!ours) return;
+        ours = false;
+        try
+        {
+            if (viaOrch) Plugin.Pi.GetIpcSubscriber<int, bool>("Orch.PlaySong").InvokeFunc(0);
+            else if (BGMSystem.Instance() != null) BGMSystem.Instance()->ResetBGM(0);
+        }
+        catch (Exception e) { Plugin.Log.Debug("Commsphere battle music: " + e.Message); }
+    }
+}
+
+/// <summary>
+/// Clears the screen for a battle: the game's hotbars, map, quest list and the rest are put away, all but the chat, and Blitz
+/// HUD is told to step aside too. Everything comes back when it ends.
+/// </summary>
+public static unsafe class BattleScreen
+{
+    // Blitz HUD reads this: [0] is 1 while a battle is on screen
+    private const string Shared = "Blitz.Battle";
+    private static float[]? flag;
+    private static bool on;
+    private static readonly HashSet<string> hidden = [];
+
+    private static readonly string[] Parts =
+    [
+        "_ActionBar", "_ActionBar01", "_ActionBar02", "_ActionBar03", "_ActionBar04", "_ActionBar05", "_ActionBar06", "_ActionBar07", "_ActionBar08", "_ActionBar09",
+        "_ActionBarEx", "_ActionCross", "_ActionDoubleCrossL", "_ActionDoubleCrossR", "_NaviMap", "_ToDoList", "_ParameterWidget", "_PartyList", "_AllianceList1", "_AllianceList2",
+        "_TargetInfo", "_TargetInfoMainTarget", "_TargetInfoBuffDebuff", "_TargetInfoCastBar", "_FocusTargetInfo", "_TargetCursor", "_TargetCursorGround", "_MainCommand", "_MainCross",
+        "_Money", "_Exp", "_DTR", "ScenarioTree", "_Status", "_StatusCustom0", "_StatusCustom1", "_StatusCustom2", "_StatusCustom3", "_LimitBreak", "_EnemyList", "_BagWidget", "_CastBar", "NamePlate",
+        // the job gauges, by the game's own names for them (RRP Reaper, RDB Viper, GFF Sage, RPM Pictomancer, XBM Beastmaster)
+        .. "PLD WAR DRK GNB WHM SCH ACN AST GFF MNK DRG NIN SAM RRP RDB BRD MCH DNC BLM SMN RDM RPM XBM".Split(' ').SelectMany(j => new[] { $"JobHud{j}0", $"JobHud{j}1" }),
+        "JobHudNIN1v70",
+    ];
+
+    private static readonly string[] ChatParts = ["ChatLog", "ChatLogPanel_0", "ChatLogPanel_1", "ChatLogPanel_2", "ChatLogPanel_3"];
+
+    public static bool Typing
+    {
+        get
+        {
+            try { var m = FFXIVClientStructs.FFXIV.Client.UI.RaptureAtkModule.Instance(); return m != null && m->IsTextInputActive(); }
+            catch { return false; }
+        }
+    }
+
+    public static void Init()
+    {
+        // some parts (job gauges) show themselves again on every update, so they're also caught just before they're drawn
+        try { Plugin.Life.RegisterListener(Dalamud.Game.Addon.Lifecycle.AddonEvent.PreDraw, Parts, BeforeDraw); }
+        catch (Exception e) { Plugin.Log.Debug("Commsphere battle: " + e.Message); }
+        try { flag = Plugin.Pi.GetOrCreateData(Shared, () => new float[1]); flag[0] = 0; }
+        catch (Exception e) { Plugin.Log.Debug("Commsphere battle: can't reach Blitz HUD: " + e.Message); }
+    }
+
+    private static bool away;       // things have been put away (not yet while the shatter takes its picture)
+
+    private static void BeforeDraw(Dalamud.Game.Addon.Lifecycle.AddonEvent when, Dalamud.Game.Addon.Lifecycle.AddonArgTypes.AddonArgs args)
+    {
+        if (on && away) PutAway(args.AddonName);
+    }
+
+    public static void Dispose()
+    {
+        try { Plugin.Life.UnregisterListener(BeforeDraw); } catch { }
+        if (flag == null) return;
+        flag[0] = 0;
+        flag = null;
+        try { Plugin.Pi.RelinquishData(Shared); } catch { }
+    }
+
+    public static void Clear(bool now)
+    {
+        on = now && Plugin.Config.Combat.ClearScreen;
+        away = false;
+        if (on) return;                 // Tick puts things away, once the shatter has taken its picture
+        if (flag != null) flag[0] = 0;
+        foreach (var name in hidden) if (Root(name) is var r && r != null) r->ToggleVisibility(true);
+        hidden.Clear();
+        if (chatWas is { } c && Chat() is var chat && chat != null) chat->SetPosition(c.X, c.Y);
+        chatWas = null;
+    }
+
+    // the game's own chat box, moved between the commands and your side's HP (Blitz HUD moves its own chat the same way)
+    private static (short X, short Y)? chatWas;
+
+    private static FFXIVClientStructs.FFXIV.Component.GUI.AtkUnitBase* Chat() => Plugin.Gui.GetAddonByName<FFXIVClientStructs.FFXIV.Component.GUI.AtkUnitBase>("ChatLog");
+
+    private static void MoveChat()
+    {
+        var a = Chat();
+        if (chatWas != null || a == null || !a->IsVisible || a->RootNode == null) return;
+        chatWas = (a->X, a->Y);
+        var size = Dalamud.Bindings.ImGui.ImGui.GetMainViewport().Size;
+        var u = Math.Clamp(size.Y / 1080f, 0.6f, 3f);
+        float w = a->RootNode->Width * a->Scale, h = a->RootNode->Height * a->Scale;
+        float left = 590 * u, right = size.X - 672 * u;
+        // a wide one doesn't fit there and can't be resized from here, so it goes above the commands
+        if (w <= right - left) a->SetPosition((short)((left + right - w) / 2), (short)(size.Y - 14 * u - h));
+        else a->SetPosition((short)(60 * u), (short)Math.Max(150 * u, size.Y - 330 * u - h));
+    }
+
+    private static FFXIVClientStructs.FFXIV.Component.GUI.AtkResNode* Root(string name)
+    {
+        var a = Plugin.Gui.GetAddonByName<FFXIVClientStructs.FFXIV.Component.GUI.AtkUnitBase>(name);
+        return a == null ? null : a->RootNode;
+    }
+
+    private static void PutAway(string name)
+    {
+        var r = Root(name);
+        if (r == null || !r->IsVisible()) return;
+        r->ToggleVisibility(false);
+        hidden.Add(name);           // only what was showing gets put back
+    }
+
+    /// <summary>The game brings parts back by itself now and then, so they're checked every frame.</summary>
+    public static void Tick()
+    {
+        if (!on) return;
+        // 2: the battle's over and the results are up, so the chat goes too
+        var over = CombatStage.Now is CombatStage.Phase.Won or CombatStage.Phase.Lost;
+        // and while a two-column list is open, since that's where the chat sits
+        if (flag != null) flag[0] = over || UI.BattleHud.ListOpen ? 2 : 1;
+        MoveChat();
+        away = true;
+        foreach (var name in Parts) PutAway(name);
+        if (over) foreach (var name in ChatParts) PutAway(name);
+    }
+}

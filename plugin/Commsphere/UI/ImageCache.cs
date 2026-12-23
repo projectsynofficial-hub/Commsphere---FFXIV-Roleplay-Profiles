@@ -103,6 +103,64 @@ public static class ImageCache
         });
     }
 
+    /// <summary>Where a picture's close-up was taken from: its middle and width, as parts of the picture.</summary>
+    public static readonly System.Collections.Concurrent.ConcurrentDictionary<string, float[]> Framed = new();
+
+    /// <summary>
+    /// A close-up of someone's eyes from their picture, forehead to mouth, at twice the size asked for. Where no face can be
+    /// found (a mask, a landscape), it's a wide slice from near the top instead.
+    /// </summary>
+    public static IDalamudTextureWrap? GetFace(string? url, int width, int height, float[]? frame = null)
+    {
+        if (frame is not { Length: 3 }) frame = null;
+        int w = width * 2, h = height * 2;
+        return Load(url, $"{url}@face{w}x{h}{(frame == null ? "" : FormattableString.Invariant($" {frame[0]:0.000} {frame[1]:0.000} {frame[2]:0.000}"))}", bytes =>
+        {
+            using var src = new System.Drawing.Bitmap(new MemoryStream(bytes));
+            var k = 1f;
+            FaceFinder.Face? face = null;
+            // most pictures are head and shoulders; a second, sharper look finds the small face of a full-body one
+            foreach (var most in new[] { 480f, 1000f })
+            {
+                if (frame != null || face != null || most > 480 && Math.Max(src.Width, src.Height) <= 480) break;
+                k = Math.Min(1f, most / Math.Max(src.Width, src.Height));
+                int sw = Math.Max(1, (int)(src.Width * k)), sh = Math.Max(1, (int)(src.Height * k));
+                using var small = Drawn(src, new System.Drawing.RectangleF(0, 0, src.Width, src.Height), sw, sh, System.Drawing.Color.Gray);
+                var grey = new byte[sw * sh];
+                for (var y = 0; y < sh; y++)
+                    for (var x = 0; x < sw; x++)
+                    {
+                        var c = small.GetPixel(x, y);
+                        grey[y * sw + x] = (byte)(0.299f * c.R + 0.587f * c.G + 0.114f * c.B);
+                    }
+                try { face = FaceFinder.Find(grey, sw, sh, Path.Combine(Plugin.Pi.AssemblyLocation.DirectoryName ?? "", "Faces"), most > 480); }
+                catch (Exception e) { Plugin.Log.Debug("Commsphere: no face models: " + e.Message); break; }
+            }
+            float cw, ch, cx, cy;
+            if (frame != null) { cw = src.Width * frame[2]; ch = cw * h / w; cx = src.Width * frame[0]; cy = src.Height * frame[1]; }
+            else if (face is { } f) { cw = f.Width / k; ch = cw * h / w; cx = f.X / k + cw * 0.07f; cy = f.Y / k + ch * 0.20f; }   // as FFX frames them: eyes 30% down and a touch left, mouth near the foot
+            else { cw = src.Width * 0.62f; ch = cw * h / w; cx = src.Width / 2f; cy = src.Height * 0.07f + ch / 2; }
+            if (frame == null) Framed[url!] = [cx / src.Width, cy / src.Height, cw / src.Width];
+            // cut-outs get a plain dusk-blue backing, like a portrait's
+            using var dst = Drawn(src, new System.Drawing.RectangleF(cx - cw / 2, cy - ch / 2, cw, ch), w, h, System.Drawing.Color.FromArgb(118, 126, 160));
+            using var ms = new MemoryStream();
+            dst.Save(ms, System.Drawing.Imaging.ImageFormat.Png);
+            return ms.ToArray();
+        });
+    }
+
+    /// <summary>Part of a picture, resized smoothly over a plain colour.</summary>
+    private static System.Drawing.Bitmap Drawn(System.Drawing.Bitmap src, System.Drawing.RectangleF part, int w, int h, System.Drawing.Color back)
+    {
+        var dst = new System.Drawing.Bitmap(w, h);
+        using var g = System.Drawing.Graphics.FromImage(dst);
+        g.Clear(back);
+        g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+        g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
+        g.DrawImage(src, new System.Drawing.RectangleF(0, 0, w, h), part, System.Drawing.GraphicsUnit.Pixel);
+        return dst;
+    }
+
     private static IDalamudTextureWrap? Load(string? url, string? key, Func<byte[], byte[]> prepare)
     {
         if (string.IsNullOrEmpty(url) || key == null || !Allowed(url))

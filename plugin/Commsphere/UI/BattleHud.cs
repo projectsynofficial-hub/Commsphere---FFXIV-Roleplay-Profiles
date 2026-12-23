@@ -1,0 +1,1060 @@
+using System.Numerics;
+using Dalamud.Bindings.ImGui;
+using FFXIVClientStructs.FFXIV.Component.GUI;
+using static Commsphere.UI.Blitz;
+
+namespace Commsphere.UI;
+
+/// <summary>
+/// The battle screen, laid out where Final Fantasy X puts things: help in a band at the top, turn order in a tall frame on
+/// the right, three commands at a time low on the left, your side's HP, MP and Overdrive low on the right, and numbers over
+/// people's heads. Everything is placed in 1920 x 1080 pixels and scaled. While a move plays, the menus step aside.
+/// </summary>
+public static class BattleHud
+{
+    private static float u = 1;                 // 1 at 1080 lines
+    private static Vector2 o, screen;
+    private static string group = "";           // the open list of moves ("" = the first menu)
+    private static Move? aiming;                // picked a move, choosing who
+    private static Move? pointed;               // the one under the cursor
+    private static string groupHelp = "";
+    public static bool ListOpen => CombatStage.Now == CombatStage.Phase.Pick && group != "" && aiming == null;
+    private static Fighter? pointedAt;
+    private static int scroll;
+    private static int row;                     // the chosen row: there's always one, as with a controller
+    private static string menuKey = "";
+    private static CombatStage.Phase was;
+
+    // lettering: light grey, a touch darker towards the foot of each letter
+    private static readonly Vector4 InkTop = new(0.93f, 0.94f, 0.93f, 1), InkLow = new(0.72f, 0.74f, 0.75f, 1);
+    private static readonly Vector4 HpTop = new(0.45f, 0.93f, 0.68f, 1), HpLow = new(0.16f, 0.62f, 0.42f, 1);
+    private static readonly Vector4 MpTop = new(0.80f, 0.62f, 1f, 1), MpLow = new(0.52f, 0.32f, 0.82f, 1);
+    private static readonly Vector4 Amber = new(1f, 0.80f, 0.22f, 1), AmberLow = new(0.93f, 0.52f, 0.08f, 1);
+    private static readonly Vector4 Ko = new(1f, 0.42f, 0.38f, 1), KoLow = new(0.80f, 0.16f, 0.14f, 1);
+    private static readonly Vector4 None = new(0, 0, 0, 0);
+
+    /// <summary>A spot measured from the left edge, or the right, of a 1920 x 1080 screen.</summary>
+    private static Vector2 L(float x, float y) => o + new Vector2(x * u, y * u + (screen.Y - 1080 * u));
+    private static Vector2 R(float x, float y) => o + new Vector2(screen.X - (1920 - x) * u, y * u + (screen.Y - 1080 * u));
+    private static Vector4 A(Vector4 c, float a) => c with { W = c.W * a };
+
+    public static void Draw()
+    {
+        var fight = CombatStage.Fight;
+        var vp = ImGui.GetMainViewport();
+        o = vp.Pos; screen = vp.Size;
+        // fleeing: dark for a moment, over the end of the battle
+        var night = (float)(DateTime.UtcNow - CombatStage.Dark).TotalSeconds;
+        if (night is >= 0 and < 1.2f) ImGui.GetForegroundDrawList().AddRectFilled(o, o + screen, U(0, 0, 0, Math.Clamp(night < 0.75f ? night / 0.45f : 1 - (night - 0.75f) / 0.45f, 0, 1)));
+        if (fight == null) { group = ""; aiming = null; return; }
+        u = Math.Clamp(screen.Y / 1080f, 0.6f, 3f);
+        S = u;
+        // somebody else's: just the blows and the numbers
+        if (CombatStage.Watching) { Layer("##battleback", Numbers); return; }
+        var phase = CombatStage.Now;
+        if (phase != was)
+        {
+            if (phase == CombatStage.Phase.Pick) { group = ""; aiming = null; scroll = 0; pointed = null; }
+            was = phase;
+        }
+
+        if (phase != CombatStage.Phase.Glass)
+        {
+            var over = phase is CombatStage.Phase.Won or CombatStage.Phase.Lost;
+            var since = Since();
+            var results = over && since > (phase == CombatStage.Phase.Won ? 3.2f : 3.0f);
+            Layer("##battleback", () =>
+            {
+                if (phase == CombatStage.Phase.Won) Won(since);
+                if (phase == CombatStage.Phase.Lost) Lost(since);
+                if (phase is CombatStage.Phase.Pick or CombatStage.Phase.Write or CombatStage.Phase.Theirs) TurnOrder(fight);
+                if (!results && phase != CombatStage.Phase.Lost) Party(fight);
+                if (!over) Help(fight, phase);
+                if (Aim(phase) is { } t) { Info(t); TargetCursor(t); }
+                Numbers();
+                Flash();
+            });
+            if (phase == CombatStage.Phase.Pick) Commands(fight);
+            else if (phase == CombatStage.Phase.Write) Writing();
+            if (phase is CombatStage.Phase.Pick or CombatStage.Phase.Write) Since(fight);
+            if (results) Results(fight, phase == CombatStage.Phase.Won);
+        }
+        GlassBreak.Draw(o, screen);
+    }
+
+    /// <summary>Who's being pointed at, if anyone.</summary>
+    private static Fighter? Aim(CombatStage.Phase phase) =>
+        phase == CombatStage.Phase.Write ? CombatStage.PickedTarget : phase == CombatStage.Phase.Pick && aiming != null ? pointedAt : null;
+
+    // ---------- windows ----------
+
+    private const ImGuiWindowFlags Bare = ImGuiWindowFlags.NoDecoration | ImGuiWindowFlags.NoBackground | ImGuiWindowFlags.NoSavedSettings |
+        ImGuiWindowFlags.NoFocusOnAppearing | ImGuiWindowFlags.NoNav | ImGuiWindowFlags.NoMove | ImGuiWindowFlags.NoScrollWithMouse;
+
+    private static void Layer(string id, Action draw) => Area(id, o, screen, draw, Bare | ImGuiWindowFlags.NoInputs | ImGuiWindowFlags.NoBringToFrontOnFocus);
+
+    private static void Area(string id, Vector2 pos, Vector2 size, Action draw, ImGuiWindowFlags flags = Bare)
+    {
+        ImGui.SetNextWindowPos(pos);
+        ImGui.SetNextWindowSize(size);
+        ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, Vector2.Zero);
+        ImGui.PushStyleVar(ImGuiStyleVar.WindowBorderSize, 0f);
+        if (ImGui.Begin(id, flags))
+        {
+            if ((flags & ImGuiWindowFlags.NoInputs) == 0) GameCursor.Mark();
+            draw();
+        }
+        ImGui.End();
+        ImGui.PopStyleVar(2);
+    }
+
+    // ---------- lettering ----------
+
+    private struct Look()
+    {
+        public Vector4 Top = InkTop, Low = InkLow;
+        public float Align;         // 0 left, 0.5 centred, 1 right
+        public float Fit;           // the widest it may be, in screen pixels; 0 = any
+        public float Wide = 1;      // stretched sideways
+        public float Lean;          // slanted to the right
+        public float Edge = 2.2f;   // the dark outline
+        public bool Big;
+        public bool Shrink;         // too long: smaller letters rather than cutting it off
+        public float Fade = 1;
+    }
+
+    /// <summary>
+    /// The battle screen's lettering: outlined in black and shaded from top to foot. `p` is the top of the line; `px` its
+    /// height at 1080 lines. The letters are drawn as usual, then stretched, slanted and coloured where they stand.
+    /// </summary>
+    private static float Put(Vector2 p, string s, float px, Look k)
+    {
+        s = Disguise.Of(s);
+        if (s == "") return 0;
+        using (Use(k.Big ? Big : Battle))
+        {
+            ImGui.SetWindowFontScale(1);
+            var baseSize = Math.Max(1, ImGui.GetFontSize());
+            ImGui.SetWindowFontScale(px * u / baseSize);
+            if (k.Shrink && k.Fit > 0 && Measure(s).X * k.Wide is var full && full > k.Fit)
+                ImGui.SetWindowFontScale(px * u * Math.Max(0.6f, k.Fit / full) / baseSize);
+            if (k.Fit > 0) s = Fit(s, k.Fit / k.Wide);
+            var m = Measure(s);
+            var w = m.X * k.Wide;
+            p.X -= w * k.Align;
+            p = new Vector2(MathF.Round(p.X), MathF.Round(p.Y));
+            var first = DL.VtxBuffer.Size;
+            var dark = U(0.05f, 0.05f, 0.07f, k.Fade);
+            var e = Math.Max(1, k.Edge * u);
+            for (var i = 0; i < 8; i++)
+            {
+                var (sin, cos) = MathF.SinCos(i * MathF.PI / 4);
+                DL.AddText(p + new Vector2(cos * e, sin * e), dark, s);
+            }
+            var ink = DL.VtxBuffer.Size;
+            DL.AddText(p, U(k.Top with { W = k.Fade }), s);
+            var v = DL.VtxBuffer.AsSpan();
+            for (var i = first; i < v.Length; i++)
+            {
+                var at = v[i].Pos;
+                if (i >= ink) v[i].Col = U(Vector4.Lerp(k.Top, k.Low, Math.Clamp((at.Y - p.Y) / m.Y * 1.5f - 0.3f, 0, 1)) with { W = k.Fade });
+                v[i].Pos = new Vector2(p.X + (at.X - p.X) * k.Wide + (p.Y + m.Y * 0.8f - at.Y) * k.Lean, at.Y);
+            }
+            ImGui.SetWindowFontScale(1);
+            return w;
+        }
+    }
+
+    // ---------- shapes ----------
+
+    /// <summary>A flat bar coloured from left to right through any number of stops.</summary>
+    private static void Bar(Vector2 a, Vector2 b, params (float At, Vector4 Col)[] stops)
+    {
+        for (var i = 0; i + 1 < stops.Length; i++)
+        {
+            float x0 = MathF.Round(a.X + (b.X - a.X) * stops[i].At), x1 = MathF.Round(a.X + (b.X - a.X) * stops[i + 1].At);
+            uint l = U(stops[i].Col), r = U(stops[i + 1].Col);
+            DL.AddRectFilledMultiColor(new Vector2(x0, a.Y), new Vector2(x1, b.Y), l, r, r, l);
+        }
+    }
+
+    /// <summary>The thin grey double frame, with its smoky violet glass.</summary>
+    private static void Frame(Vector2 a, Vector2 b, bool lit = false)
+    {
+        DL.AddRectFilled(a, b, U(0.36f, 0.36f, 0.50f, 0.62f));
+        var e = Math.Max(1, 1.5f * u);
+        DL.AddRect(a, b, U(0.16f, 0.16f, 0.20f, 0.95f), 0, ImDrawFlags.None, e);
+        DL.AddRect(a + new Vector2(e), b - new Vector2(e), lit ? U(1f, 0.75f, 0.2f, 1) : U(0.62f, 0.62f, 0.70f, 0.95f), 0, ImDrawFlags.None, e);
+        DL.AddRect(a + new Vector2(3 * e), b - new Vector2(3 * e), U(0.18f, 0.18f, 0.24f, 0.8f), 0, ImDrawFlags.None, e);
+    }
+
+    /// <summary>The dark dial that sits at the start of a heading: rings, tick marks and a fine upright line.</summary>
+    private static void Dial(Vector2 c)
+    {
+        DL.AddLine(c - new Vector2(0, 44 * u), c + new Vector2(0, 40 * u), U(0.05f, 0.05f, 0.07f, 0.7f), 1.2f * u);
+        DL.AddCircleFilled(c, 29 * u, U(0.04f, 0.04f, 0.05f, 0.82f), 40);
+        for (var i = 0; i < 36; i++)
+        {
+            var (sin, cos) = MathF.SinCos(i * MathF.Tau / 36);
+            var d = new Vector2(cos, sin);
+            DL.AddLine(c + d * 24 * u, c + d * (i % 3 == 0 ? 29 : 27) * u, U(0.55f, 0.56f, 0.58f, 0.75f), 1.1f * u);
+        }
+        DL.AddCircle(c, 23 * u, U(0.55f, 0.56f, 0.58f, 0.7f), 40, 1.2f * u);
+        DL.AddCircle(c, 17 * u, U(0.45f, 0.46f, 0.48f, 0.7f), 36, 1.6f * u);
+        DL.AddCircle(c, 11 * u, U(0.45f, 0.46f, 0.48f, 0.55f), 28, 1.2f * u);
+    }
+
+    /// <summary>A black heading strip with a dial at its start, and an orange tab at its end if it has a word there.</summary>
+    private static void Strip(Vector2 dial, float x1, string name, string tab, bool lit = false)
+    {
+        var a = dial + new Vector2(6 * u, -13 * u);
+        var b = new Vector2(x1, dial.Y + 13 * u);
+        var black = new Vector4(0.05f, 0.05f, 0.06f, 0.88f);
+        if (tab == "") Bar(a, b, (0, black), (0.55f, A(black, 0.9f)), (1, None));
+        else
+        {
+            Bar(a, b, (0, black), (0.62f, black), (0.86f, lit ? new Vector4(0.98f, 0.62f, 0.12f, 0.95f) : new Vector4(0.62f, 0.38f, 0.10f, 0.92f)), (1, new Vector4(0.98f, 0.60f, 0.10f, 0.95f)));
+            // the tab ends in a point, down and to the right
+            DL.AddTriangleFilled(new Vector2(b.X, a.Y), b, new Vector2(b.X + 17 * u, b.Y), U(1f, 0.62f, 0.10f, 1));
+            DL.AddLine(new Vector2(b.X, a.Y), new Vector2(b.X + 17 * u, b.Y), U(0.08f, 0.06f, 0.04f, 1), 1.8f * u);
+        }
+        DL.AddLine(a, new Vector2(tab == "" ? a.X + (b.X - a.X) * 0.7f : b.X, a.Y), U(0.60f, 0.60f, 0.62f, 0.75f), 1.2f * u);
+        DL.AddLine(new Vector2(a.X, b.Y), new Vector2(tab == "" ? a.X + (b.X - a.X) * 0.7f : b.X + 17 * u, b.Y), U(0.05f, 0.05f, 0.06f, 0.9f), 1.8f * u);
+        Dial(dial);
+        Put(new Vector2(dial.X - 9 * u, dial.Y - 13 * u), name, 23, new Look { Wide = 1.1f, Fit = tab == "" ? 0 : x1 - dial.X - 100 * u });
+        if (tab != "") Put(new Vector2(b.X - 4 * u, dial.Y - 12 * u), tab, 24, new Look { Align = 1, Wide = 1.12f, Top = lit ? White : InkTop });
+    }
+
+    /// <summary>The menu pointer: a silver spike out of a glowing amber disc.</summary>
+    private static void Hand(Vector2 tip)
+    {
+        var c = tip - new Vector2(46 * u, 0);
+        for (var i = 4; i >= 1; i--) DL.AddCircleFilled(c, (15 + i * 2.4f) * u, U(1f, 0.66f, 0.05f, 0.13f), 28);
+        DL.AddCircleFilled(c, 16 * u, U(0.95f, 0.56f, 0.02f, 1), 28);
+        DL.AddCircleFilled(c + new Vector2(-2, -2) * u, 12 * u, U(1f, 0.78f, 0.16f, 1), 28);
+        DL.AddTriangleFilled(c + new Vector2(-10, -9) * u, c + new Vector2(2, 0) * u, c + new Vector2(-6, 11) * u, U(0.35f, 0.22f, 0.02f, 1));
+        Spike(tip, c + new Vector2(-3 * u, 0), 14 * u);
+    }
+
+    private static void Spike(Vector2 tip, Vector2 back, float half)
+    {
+        var d = Vector2.Normalize(tip - back);
+        var n = new Vector2(-d.Y, d.X);
+        if (n.Y > 0) n = -n;                       // n points up the screen, so the light side is the top
+        Vector2 a = back + n * half, b = back - n * half;
+        DL.AddTriangleFilled(a + (n - d) * 2.5f * u, b - (n + d) * 2.5f * u, tip + d * 5 * u, U(0.05f, 0.05f, 0.06f, 1));
+        DL.AddTriangleFilled(a, tip, back, U(0.93f, 0.93f, 0.95f, 1));
+        DL.AddTriangleFilled(b, tip, back, U(0.58f, 0.58f, 0.62f, 1));
+    }
+
+    private static void Scroller(Vector2 a, Vector2 b, float from, float to)
+    {
+        DL.AddRectFilled(a, b, U(0.05f, 0.05f, 0.07f, 0.92f));
+        var h = b.Y - a.Y;
+        DL.AddRectFilledMultiColor(new Vector2(a.X + 1.5f * u, a.Y + h * from), new Vector2(b.X - 1.5f * u, a.Y + h * to), U(0.50f, 0.48f, 0.66f, 1), U(0.72f, 0.70f, 0.88f, 1), U(0.72f, 0.70f, 0.88f, 1), U(0.50f, 0.48f, 0.66f, 1));
+    }
+
+    // ---------- the band at the top ----------
+
+    private static void Help(Fight fight, CombatStage.Phase phase)
+    {
+        string text;
+        var named = false;                          // a move being used: just its name, in the middle
+        if (phase == CombatStage.Phase.Act)
+        {
+            if (CombatStage.Acting is not { Move.Kind: not MoveKind.Attack } b) return;
+            text = b.Move.Name;
+            named = true;
+        }
+        else if (phase == CombatStage.Phase.Write)
+            text = CombatStage.Heard ? CombatStage.FiresIn > 5 ? "More to come." : CombatStage.PickedTarget?.Short ?? "" : "Write what you try to do, then send it.";
+        else if (phase == CombatStage.Phase.Pick && aiming != null) text = pointedAt?.Short ?? "Choose a target.";
+        else if (phase == CombatStage.Phase.Pick && pointed is { } m) text = About(m);
+        else text = phase == CombatStage.Phase.Pick && groupHelp != "" ? groupHelp : $"{fight.Now?.Short}'s turn.";
+        if (text == "") return;
+        var a = o + new Vector2(148 * u, 97 * u);
+        var c = o + new Vector2(screen.X - 230 * u, 147 * u);
+        Bar(a, c, (0, new Vector4(0.13f, 0.11f, 0.14f, 0.86f)), (0.28f, new Vector4(0.16f, 0.15f, 0.27f, 0.80f)), (0.62f, new Vector4(0.27f, 0.26f, 0.50f, 0.55f)), (1, new Vector4(0.36f, 0.36f, 0.62f, 0)));
+        Bar(a, a with { Y = a.Y + Math.Max(1, 1.6f * u), X = c.X }, (0, new Vector4(0.03f, 0.03f, 0.05f, 0.9f)), (0.6f, new Vector4(0.05f, 0.05f, 0.1f, 0.7f)), (1, None));
+        Bar(new Vector2(a.X, c.Y), c + new Vector2(0, Math.Max(1, 1.6f * u)), (0, new Vector4(0.55f, 0.55f, 0.72f, 0.7f)), (0.6f, new Vector4(0.55f, 0.55f, 0.75f, 0.4f)), (1, None));
+        if (named) { Put(new Vector2(o.X + screen.X / 2, a.Y + 10 * u), text, 29, new Look { Align = 0.5f }); return; }
+        Put(a + new Vector2(2 * u, -21 * u), "HELP", 21, new Look { Wide = 1.28f, Edge = 1.6f });
+        Put(a + new Vector2(90 * u, 10 * u), text, 29, new Look { Fit = c.X - a.X - 250 * u, Wide = 1.04f, Shrink = true });
+    }
+
+    private static string About(Move m)
+    {
+        return m.Text == "" ? m.Does : m.Does + "  " + m.Text.Replace('\n', ' ');
+    }
+
+    // ---------- turn order ----------
+
+    private static void TurnOrder(Fight fight)
+    {
+        // pointing at a move shows the order it would leave, and picking it keeps that
+        var rank = (pointed ?? CombatStage.Picked ?? aiming ?? CombatStage.Acting?.Move)?.Rank ?? 3;
+        var up = (screen.Y - 1080 * u);             // R() is measured from the foot of the screen; this frame hangs from the top
+        Vector2 T(float x, float y) => R(x, y) - new Vector2(0, up);
+        Vector2 a = T(1637, 187), b = T(1778, 488);
+        Frame(a, b);
+        Scroller(T(1643, 193), T(1651, 482), 0, 0.37f);
+        var target = Aim(CombatStage.Now);
+        Slide(fight, fight.ComingAt(9, rank));
+        DL.PushClipRect(T(1610, 190), T(1776, 484), true);
+        // whoever's choosing goes over the rest, since it's their tile that's being moved about
+        foreach (var t in tiles.OrderBy(t => t.Who == fight.Now).ThenBy(t => Math.Abs(t.Goal - t.Slot)))
+        {
+            if (t.Slot is < -1 or > 6.2f) continue;
+            var y = 193 + t.Slot * 48.2f;
+            // the wait, as a violet block that pushes the tile along; past a full block it starts to darken
+            var off = 41 * Math.Clamp(t.Wait, 0, 1);
+            var x = 1658 + off;
+            if (off > 0.2f)
+            {
+                DL.AddRectFilled(T(1658, y), T(x, y + 45), U(0.74f, 0.47f, 0.93f, 1));
+                var deep = Math.Clamp(t.Wait - 1, 0, 1);
+                if (deep > 0) DL.AddRectFilled(T(1658, y), T(1658 + 41 * deep, y + 45), U(0.60f, 0.19f, 0.84f, 1));
+            }
+            if (t.Slot > 0.1f) DL.AddLine(T(1657, y - 2), T(1771, y - 2), U(0.74f, 0.55f, 0.90f, 0.75f), 1.2f * u);
+            Tile(t.Who, T(x, y), T(x + 70, y + 45));
+            if (t.Who == target) { var tip = T(1654, y + 22); DL.AddCircleFilled(tip - new Vector2(38 * u, 0), 10 * u, t.Who.Ours ? U(0.25f, 0.9f, 0.3f, 1) : U(0.85f, 0.12f, 0.10f, 1), 20); Spike(tip, tip - new Vector2(38 * u, 0), 10 * u); }
+        }
+        DL.PopClipRect();
+        // whose turn it is
+        Vector2 p0 = T(1750, 218), p1 = T(1769, 202), p2 = T(1769, 234);
+        DL.AddTriangleFilled(p0 - new Vector2(4 * u, 0), p1 + new Vector2(2, -4) * u, p2 + new Vector2(2, 4) * u, U(0.10f, 0.07f, 0.02f, 1));
+        DL.AddTriangleFilled(p0, p1, T(1769, 218), U(1f, 0.85f, 0.40f, 1));
+        DL.AddTriangleFilled(p0, T(1769, 218), p2, U(0.93f, 0.58f, 0.08f, 1));
+        DL.AddTriangleFilled(T(1697, 497), T(1719, 497), T(1708, 507), U(0.12f, 0.12f, 0.14f, 0.85f));
+    }
+
+    /// <summary>One turn in the list: whose, which of theirs it is, and where its tile is and is going.</summary>
+    private sealed class Turn { public required Fighter Who; public int Which; public float Slot, Goal, Wait, WaitGoal; }
+
+    private static readonly List<Turn> tiles = [];
+    private static Fight? tilesFor;
+    private static DateTime slid;
+
+    /// <summary>Moves the tiles towards where they belong now, so a change of order is seen happening.</summary>
+    private static void Slide(Fight fight, List<(Fighter Who, float Wait)> list)
+    {
+        var now = DateTime.UtcNow;
+        var dt = (float)Math.Clamp((now - slid).TotalSeconds, 0, 0.1);
+        slid = now;
+        var fresh = tilesFor != fight;
+        if (fresh) { tiles.Clear(); tilesFor = fight; }
+        foreach (var t in tiles) t.Goal = t.Which < t.Who.Turns ? -1.1f : 7;       // had: off the top. Not in the list any more: off the bottom
+        var nth = new Dictionary<Fighter, int>();
+        for (var i = 0; i < list.Count; i++)
+        {
+            var (who, wait) = list[i];
+            var which = who.Turns + nth.GetValueOrDefault(who);
+            nth[who] = nth.GetValueOrDefault(who) + 1;
+            var t = tiles.Find(t => t.Who == who && t.Which == which);
+            if (t == null) tiles.Add(t = new Turn { Who = who, Which = which, Slot = fresh ? i : Math.Max(i, 6.5f), Wait = wait / 60 });
+            t.Goal = i;
+            t.WaitGoal = i == 0 ? 0 : wait / 60;
+        }
+        var k = 1 - MathF.Exp(-dt * 11);
+        foreach (var t in tiles)
+        {
+            t.Slot += (t.Goal - t.Slot) * k;
+            t.Wait += (t.WaitGoal - t.Wait) * k;
+            if (Math.Abs(t.Goal - t.Slot) < 0.004f) t.Slot = t.Goal;
+        }
+        tiles.RemoveAll(t => t.Slot is < -1.05f or > 6.9f && t.Goal is < 0 or 7);
+    }
+
+    /// <summary>Someone in the turn order: a close-up of their eyes from their picture if they have one, else a nameplate, red for the other side and blue for yours.</summary>
+    private static void Tile(Fighter f, Vector2 a, Vector2 b)
+    {
+        var tex = f.Picture == "" ? null : ImageCache.GetFace(f.Picture, (int)MathF.Round(70 * u), (int)MathF.Round(45 * u), f.Frame);
+        if (tex != null) DL.AddImage(tex.Handle, a, b, Vector2.Zero, Vector2.One);
+        else
+        {
+            var (hi, lo) = f.Ours ? (new Vector4(0.36f, 0.26f, 0.95f, 1), new Vector4(0.10f, 0.05f, 0.42f, 1)) : (new Vector4(0.62f, 0.05f, 0.03f, 1), new Vector4(0.24f, 0.01f, 0.01f, 1));
+            var mid = (a.Y + b.Y) / 2;
+            DL.AddRectFilledMultiColor(a, b with { Y = mid }, U(lo), U(lo), U(hi), U(hi));
+            DL.AddRectFilledMultiColor(a with { Y = mid }, b, U(hi), U(hi), U(lo), U(lo));
+            var c = (a.X + b.X) / 2;
+            var room = b.X - a.X - 6 * u;
+            var words = f.Short.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            var gold = new Look { Top = new(1f, 0.93f, 0.45f, 1), Low = new(0.95f, 0.60f, 0.10f, 1), Align = 0.5f, Fit = room, Edge = 1.6f, Shrink = true };
+            var silver = gold with { Top = new(0.95f, 0.95f, 0.96f, 1), Low = new(0.55f, 0.55f, 0.58f, 1) };
+            if (f.Boss) Put(new Vector2(c, a.Y + 11 * u), "Boss", 24, gold);
+            else if (words.Length < 2) Put(new Vector2(c, a.Y + 14 * u), f.Short, 17, silver);
+            else { Put(new Vector2(c, a.Y + 5 * u), words[0], 17, silver); Put(new Vector2(c, a.Y + 23 * u), string.Join(' ', words[1..]), 17, gold); }
+        }
+        DL.AddRect(a, b, U(0.04f, 0.03f, 0.05f, 1), 0, ImDrawFlags.None, 1.8f * u);
+    }
+
+    // ---------- your side ----------
+
+    private static void Party(Fight fight)
+    {
+        var list = fight.Side(true).ToList();
+        // three rows sit where the game puts them; more grow upwards from the same foot
+        var y = 838f - Math.Max(0, list.Count - 3) * 52.5f;
+        foreach (var f in list)
+        {
+            if (fight.Now == f && CombatStage.Now is not (CombatStage.Phase.Won or CombatStage.Phase.Lost))
+            {
+                Vector2 a = R(1180, y), b = R(1870, y + 48);
+                Bar(a, b, (0, None), (0.10f, new Vector4(0.13f, 0.26f, 0.62f, 0.78f)), (0.55f, new Vector4(0.24f, 0.22f, 0.62f, 0.78f)), (0.86f, new Vector4(0.44f, 0.18f, 0.66f, 0.82f)), (1, None));
+                Bar(a, b with { Y = a.Y + Math.Max(1, 1.4f * u) }, (0, None), (0.12f, new Vector4(0.60f, 0.68f, 0.95f, 0.7f)), (0.85f, new Vector4(0.75f, 0.6f, 0.95f, 0.6f)), (1, None));
+                Bar(a with { Y = b.Y }, b + new Vector2(0, Math.Max(1, 1.6f * u)), (0, None), (0.12f, new Vector4(0.06f, 0.06f, 0.16f, 0.8f)), (0.85f, new Vector4(0.06f, 0.06f, 0.16f, 0.7f)), (1, None));
+            }
+            var ink = !f.Up ? new Look { Top = Ko, Low = KoLow } : f.Low ? new Look { Top = Amber, Low = AmberLow } : new Look();
+            Put(R(1256, y + 4), f.Short, 27, (!f.Up ? ink : new Look()) with { Fit = 224 * u, Wide = 0.96f });
+            Put(R(1497, y + 6), "HP", 26, new Look { Top = HpTop, Low = HpLow, Wide = 0.98f });
+            Put(R(1635, y + 4), f.Hp.ToString(), 27, ink with { Align = 1, Wide = 0.92f });
+            Put(R(1660, y + 6), "MP", 26, new Look { Top = MpTop, Low = MpLow, Wide = 0.98f });
+            Put(R(1783, y + 4), f.Mp.ToString(), 27, new Look { Align = 1, Wide = 0.92f });
+            if (f.Defending) Put(R(1796, y + 8), "DEF", 18, new Look { Top = Aqua, Low = new(0.3f, 0.6f, 0.8f, 1), Edge = 1.6f });
+            if (f.Boosted) Put(R(1796, y + (f.Defending ? 28 : 8)), "ATK", 18, new Look { Top = Amber, Low = AmberLow, Edge = 1.6f });
+            Gauge(R(1255, y + 33), R(1782, y + 44), f.Overdrive);
+            y += 52.5f;
+        }
+    }
+
+    /// <summary>Overdrive: yellow running to orange as it fills, then solid red-orange once it's ready.</summary>
+    private static void Gauge(Vector2 a, Vector2 b, float k)
+    {
+        DL.AddRectFilled(a, b, U(0.05f, 0.04f, 0.05f, 1));
+        var e = Math.Max(1, 2.6f * u);
+        Vector2 p = a + new Vector2(e), q = b - new Vector2(e);
+        var x = p.X + (q.X - p.X) * Math.Clamp(k, 0, 1);
+        if (k >= 1)
+        {
+            var glow = 0.92f + 0.08f * MathF.Sin((float)ImGui.GetTime() * 6);
+            DL.AddRectFilled(p, q, U(1f * glow, 0.36f * glow, 0.02f, 1));
+        }
+        else if (k > 0)
+            DL.AddRectFilledMultiColor(p, q with { X = x }, U(1f, 0.84f, 0.16f, 1), U(1f, 0.84f - 0.40f * k, 0.12f, 1), U(1f, 0.84f - 0.40f * k, 0.12f, 1), U(1f, 0.84f, 0.16f, 1));
+    }
+
+    // ---------- the enemy you're pointing at ----------
+
+    private static void Info(Fighter f)
+    {
+        var d = o + new Vector2(93 * u, 225 * u);
+        Frame(o + new Vector2(95 * u, 242 * u), o + new Vector2(480 * u, 346 * u));
+        Vector2 a = o + new Vector2(110 * u, 250 * u), b = o + new Vector2(466 * u, 286 * u);
+        Bar(a, b, (0, None), (0.15f, new Vector4(0.16f, 0.26f, 0.60f, 0.8f)), (0.6f, new Vector4(0.36f, 0.16f, 0.62f, 0.85f)), (1, new Vector4(0.40f, 0.14f, 0.60f, 0.8f)));
+        Put(o + new Vector2(136 * u, 255 * u), "HP", 26, new Look { Top = HpTop, Low = HpLow, Wide = 1.1f });
+        Put(o + new Vector2(320 * u, 254 * u), f.Hp + " /", 27, new Look { Align = 1, Wide = 1.06f, Top = f.Low ? Amber : InkTop, Low = f.Low ? AmberLow : InkLow });
+        Put(o + new Vector2(452 * u, 254 * u), f.MaxHp.ToString(), 27, new Look { Align = 1, Wide = 1.06f });
+        Put(o + new Vector2(136 * u, 295 * u), "MP", 26, new Look { Top = MpTop, Low = MpLow, Wide = 1.1f });
+        Put(o + new Vector2(452 * u, 294 * u), f.Mp.ToString(), 27, new Look { Align = 1, Wide = 1.06f });
+        Gauge(o + new Vector2(114 * u, 327 * u), o + new Vector2(462 * u, 337 * u), f.Overdrive);
+        Strip(d, o.X + 420 * u, "Info", "");
+    }
+
+    /// <summary>The spike that points at them from the side: red-backed for the other side, green for your own.</summary>
+    private static void TargetCursor(Fighter f)
+    {
+        if (!Head(f, 0.78f, out var p)) return;
+        p.X += (34 + 5 * MathF.Sin((float)ImGui.GetTime() * 6)) * u;
+        var c = p + new Vector2(44 * u, 0);
+        var (r, g, b) = f.Ours ? (0.20f, 0.85f, 0.25f) : (0.88f, 0.12f, 0.08f);
+        for (var i = 3; i >= 1; i--) DL.AddCircleFilled(c, (13 + i * 2.2f) * u, U(r, g, b, 0.14f), 24);
+        DL.AddCircleFilled(c, 14 * u, U(r, g, b, 1), 24);
+        DL.AddCircleFilled(c + new Vector2(3, -4) * u, 5 * u, U(1, 1, 1, 0.35f), 16);
+        Spike(p, c - new Vector2(2 * u, 0), 13 * u);
+    }
+
+    // ---------- commands ----------
+
+    private static readonly Vector2 MenuSize = new(500, 262);
+
+    private static unsafe Vector2 MenuSpot(Vector2 size)
+    {
+        var cfg = Plugin.Config.Combat;
+        // every list opens in the same place, one column or two, so nothing moves out from under the cursor
+        var p = L(93, 768);
+        // nudged only a little from where it goes by itself, it goes there
+        if (cfg.MenuX >= 0 && Vector2.Distance(new Vector2(cfg.MenuX, cfg.MenuY), p) > 45 * u) return Keep(new Vector2(cfg.MenuX, cfg.MenuY), size);
+        // you need your chat box to post, so the menu sits above it when they'd overlap
+        try
+        {
+            var chat = Plugin.Gui.GetAddonByName<AtkUnitBase>("ChatLog");
+            if (chat != null && chat->IsVisible && chat->RootNode != null)
+            {
+                Vector2 a = o + new Vector2(chat->X, chat->Y), b = a + new Vector2(chat->RootNode->Width, chat->RootNode->Height) * chat->Scale;
+                if (p.X < b.X && p.X + MenuSize.X * u > a.X && p.Y < b.Y && p.Y + size.Y > a.Y) p.Y = a.Y - size.Y - 6 * u;
+            }
+        }
+        catch { }
+        return Keep(p, size);
+    }
+
+    /// <summary>Esc: one step back through the menus. False at the first one, where there's nothing to back out of.</summary>
+    public static bool Back()
+    {
+        if (CombatStage.Now == CombatStage.Phase.Write) CombatStage.Change();
+        else if (CombatStage.Now != CombatStage.Phase.Pick) return false;
+        else if (aiming != null) aiming = null;
+        else if (group != "") group = "";
+        else return false;
+        scroll = 0;
+        Sfx.Request(Sfx.Kind.Back);
+        return true;
+    }
+
+    private static Vector2 Keep(Vector2 p, Vector2 size) => new(Math.Clamp(p.X, o.X, Math.Max(o.X, o.X + screen.X - size.X)), Math.Clamp(p.Y, o.Y, Math.Max(o.Y, o.Y + screen.Y - size.Y)));
+
+    private sealed record Line(string Label, string Right, bool Can, Action Do, Move? Move = null, Fighter? Who = null, string Help = "");
+
+    private static void Commands(Fight fight)
+    {
+        var f = fight.Now;
+        if (f == null) return;
+        var lines = new List<Line>();
+        string foot = "Commands", tab = "MAIN";
+        var wide = false;
+        Action? back = null;
+        if (aiming is { } m)
+        {
+            foot = m.Name; tab = "BACK";
+            back = () => { aiming = null; scroll = 0; };
+            foreach (var t in fight.Targets(f, m)) lines.Add(new Line(t.Short, "", true, () => { var mv = aiming!; aiming = null; CombatStage.Pick(mv, t); }, m, t));
+        }
+        else if (group != "")
+        {
+            foot = group; tab = "BACK";
+            back = () => { group = ""; scroll = 0; };
+            wide = true;
+            foreach (var x in f.Moves.Where(x => group == "Overdrive" ? x.Kind == MoveKind.Overdrive : GroupOf(x) == group)) lines.Add(MoveLine(fight, f, x));
+        }
+        else
+        {
+            lines.Add(MoveLine(fight, f, f.Moves.FirstOrDefault(x => x.Kind == MoveKind.Attack) ?? Move.Attack));
+            foreach (var g in f.Moves.OrderBy(x => x.Shown).Select(GroupOf).Where(g => g != "").Distinct()) lines.Add(new Line(g, "", true, () => { group = g; scroll = 0; }, Help: g switch { "White Magic" => "Cast white magic spells.", "Black Magic" => "Cast black magic spells.", "Special" => "Use special abilities.", "Item" => "Use an item.", _ => "Use skills." }));
+            lines.Add(MoveLine(fight, f, Move.Defend));
+            lines.Add(new Line("Flee", "", true, CombatStage.Flee, Help: "Escape from battle."));
+        }
+        var ods = back == null && f.Overdrive >= 1 ? f.Moves.Where(x => x.Kind == MoveKind.Overdrive).ToList() : [];
+        // Choosing who: the menu goes and you point at them, as in FFX. If somebody can't be seen from here, they're listed instead.
+        var pointing = aiming is { } am && fight.Targets(f, am).ToList() is { Count: > 0 } them && them.All(t => Head(t, 0.55f, out var at) && at.X > o.X + 40 * u && at.X < o.X + screen.X - 40 * u && at.Y > o.Y + 40 * u && at.Y < o.Y + screen.Y - 40 * u);
+        if (pointing) { if (RightClick()) { Sfx.Request(Sfx.Kind.Back); back?.Invoke(); } }
+        // one goes straight to choosing who; several open a list first
+        else Menu(lines, foot, tab, wide, back, ods.Count == 0 ? null : ods.Count == 1 ? MoveLine(fight, f, ods[0]) : new Line("Overdrive", "", true, () => { group = "Overdrive"; scroll = 0; }, Help: "Choose an Overdrive."));
+
+        // the ones you can click
+        if (aiming is { } move)
+            foreach (var t in fight.Targets(f, move).ToList())
+            {
+                if (!Head(t, 0.55f, out var p)) continue;
+                // as big as they look from here
+                var tall = Head(t, 1, out var up) && Head(t, 0, out var down) ? Math.Clamp(Vector2.Distance(up, down), 190 * u, 560 * u) : 190 * u;
+                var half = new Vector2(tall * 0.29f, tall * 0.5f);
+                Area($"##battlehit{t.ObjectId}{t.Name}", p - half, half * 2, () =>
+                {
+                    var (click, hov) = Hit("##it", p - half, half * 2);
+                    if (hov) pointedAt = t;
+                    if (click) { Sfx.Request(Sfx.Kind.Confirm); aiming = null; CombatStage.Pick(move, t); }
+                });
+            }
+    }
+
+    private static string GroupOf(Move m) => m.Shown switch { MoveKind.Skill => "Skill", MoveKind.Special => "Special", MoveKind.White => "White Magic", MoveKind.Black => "Black Magic", MoveKind.Item => "Item", _ => "" };
+
+    private static Line MoveLine(Fight fight, Fighter f, Move m) => new(m.Name, m.Kind == MoveKind.Item ? f.Bag.GetValueOrDefault(m.Name).ToString() : m.Cost > 0 ? m.Cost.ToString() : "", fight.Can(f, m), () =>
+    {
+        var who = fight.Targets(f, m).ToList();
+        if (m.Kind == MoveKind.Defend) CombatStage.Pick(m, f);      // everything else asks who, even when there's only one
+        else { aiming = m; pointedAt = who.FirstOrDefault(); scroll = 0; }
+    }, m);
+
+    /// <summary>Three rows at a time over a dark strip, one column wide or two, with a slim scroll bar.</summary>
+    private static void Menu(List<Line> lines, string foot, string tab, bool wide, Action? back, Line? overdrive)
+    {
+        const int most = 3;
+        var cols = wide ? 2 : 1;
+        var rows = (lines.Count + cols - 1) / cols;
+        scroll = Math.Clamp(scroll, 0, Math.Max(0, rows - most));
+        if (menuKey != foot + tab) { menuKey = foot + tab; row = 0; }
+        row = Math.Clamp(row, scroll * cols, Math.Max(scroll * cols, Math.Min(lines.Count, (scroll + most) * cols) - 1));
+        var size = new Vector2(wide ? 930 : MenuSize.X, MenuSize.Y) * u;
+        // two columns start where the one does
+        Area("##battlemenu", MenuSpot(size), size, () =>
+        {
+            var w = ImGui.GetWindowPos();
+            Vector2 P(float x, float y) => w + new Vector2(x, y) * u;
+            Line? act = null;
+            var hot = overdrive != null;
+            var odHover = false;
+            if (overdrive != null)
+            {
+                // slides out over the top once it's ready
+                Vector2 a = P(24, 8), b = P(330, 35);
+                var (click, hov) = Hit("##bmod", a, b - a);
+                Bar(P(52, 8), b, (0, new Vector4(0.80f, 0.42f, 0.22f, 0.95f)), (0.35f, new Vector4(0.45f, 0.26f, 0.18f, 0.9f)), (1, None));
+                DL.AddTriangleFilled(P(24, 8), P(52, 8), P(52, 35), U(0.86f, 0.46f, 0.25f, 1));
+                DL.AddLine(P(24, 8), P(52, 35), U(0.08f, 0.05f, 0.04f, 1), 2 * u);
+                DL.AddLine(P(24, 8), P(260, 8), U(0.98f, 0.80f, 0.62f, 0.8f), 1.2f * u);
+                var beat = hov ? 1 : 0.86f + 0.14f * MathF.Sin((float)ImGui.GetTime() * 5);
+                Put(P(60, 9), "OVERDRIVE", 24, new Look { Wide = 1.22f, Lean = 0.22f, Top = new(1f, 0.92f * beat, 0.62f * beat, 1), Low = new(0.96f, 0.62f * beat, 0.20f, 1) });
+                odHover = hov;
+                if (hov) Hand(P(26, 21));
+                if (click) act = overdrive;
+            }
+            // rows with nothing in them are still glass
+            for (var i = lines.Count; wide && i < most * cols; i++)
+            {
+                Vector2 a = P(48 + i % cols * 440, 42 + i / cols * 52.5f), b = a + new Vector2(392, 46) * u;
+                Bar(a, b, (0, None), (0.14f, new Vector4(0.26f, 0.29f, 0.54f, 0.38f)), (0.5f, new Vector4(0.29f, 0.28f, 0.58f, 0.46f)), (1, new Vector4(0.31f, 0.29f, 0.56f, 0.48f)));
+            }
+            for (var i = scroll * cols; i < Math.Min(lines.Count, (scroll + most) * cols); i++)
+            {
+                var l = lines[i];
+                var x = 48f + i % cols * 440;
+                var y = 42 + (i / cols - scroll) * 52.5f + (wide ? 0 : Math.Max(0, most - rows) * 52.5f);   // two columns fill from the top, one sits on the strip
+                float len = wide ? 392 : 430;
+                Vector2 a = P(x, y), b = P(x + len, y + 46);
+                var (click, hov) = Hit($"##bm{i}", a, b - a);
+                if (hov) row = i;
+                if (l.Who != null) { if (hov) pointedAt = l.Who; hov = l.Who == pointedAt; } else hov = row == i && !odHover;
+                // dusk blue glass, fading in from the left; it warms towards the right when an Overdrive is waiting
+                var end = hot ? new Vector4(0.72f, 0.60f, 0.42f, hov ? 0.70f : 0.52f) : hov ? new Vector4(0.42f, 0.18f, 0.72f, 0.86f) : new Vector4(0.31f, 0.29f, 0.56f, 0.70f);
+                if (hov) Bar(a, b, (0, None), (0.10f, new Vector4(0.24f, 0.28f, 0.66f, 0.72f)), (0.5f, new Vector4(0.29f, 0.24f, 0.74f, 0.84f)), (1, end));
+                else Bar(a, b, (0, None), (0.14f, new Vector4(0.26f, 0.29f, 0.54f, 0.55f)), (0.5f, new Vector4(0.29f, 0.28f, 0.58f, 0.68f)), (1, end));
+                var line = Math.Max(1, 1.5f * u);
+                Bar(a, b with { Y = a.Y + line }, (0, None), (0.12f, new Vector4(0.62f, 0.72f, 0.82f, 0.75f)), (1, new Vector4(0.62f, 0.66f, 0.80f, 0.7f)));
+                Bar(a with { Y = b.Y - line }, b, (0, None), (0.12f, new Vector4(0.10f, 0.12f, 0.26f, 0.7f)), (1, new Vector4(0.10f, 0.10f, 0.24f, 0.7f)));
+                var ink = l.Can ? new Look() : new Look { Top = new(0.60f, 0.61f, 0.64f, 1), Low = new(0.42f, 0.43f, 0.47f, 1) };
+                if (wide)
+                {
+                    Mark(P(x + 34, y + 22), l.Move);
+                    Put(P(x + 52, y + 8), l.Label, 28, ink with { Fit = (len - 110) * u, Wide = 0.96f });
+                    Put(P(x + len - 14, y + 8), l.Right, 28, ink with { Align = 1 });
+                }
+                else Put(P(x + len / 2 + 14, y + 7), l.Label, 30, ink with { Align = 0.5f, Fit = (len - 60) * u });
+                if (hov)
+                {
+                    if (l.Who == null) { pointed = l.Move; groupHelp = l.Help; }
+                    Hand(P(x + (wide ? 18 : 22), y + 23));
+                }
+                if (click) { if (l.Can) act = l; else Sfx.Request(Sfx.Kind.Error); }
+            }
+            if (odHover) { pointed = overdrive!.Move; groupHelp = overdrive.Help; }
+            if (rows > most)
+            {
+                var sx = wide ? 443 : 482;
+                Scroller(P(sx, 42), P(sx + 9, 193), scroll / (float)rows, (scroll + most) / (float)rows);
+                if (ImGui.IsWindowHovered()) scroll -= (int)ImGui.GetIO().MouseWheel;
+            }
+            Footer(w, foot, tab, back);
+            if (back != null && ImGui.IsWindowHovered() && ImGui.IsMouseClicked(ImGuiMouseButton.Right)) { Sfx.Request(Sfx.Kind.Back); back(); }
+            if (act != null) { Sfx.Request(Sfx.Kind.Confirm); act.Do(); }
+        });
+    }
+
+    /// <summary>What kind of move it is: a cut stone for spells, a banded ring for everything else.</summary>
+    private static void Mark(Vector2 c, Move? m)
+    {
+        var pale = U(0.86f, 0.89f, 0.96f, 1);
+        var deep = U(0.10f, 0.10f, 0.22f, 1);
+        if (m?.Kind == MoveKind.Item)
+        {
+            // a round flask, coloured by what's in it
+            var fill = m.Hurts > 0 ? new Vector4(0.95f, 0.36f, 0.24f, 1) : m.Wakes > 0 ? new Vector4(1f, 0.72f, 0.22f, 1) : m is { Hp: > 0, Mp: > 0 } ? new Vector4(0.62f, 0.42f, 0.95f, 1) : m.Mp > 0 ? new Vector4(0.30f, 0.82f, 0.40f, 1) : new Vector4(0.28f, 0.58f, 0.98f, 1);
+            var b = c + new Vector2(0, 4 * u);
+            DL.AddCircleFilled(b, 11 * u, deep, 24);
+            DL.AddRectFilled(c + new Vector2(-5, -14) * u, c + new Vector2(5, -2) * u, deep);
+            DL.AddRectFilled(c + new Vector2(-3, -9) * u, c + new Vector2(3, 0) * u, pale);
+            DL.AddRectFilled(c + new Vector2(-6, -14) * u, c + new Vector2(6, -10) * u, pale);
+            DL.AddCircleFilled(b, 9 * u, pale, 24);
+            DL.AddCircleFilled(b, 7 * u, U(fill), 24);
+            DL.AddCircleFilled(b + new Vector2(-2.5f, -2.5f) * u, 2.2f * u, U(1, 1, 1, 0.75f), 12);
+            return;
+        }
+        if (m?.Shown is MoveKind.White or MoveKind.Black)
+        {
+            var r = 12 * u;
+            DL.AddRectFilled(c - new Vector2(r + 1.5f * u), c + new Vector2(r + 1.5f * u), deep);
+            DL.AddRectFilled(c - new Vector2(r), c + new Vector2(r), m.Shown == MoveKind.White ? pale : U(0.50f, 0.46f, 0.70f, 1));
+            foreach (var d in new Vector2[] { new(0, -1), new(1, 0), new(0, 1), new(-1, 0) })
+            {
+                var n = new Vector2(-d.Y, d.X);
+                DL.AddTriangleFilled(c + d * 2.5f * u, c + d * 8 * u + n * 5 * u, c + d * 8 * u - n * 5 * u, deep);
+            }
+            return;
+        }
+        DL.AddCircleFilled(c, 13.5f * u, deep, 28);
+        DL.AddCircle(c, 11 * u, pale, 28, 2.4f * u);
+        DL.AddLine(c - new Vector2(0, 11 * u), c + new Vector2(0, 11 * u), pale, 2.4f * u);
+        DL.AddLine(c - new Vector2(11 * u, 0), c + new Vector2(11 * u, 0), pale, 2.4f * u);
+        DL.AddLine(c + new Vector2(-5.5f, -9) * u, c + new Vector2(-5.5f, 9) * u, pale, 1.8f * u);
+        DL.AddLine(c + new Vector2(5.5f, -9) * u, c + new Vector2(5.5f, 9) * u, pale, 1.8f * u);
+    }
+
+    private static Vector2? rightAt;
+
+    /// <summary>A right click anywhere, and not the button held to turn the camera.</summary>
+    private static bool RightClick()
+    {
+        var at = ImGui.GetMousePos();
+        if (ImGui.IsMouseClicked(ImGuiMouseButton.Right)) { rightAt = at; return false; }
+        if (rightAt is not { } from || ImGui.IsMouseDown(ImGuiMouseButton.Right)) return false;
+        rightAt = null;
+        return Vector2.Distance(from, at) < 8 * u;
+    }
+
+    private static bool dragging;
+
+    /// <summary>The strip under the commands. Drag it to move the menu; its tab goes back when there's somewhere to go back to.</summary>
+    private static void Footer(Vector2 w, string name, string tab, Action? back)
+    {
+        var dial = w + new Vector2(60, 210) * u;
+        Hit("##bmdrag", w + new Vector2(30, 192) * u, new Vector2(340, 40) * u);
+        // a real pull, not a click that slipped
+        if (ImGui.IsItemActive() && (dragging || ImGui.IsMouseDragging(ImGuiMouseButton.Left, 18 * u)))
+        {
+            var cfg = Plugin.Config.Combat;
+            if (!dragging) { cfg.MenuX = w.X; cfg.MenuY = w.Y; }      // from where it is now
+            cfg.MenuX += ImGui.GetIO().MouseDelta.X; cfg.MenuY += ImGui.GetIO().MouseDelta.Y;
+            dragging = true;
+        }
+        else if (dragging) { dragging = false; Plugin.Config.Save(); }
+        var hov = false;
+        if (back != null)
+        {
+            (var click, hov) = Hit("##bmback", w + new Vector2(375, 194) * u, new Vector2(118, 32) * u);
+            if (click) { Sfx.Request(Sfx.Kind.Back); back(); }
+        }
+        Strip(dial, w.X + 470 * u, name, tab, hov);
+    }
+
+    /// <summary>Your move is chosen and waiting on your post.</summary>
+    private static void Writing()
+    {
+        if (CombatStage.Picked is not { } m) return;
+        pointed = null;
+        var size = MenuSize * u;
+        Area("##battlemenu", MenuSpot(size), size, () =>
+        {
+            var w = ImGui.GetWindowPos();
+            Vector2 a = w + new Vector2(48, 147) * u, b = w + new Vector2(478, 193) * u;
+            var (go, hov) = Hit("##bmgo", a, b - a);
+            Bar(a, b, (0, None), (0.12f, new Vector4(0.24f, 0.28f, 0.62f, 0.7f)), (0.5f, new Vector4(0.29f, 0.25f, 0.70f, hov ? 0.85f : 0.68f)), (1, hov ? new Vector4(0.42f, 0.18f, 0.72f, 0.86f) : new Vector4(0.31f, 0.29f, 0.56f, 0.70f)));
+            Bar(a, b with { Y = a.Y + Math.Max(1, 1.5f * u) }, (0, None), (0.12f, new Vector4(0.62f, 0.72f, 0.82f, 0.75f)), (1, new Vector4(0.62f, 0.66f, 0.80f, 0.7f)));
+            Put(new Vector2((a.X + b.X) / 2 + 14 * u, a.Y + 7 * u), CombatStage.Heard ? "Go Now" : "Go Without a Post", 30, new Look { Align = 0.5f });
+            if (hov) Hand(w + new Vector2(70, 170) * u);
+            // the pause after your post, running down
+            if (CombatStage.FiresIn is >= 0 and var left) Gauge(w + new Vector2(96, 130) * u, w + new Vector2(478, 140) * u, Math.Min(0.999f, (float)left / 3));
+            Footer(w, m.Name, "BACK", CombatStage.Change);
+            if (ImGui.IsWindowHovered() && ImGui.IsMouseClicked(ImGuiMouseButton.Right)) CombatStage.Change();
+            if (go) { Sfx.Request(Sfx.Kind.Confirm); CombatStage.Go(); }
+        });
+    }
+
+    // ---------- since your last turn ----------
+
+    private static readonly HashSet<int> ticked = [];
+
+    private static void Since(Fight fight)
+    {
+        if (fight.Now is not { } me) return;
+        var (mine, all) = fight.SinceTurn(me);
+        var heard = all.Count(b => b.By != me);
+        // between the turn order and your side's HP, clear of the chat; fewer when a big party's HP reaches up
+        var since = all.Where(b => b.By != me).TakeLast(fight.Side(true).Count() > 3 ? 2 : 4).ToList();
+        if (mine == null && since.Count == 0) return;
+        if (fight.Log.Count <= 1) ticked.Clear();
+        const float rh = 55;
+        var size = new Vector2(460, 58 + (mine != null ? 40 : 0) + since.Count * rh + 10) * u;
+        Area("##battlesince", R(1378, 516), size, () =>
+        {
+            var w = ImGui.GetWindowPos();
+            Vector2 P(float x, float y) => w + new Vector2(x, y) * u;
+            var y = 58f;
+            if (mine != null)
+            {
+                Put(P(46, y), $"Your {mine.Move.Name}: {mine.Result}", 23, new Look { Fit = 400 * u, Top = mine.Outcome == Outcome.Miss ? InkTop : Amber, Low = mine.Outcome == Outcome.Miss ? InkLow : AmberLow });
+                y += 38;
+            }
+            foreach (var b in since)
+            {
+                Vector2 a = P(36, y), c = P(450, y + rh - 5);
+                var (click, hov) = Hit($"##bs{b.Number}", a, c - a);
+                if (click && !ticked.Remove(b.Number)) ticked.Add(b.Number);
+                var fade = ticked.Contains(b.Number) ? 0.5f : 1;
+                Frame(a, c, hov);
+                Bar(P(44, y + 26), P(442, y + rh - 10), (0, None), (0.15f, new Vector4(0.16f, 0.26f, 0.60f, 0.75f)), (0.6f, new Vector4(0.34f, 0.17f, 0.62f, 0.8f)), (1, new Vector4(0.40f, 0.14f, 0.60f, 0.75f)));
+                Put(P(50, y + 3), $"{b.By.Short}: {b.Move.Name}", 22, new Look { Fit = 385 * u, Fade = fade });
+                var on = b.To == me ? "you" : b.To == b.By ? "" : b.To.Short;
+                var (t0, t1) = b.Outcome switch { Outcome.Heal => (HpTop, HpLow), Outcome.Miss or Outcome.Defend => (InkTop, InkLow), _ => b.To == me ? (Amber, AmberLow) : (InkTop, InkLow) };
+                Put(P(64, y + 26), b.Result + (on != "" && b.Outcome != Outcome.Defend ? $" on {on}" : "") + (b.Down ? ", knocked out" : ""), 21, new Look { Fit = 370 * u, Top = t0, Low = t1, Fade = fade });
+                if (hov && b.Post != "") ImGui.SetTooltip(b.Post);
+                y += rh;
+            }
+            Strip(P(33, 31), P(440, 0).X, since.Count > 0 ? $"Since Your Turn ({heard})" : "Your Last Turn", "");
+        });
+    }
+
+    // ---------- over their heads ----------
+
+    private static bool Head(Fighter f, float part, out Vector2 at)
+    {
+        at = default;
+        return CombatStage.At(f) is { } p && Plugin.Gui.WorldToScreen(p + new Vector3(0, CombatStage.HeightOf(f) * part, 0), out at);
+    }
+
+    private static void Numbers()
+    {
+        foreach (var n in CombatStage.Pops)
+            if ((n.Kind is Outcome.Hit or Outcome.Graze or Outcome.Critical) && Head(n.On, 0.55f, out var hit))
+            {
+                // as big as they look from here
+                var tall = Head(n.On, 1, out var top) && Head(n.On, 0, out var foot) ? Math.Clamp(Vector2.Distance(top, foot), 90 * u, 700 * u) : 260 * u;
+                // blows after the first land in different places
+                hit += new Vector2(MathF.Sin(n.Index * 2.4f) * 0.11f, MathF.Cos(n.Index * 1.7f) * 0.10f - 0.04f) * (n.Index == 0 ? 0 : tall);
+                Strike(hit, tall, n.Kind, n.Overkill, (float)(DateTime.UtcNow - n.At).TotalSeconds, n.At.Millisecond + n.Index * 331, !n.Spell);
+            }
+        foreach (var n in CombatStage.Pops)
+            if (n.Text != "" && Head(n.On, 0.62f, out var p)) Number(p + new Vector2((n.Index - (n.Count - 1) / 2f) * 96, n.Index % 2 * -26) * u, n.Text, n.Kind, n.Overkill, (float)(DateTime.UtcNow - n.At).TotalSeconds);
+    }
+
+    /// <summary>
+    /// The blow landing: a cut of light across them, a burst behind it and sparks thrown off. A graze is a thin nick; a critical
+    /// is two crossing cuts in gold.
+    /// </summary>
+    public static void Strike(Vector2 c, float tall, Outcome kind, bool over, float t, int seed, bool blade = true)
+    {
+        const float life = 0.42f;
+        if (t >= life) return;
+        var big = kind == Outcome.Critical || over;
+        var r = tall * (kind == Outcome.Graze ? 0.26f : big ? 0.62f : 0.46f);
+        var warm = big ? new Vector4(1f, 0.80f, 0.36f, 1) : new Vector4(0.62f, 0.84f, 1f, 1);
+        var rng = new Random(seed);
+        var lean = -0.75f + (float)rng.NextDouble() * 0.5f;
+
+        // a soft flash, then long spikes that shrink back
+        var flash = Math.Clamp(1 - t / 0.14f, 0, 1);
+        for (var i = 5; i >= 1; i--) DL.AddCircleFilled(c, r * (0.14f + 0.11f * i) * (0.7f + t * 2), U(A(warm, 0.13f * flash)), 40);
+        if (kind != Outcome.Graze)
+        {
+            var spike = Math.Clamp(1 - t / 0.24f, 0, 1);
+            for (var i = 0; i < (big ? 14 : 10) && spike > 0; i++)
+            {
+                var (s, k) = MathF.SinCos((float)rng.NextDouble() * MathF.Tau);
+                var d = new Vector2(k, s);
+                var n = new Vector2(-s, k) * r * 0.035f * spike;
+                var len = r * (0.45f + 0.75f * (float)rng.NextDouble()) * (0.6f + Math.Min(1, t / 0.06f) * 0.4f);
+                DL.AddTriangleFilled(c + n, c - n, c + d * len, U(A(Vector4.Lerp(warm, White, 0.45f), 0.85f * spike)));
+            }
+            var ring = t / 0.3f;
+            if (ring < 1) DL.AddCircle(c, r * (0.25f + 0.85f * ring), U(A(warm, 0.55f * (1 - ring))), 48, (1 - ring) * 7 * u + 1);
+        }
+
+        if (blade) Cut(lean);
+        if (blade && big) Cut(lean + 1.45f);
+
+        // sparks: thrown out, then falling
+        for (var i = 0; i < (kind == Outcome.Graze ? 7 : big ? 26 : 16); i++)
+        {
+            var a = (float)rng.NextDouble() * MathF.Tau;
+            var v = r * (1.2f + 2.6f * (float)rng.NextDouble());
+            Vector2 At(float x) => c + new Vector2(MathF.Cos(a) * v * x, MathF.Sin(a) * v * x + 3.2f * r * x * x);
+            var fade = 1 - t / life;
+            DL.AddLine(At(Math.Max(0, t - 0.035f)), At(t), U(A(i % 3 == 0 ? White : new Vector4(1f, 0.82f, 0.45f, 1), fade)), (2.6f * fade + 0.6f) * u);
+        }
+
+        void Cut(float angle)
+        {
+            // sweeps across in a few frames, then thins to nothing
+            var grow = Math.Min(1, t / 0.07f);
+            var thin = t < 0.07f ? 1 : Math.Clamp(1 - (t - 0.07f) / 0.22f, 0, 1);
+            if (thin <= 0) return;
+            var (s, k) = MathF.SinCos(angle);
+            var d = new Vector2(k, s);
+            var n = new Vector2(-s, k);
+            Vector2 from = c - d * r * 1.25f, to = from + d * r * 2.5f * grow;
+            Blade(r * 0.17f * thin, A(warm, 0.5f * thin));
+            Blade(r * 0.10f * thin, A(Vector4.Lerp(warm, White, 0.6f), 0.85f * thin));
+            Blade(r * 0.045f * thin, A(White, thin));
+            void Blade(float half, Vector4 col)
+            {
+                // a crescent: pointed ends, bowed to one side
+                const int steps = 14;
+                for (var i = 0; i < steps; i++)
+                {
+                    float p0 = i / (float)steps, p1 = (i + 1) / (float)steps;
+                    float w0 = MathF.Sin(p0 * MathF.PI) * half, w1 = MathF.Sin(p1 * MathF.PI) * half;
+                    Vector2 q0 = Vector2.Lerp(from, to, p0) + n * MathF.Sin(p0 * MathF.PI) * r * 0.16f, q1 = Vector2.Lerp(from, to, p1) + n * MathF.Sin(p1 * MathF.PI) * r * 0.16f;
+                    DL.AddQuadFilled(q0 - n * w0, q1 - n * w1, q1 + n * w1, q0 + n * w0, U(col));
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// A number the way the game shows one: digits land one at a time from the right, each with a hop, hold for about a second,
+    /// then go. Overkill rises out from behind it in orange.
+    /// </summary>
+    public static void Number(Vector2 p, string text, Outcome kind, bool over, float t)
+    {
+        const float hold = 1.05f, gone = 0.15f;
+        var fade = t < hold ? 1 : 1 - (t - hold) / gone;
+        if (fade <= 0) return;
+        var px = kind == Outcome.Miss ? 50f : 60f;
+        if (over && t < 1.0f)
+        {
+            var k = Math.Min(1, t / 0.16f);
+            Put(new Vector2(p.X, p.Y - (px * 0.55f + 46 * k) * u), "OVERKILL", 40 * (0.7f + 0.3f * k), new Look
+                { Align = 0.5f, Big = true, Wide = 1.15f, Lean = 0.16f, Edge = 3, Top = new(1f, 0.86f, 0.36f, 1), Low = new(1f, 0.45f, 0.04f, 1), Fade = t < 0.75f ? 1 : 1 - (t - 0.75f) / 0.25f });
+        }
+        float full;
+        using (Use(Big))
+        {
+            ImGui.SetWindowFontScale(1);
+            ImGui.SetWindowFontScale(px * u / Math.Max(1, ImGui.GetFontSize()));
+            full = Measure(text).X;
+            ImGui.SetWindowFontScale(1);
+        }
+        var look = new Look { Big = true, Edge = 3.4f, Fade = fade, Top = kind == Outcome.Heal ? new(0.62f, 1f, 0.72f, 1) : new(0.98f, 0.98f, 0.98f, 1), Low = kind == Outcome.Heal ? new(0.20f, 0.72f, 0.38f, 1) : new(0.66f, 0.66f, 0.68f, 1) };
+        var gap = 2 * u;
+        var x = p.X - (full + gap * (text.Length - 1)) / 2;
+        for (var i = 0; i < text.Length; i++)
+        {
+            var born = kind == Outcome.Miss ? 0 : (text.Length - 1 - i) * 0.035f;
+            var k = t - born;
+            // two shrinking hops
+            var hop = k is < 0 or >= 0.34f ? 0 : k < 0.20f ? MathF.Sin(MathF.PI * k / 0.20f) * 34 : MathF.Sin(MathF.PI * (k - 0.20f) / 0.14f) * 10;
+            var w = Put(new Vector2(x, p.Y - (px / 2 + hop) * u), text[i].ToString(), px, k < 0 ? look with { Fade = 0 } : look);
+            x += w + gap;
+        }
+    }
+
+    /// <summary>A critical turns the screen white for a third of a second.</summary>
+    private static void Flash()
+    {
+        var t = (float)(DateTime.UtcNow - CombatStage.Flash).TotalSeconds;
+        if (t is >= 0 and < 0.33f) DL.AddRectFilled(o, o + screen, U(1, 1, 1, 0.9f * (1 - t / 0.33f)));
+    }
+
+    // ---------- the end ----------
+
+    /// <summary>The clock for the end of a battle. When you've won it holds just short of the fade until the pose is done.</summary>
+    private static float Since() => CombatStage.Now != CombatStage.Phase.Won ? (float)CombatStage.Age : CombatStage.Curtain < 0 ? Math.Min(2.6f, (float)CombatStage.Age) : 2.7f + CombatStage.Curtain;
+
+    /// <summary>The winner holds their pose, then it fades through dark into the lavender results.</summary>
+    private static void Won(float t)
+    {
+        if (t < 2.7f) return;
+        DL.AddRectFilled(o, o + screen, U(0, 0, 0, Math.Min(1, (t - 2.7f) / 0.4f)));
+        if (t < 3.1f) return;
+        var k = Math.Min(1, (t - 3.1f) / 0.4f);
+        uint a = U(0.25f, 0.22f, 0.46f, k), b = U(0.45f, 0.46f, 0.68f, k), c = U(0.44f, 0.51f, 0.70f, k), d = U(0.33f, 0.31f, 0.56f, k);
+        DL.AddRectFilledMultiColor(o, o + screen, a, b, c, d);
+        // large faint wheels in opposite corners, half off the screen
+        foreach (var (at, r) in new[] { (o + new Vector2(screen.X - 150 * u, 40 * u), 330f), (o + new Vector2(210 * u, screen.Y - 60 * u), 360f) })
+        {
+            foreach (var (part, wide) in new[] { (1f, 3f), (0.93f, 8f), (0.72f, 2f), (0.52f, 6f), (0.36f, 2f) }) DL.AddCircle(at, r * part * u, U(0.20f, 0.19f, 0.40f, 0.16f * k), 90, wide * u);
+            for (var i = 0; i < 48; i++)
+            {
+                var (sin, cos) = MathF.SinCos(i * MathF.Tau / 48);
+                DL.AddLine(at + new Vector2(cos, sin) * r * 0.74f * u, at + new Vector2(cos, sin) * r * (i % 4 == 0 ? 0.92f : 0.80f) * u, U(0.20f, 0.19f, 0.40f, 0.14f * k), 2 * u);
+            }
+        }
+        DL.AddRect(o + new Vector2(8 * u), o + screen - new Vector2(8 * u), U(0.68f, 0.70f, 0.88f, 0.55f * k), 0, ImDrawFlags.None, 2 * u);
+    }
+
+    private static void Lost(float t)
+    {
+        var k = Math.Clamp((t - 0.6f) / 2.2f, 0, 1);
+        uint high = U(0.12f, 0.16f, 0.26f, 0.72f * k), low = U(0.03f, 0.04f, 0.09f, 0.90f * k);
+        DL.AddRectFilledMultiColor(o, o + screen, high, high, low, low);
+        if (t < 1.4f) return;
+        var s = Math.Min(1, (t - 1.4f) / 0.9f);
+        s = 1 - (1 - s) * (1 - s);
+        var y = o.Y + screen.Y * 0.36f;
+        // drops into place as it fades in, gold over violet
+        Put(new Vector2(o.X + screen.X / 2, y - (1 - s) * 40 * u), "Defeat", 104, new Look { Align = 0.5f, Big = true, Wide = 1.12f, Edge = 4.5f, Fade = s, Top = new(1f, 0.90f, 0.55f, 1), Low = new(0.46f, 0.28f, 0.80f, 1) });
+    }
+
+    /// <summary>A black plate that fades out at both ends.</summary>
+    private static void Plate(Vector2 centre, float half, string text, float lean, bool lit = false)
+    {
+        Vector2 a = centre - new Vector2(half, 23 * u), b = centre + new Vector2(half, 23 * u);
+        var black = new Vector4(0.06f, 0.06f, 0.07f, 0.96f);
+        Bar(a, b, (0, None), (0.22f, black), (0.78f, black), (1, None));
+        Bar(a, b with { Y = a.Y + Math.Max(1, 1.5f * u) }, (0, None), (0.25f, new Vector4(0.75f, 0.75f, 0.80f, 0.8f)), (0.75f, new Vector4(0.75f, 0.75f, 0.80f, 0.8f)), (1, None));
+        Bar(a with { Y = b.Y }, b + new Vector2(0, Math.Max(1, 1.5f * u)), (0, None), (0.25f, new Vector4(0.75f, 0.75f, 0.80f, 0.7f)), (0.75f, new Vector4(0.75f, 0.75f, 0.80f, 0.7f)), (1, None));
+        Put(new Vector2(centre.X, a.Y + 9 * u), text, 29, new Look { Align = 0.5f, Lean = lean, Wide = 1.05f, Top = lit ? Amber : InkTop, Low = lit ? AmberLow : InkLow });
+    }
+
+    private static void Results(Fight fight, bool won)
+    {
+        var list = fight.Side(true).ToList();
+        var x0 = (screen.X - 1530 * u) / 2;
+        var top = won ? 280 : 560;
+        Area("##battleresults", o, screen, () =>
+        {
+            Vector2 P(float x, float y) => o + new Vector2(x0 + x * u, y * u);
+            if (won)
+            {
+                Vector2 a = o + new Vector2(148 * u, 97 * u), c = o + new Vector2(screen.X - 230 * u, 147 * u);
+                Bar(a, c, (0, new Vector4(0.10f, 0.10f, 0.16f, 0.9f)), (0.35f, new Vector4(0.20f, 0.20f, 0.36f, 0.75f)), (0.75f, new Vector4(0.36f, 0.36f, 0.58f, 0.3f)), (1, None));
+                Put(a + new Vector2(2 * u, -21 * u), "HELP", 21, new Look { Wide = 1.28f, Edge = 1.6f });
+                Put(a + new Vector2(90 * u, 10 * u), "Victory!", 29, new Look { Wide = 1.04f });
+                Plate(new Vector2(o.X + screen.X / 2, o.Y + 216 * u), 350 * u, "Battle Results", 0.2f);
+            }
+            for (var i = 0; i < list.Count; i++)
+            {
+                var f = list[i];
+                // each row slides in from the left, one after another
+                var t = Math.Clamp((Since() - (won ? 3.3f : 3.0f) - i * 0.1f) / 0.25f, 0, 1);
+                var dx = -(1 - t) * (1 - t) * 1700;
+                var y = top + i * 90f;
+                Row(f, dx, y);
+            }
+            var done = won ? new Vector2(o.X + screen.X - 500 * u, o.Y + 950 * u) : new Vector2(o.X + screen.X / 2, o.Y + (top + list.Count * 90 + 60) * u);
+            var (click, hov) = Hit("##bdone", done - new Vector2(260, 26) * u, new Vector2(520, 52) * u);
+            Plate(done, 340 * u, "Finish", 0, hov);
+            if (click) { Sfx.Request(Sfx.Kind.Confirm); CombatStage.Stop(); }
+
+            void Row(Fighter f, float dx, float y)
+            {
+                var mine = fight.Log.Where(b => b.By == f).ToList();
+                var hits = mine.Where(b => b.Outcome is Outcome.Hit or Outcome.Graze or Outcome.Critical).ToList();
+                var tries = hits.Count + mine.Count(b => b.Outcome == Outcome.Miss);
+                Vector2 Q(float x, float v) => P(x + dx, y + v);
+                const float h = 60, end = 1500;
+                // silver bar with a rounded end
+                DL.AddCircleFilled(Q(end, h / 2), (h / 2 + 2) * u, U(0.16f, 0.16f, 0.24f, 1), 36);
+                DL.AddRectFilled(Q(-3, -3), Q(end, h + 3), U(0.16f, 0.16f, 0.24f, 1));
+                DL.AddCircleFilled(Q(end, h / 2), h / 2 * u, U(0.76f, 0.77f, 0.85f, 1), 36);
+                DL.AddRectFilledMultiColor(Q(0, 0), Q(end, h * 0.55f), U(0.94f, 0.94f, 0.98f, 1), U(0.84f, 0.85f, 0.92f, 1), U(0.76f, 0.77f, 0.86f, 1), U(0.88f, 0.88f, 0.95f, 1));
+                DL.AddRectFilledMultiColor(Q(0, h * 0.55f), Q(end, h), U(0.88f, 0.88f, 0.95f, 1), U(0.76f, 0.77f, 0.86f, 1), U(0.66f, 0.67f, 0.78f, 1), U(0.78f, 0.78f, 0.88f, 1));
+                // violet nameplate, cut on the slant
+                uint v0 = U(0.20f, 0.15f, 0.52f, 1), v1 = U(0.38f, 0.29f, 0.74f, 1);
+                DL.AddTriangleFilled(Q(448, 0), Q(448, h), Q(506, h), U(0.52f, 0.53f, 0.66f, 1));
+                DL.AddTriangleFilled(Q(430, 0), Q(430, h), Q(484, h), v1);
+                DL.AddRectFilledMultiColor(Q(0, 0), Q(431, h), v0, v1, v1, v0);
+                DL.AddLine(Q(0, 1), Q(430, 1), U(0.70f, 0.66f, 0.98f, 0.8f), 2 * u);
+                Put(Q(160, 14), f.Short, 30, new Look { Fit = 250 * u, Top = f.Up ? InkTop : Ko, Low = f.Up ? InkLow : KoLow });
+                // damage
+                var orange = new Look { Top = new(1f, 0.72f, 0.20f, 1), Low = new(0.92f, 0.42f, 0.04f, 1), Wide = 1.12f };
+                Put(Q(690, 27), hits.Sum(x => x.Amount).ToString(), 28, new Look { Align = 1 });
+                Put(Q(700, 26), "DMG", 28, orange);
+                // how many landed
+                Put(Q(880, 27), $"{hits.Count} / {tries}", 28, new Look { Align = 1 });
+                Put(Q(890, 26), "HIT", 28, orange);
+                // overkills, in the round dial
+                var c = Q(1090, h / 2);
+                Put(Q(1050, 26), "O.KILL", 24, orange with { Align = 1, Wide = 1 });
+                Vector2 la = Q(1100, 3), lb = Q(1480, 28);
+                Bar(la, lb, (0, new Vector4(0.05f, 0.05f, 0.07f, 1)), (0.45f, new Vector4(0.05f, 0.05f, 0.07f, 0.95f)), (1, None));
+                DL.AddCircleFilled(c, 33 * u, U(0.05f, 0.05f, 0.06f, 1), 40);
+                DL.AddCircle(c, 28 * u, U(0.42f, 0.42f, 0.46f, 1), 40, 2.4f * u);
+                DL.AddCircleFilled(c, 24 * u, U(0.17f, 0.17f, 0.19f, 1), 40);
+                Put(c - new Vector2(0, 15 * u), mine.Count(x => x.Overkill).ToString(), 29, new Look { Align = 0.5f });
+                Put(Q(1150, 3), "Best Hit", 22, new Look { Edge = 1.6f, Wide = 1.06f });
+                Put(Q(1400, 30), (hits.Count == 0 ? 0 : hits.Max(x => x.Amount)).ToString(), 27, new Look { Align = 1 });
+                Put(Q(1410, 29), "DMG", 27, orange);
+            }
+        });
+    }
+}

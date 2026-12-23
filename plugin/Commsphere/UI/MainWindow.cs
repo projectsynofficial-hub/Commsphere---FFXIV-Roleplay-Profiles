@@ -1550,7 +1550,69 @@ public sealed partial class MainWindow : Window
 
     // ---------- Settings ----------
 
-    private static readonly string[] SettingsGroups = ["Server", "Window", "Names & Cards", "Toolbar", "Mature Filter", "RP Map & Items", "Menus & Chat", "Account"];
+    private static readonly string[] SettingsGroups = ["Server", "Window", "Names & Cards", "Toolbar", "Mature Filter", "RP Map & Items", "Menus & Chat", "Account", "Battles"];
+
+    private string blockName = "", blockNote = "";
+
+    private void BattleSettings(ref Options o, ref bool save)
+    {
+        var c = Cfg.Combat;
+        o.Heading("Battles (test)");
+        var on = c.On;
+        o.Toggle("RP battles", ref on, "Turn-based battles in the style of Final Fantasy X. Right-click a player, an NPC, a monster or a striking dummy to start one.");
+        if (on != c.On) { c.On = on; save = true; if (!on) CombatStage.Stop(); }
+        if (!c.On) return;
+        if (Options.Plate("Set up your moves", new Vector2(o.ValueX, o.Y), 220 * S)) Plugin.BattleSetup.Show();
+        o.Y += 48 * S;
+
+        o.Heading("Battles With Players");
+        var deny = c.Requests == 2;
+        o.Toggle("Auto-deny player battles", ref deny, "Nobody can ask you. They're told you aren't taking battle requests.");
+        if (deny != (c.Requests == 2)) { c.Requests = deny ? 2 : 0; save = true; }
+        if (!deny)
+        {
+            var bonds = c.Requests == 1;
+            o.Toggle("Only your bonds", ref bonds, "Only people you have a bond with can ask you.");
+            if (bonds != (c.Requests == 1)) { c.Requests = bonds ? 1 : 0; save = true; }
+            var party = c.ShowParty;
+            o.Toggle("Party battles", ref party, "Someone asking you sees which of your party are here and on Commsphere, and can ask them along. Everyone still picks Battle or Flee for themselves.");
+            if (party != c.ShowParty) { c.ShowParty = party; save = true; }
+        }
+
+        bool share = c.Share, watch = c.Watch;
+        o.Toggle("Others see your battles", ref share, "Commsphere players standing nearby see your battle play out, against NPCs too. They don't get the battle screen, only what the characters do.");
+        o.Toggle("See battles near you", ref watch, "The same for theirs.");
+        if (share != c.Share || watch != c.Watch) { c.Share = share; c.Watch = watch; save = true; }
+
+        o.Heading("In a Battle");
+        bool wait = c.WaitForPost, cam = c.Camera, glass = c.Glass, clear = c.ClearScreen, music = c.Music;
+        o.Toggle("Moves wait for your post", ref wait, "Your move goes off once you've written it in chat.");
+        o.Toggle("Battle camera", ref cam, "It changes angle by itself as people act. Turn it yourself and it's yours until the next move.");
+        o.Toggle("Screen shatters", ref glass, "At the start.");
+        o.Toggle("Hide the game's interface", ref clear, "Everything but the chat, until it's over.");
+        o.Toggle("Battle music", ref music, "");
+        if (wait != c.WaitForPost || cam != c.Camera || glass != c.Glass || clear != c.ClearScreen || music != c.Music)
+        { c.WaitForPost = wait; c.Camera = cam; c.Glass = glass; c.ClearScreen = clear; c.Music = music; save = true; }
+
+        o.Heading("Blocked Players");
+        o.TextField("Player", ref blockName, 54, blockNote != "" ? blockNote : "They can't ask you to battle, and aren't told why. People you ignore are blocked too.", "First Last@World");
+        if (Options.Plate("Block", new Vector2(o.ValueX, o.Y), 130 * S))
+        {
+            var p = blockName.Split('@', StringSplitOptions.TrimEntries);
+            if (p.Length == 2 && p[0].Contains(' ') && p[1] != "") { Duel.Block(p[0], p[1]); blockName = blockNote = ""; }
+            else blockNote = "Write it as First Last@World.";
+        }
+        o.Y += 44 * S;
+        foreach (var k in c.Blocked.ToList())
+        {
+            o.Begin("", "");
+            ImGui.TextColored(White, System.Globalization.CultureInfo.InvariantCulture.TextInfo.ToTitleCase(k));
+            ImGui.SameLine();
+            if (Options.SmallBtn("Unblock##" + k)) { c.Blocked.Remove(k); save = true; }
+            o.Finish();
+        }
+        if (c.Blocked.Count == 0) o.Note("Nobody's blocked.");
+    }
 
     private void SettingsPage(float lx, float lw, float top, Vector2 pMin, Vector2 pMax)
     {
@@ -1569,6 +1631,7 @@ public sealed partial class MainWindow : Window
         var save = false;
         switch (settingsSel)
         {
+            case 8: BattleSettings(ref o, ref save); break;
             case 0:
                 o.Heading("Tutorial");
                 o.Note("A short tour of everything Commsphere does, with \"Show me\" buttons. Also /sphere tutorial.");

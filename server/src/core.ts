@@ -218,6 +218,11 @@ const LATE_COLUMNS = [
   // things with a few uses in them, or a wait between uses
   "ALTER TABLE inventory ADD COLUMN spent INTEGER NOT NULL DEFAULT 0",
   "ALTER TABLE inventory ADD COLUMN used_at INTEGER NOT NULL DEFAULT 0",
+  // battles people nearby can see
+  "ALTER TABLE battles ADD COLUMN place TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE battles ADD COLUMN open INTEGER NOT NULL DEFAULT 0",
+  "ALTER TABLE battles ADD COLUMN npcs TEXT NOT NULL DEFAULT ''",
+  "CREATE INDEX IF NOT EXISTS battles_place ON battles(place, status)",
   // so the directory and Tonight stay quick with a lot of people in them
   "CREATE INDEX IF NOT EXISTS characters_lfrp ON characters(seen) WHERE lfrp = 1",
   "CREATE INDEX IF NOT EXISTS characters_seen ON characters(listed, seen)",
@@ -245,6 +250,13 @@ const LATE_TABLES = [
   "CREATE INDEX IF NOT EXISTS matches_away ON matches(away_team, starts)",
   "CREATE INDEX IF NOT EXISTS matches_when ON matches(status, starts)",
   "CREATE TABLE IF NOT EXISTS claims ( character_id INTEGER NOT NULL, item_id TEXT NOT NULL, rule TEXT NOT NULL, created INTEGER NOT NULL, PRIMARY KEY (character_id, item_id, rule) )",
+  "CREATE TABLE IF NOT EXISTS battle_prefs ( character_id INTEGER PRIMARY KEY, on_ INTEGER NOT NULL DEFAULT 0, invites TEXT NOT NULL DEFAULT 'anyone', party TEXT NOT NULL DEFAULT '{}', updated INTEGER NOT NULL )",
+  "CREATE TABLE IF NOT EXISTS battle_blocks ( account_id TEXT NOT NULL, name_key TEXT NOT NULL, PRIMARY KEY (account_id, name_key) )",
+  "CREATE TABLE IF NOT EXISTS battles ( id TEXT PRIMARY KEY, status TEXT NOT NULL, from_char INTEGER NOT NULL, to_char INTEGER NOT NULL, mine INTEGER NOT NULL, theirs INTEGER NOT NULL, created INTEGER NOT NULL, started INTEGER NOT NULL DEFAULT 0 )",
+  "CREATE INDEX IF NOT EXISTS battles_created ON battles(created)",
+  "CREATE TABLE IF NOT EXISTS battle_people ( battle_id TEXT NOT NULL, character_id INTEGER NOT NULL, side INTEGER NOT NULL, spot INTEGER NOT NULL, state TEXT NOT NULL, sheet TEXT NOT NULL DEFAULT '', seen INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (battle_id, character_id) )",
+  "CREATE INDEX IF NOT EXISTS battle_people_char ON battle_people(character_id, state)",
+  "CREATE TABLE IF NOT EXISTS battle_moves ( battle_id TEXT NOT NULL, n INTEGER NOT NULL, character_id INTEGER NOT NULL, data TEXT NOT NULL, created INTEGER NOT NULL, PRIMARY KEY (battle_id, n) )",
 ];
 let schemaReady: Promise<void> | null = null;
 export function ensureColumns(env: Env): Promise<void> {

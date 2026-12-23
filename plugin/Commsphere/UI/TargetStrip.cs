@@ -34,7 +34,7 @@ public sealed class TargetStrip : Window
     public override bool DrawConditions()
     {
         var cfg = Plugin.Config;
-        if (!cfg.ShowTargetCard || string.IsNullOrEmpty(cfg.ServerUrl))
+        if (CombatStage.Busy || !cfg.ShowTargetCard || string.IsNullOrEmpty(cfg.ServerUrl))
             return false;
         // a player, or someone's chocobo companion (then the card is the chocobo's pet profile)
         chocobo = false;
@@ -404,7 +404,7 @@ public sealed class Toolbar : Window
     public override bool DrawConditions()
     {
         var cfg = Plugin.Config;
-        if (!cfg.ShowToolbar || Plugin.Ot.LocalPlayer == null)
+        if (CombatStage.Busy || !cfg.ShowToolbar || Plugin.Ot.LocalPlayer == null)
             return false;
         if (cfg.ToolbarOnlyBroadcasting && Plugin.Session.Current?.Status.Ic != 1)
             return false;
@@ -440,7 +440,7 @@ public sealed class Toolbar : Window
         var textX = 58 * S;
         var textW = Math.Max(statusW + 22 * S, subW + 8 * S);
         var btnW = 66 * S;
-        var size = new Vector2(textX + textW + 16 * S + 3 * btnW + 8 * S + 10 * S, 56 * S);
+        var size = new Vector2(textX + textW + 16 * S + (cfg.Combat.On ? 4 : 3) * btnW + 8 * S + 10 * S, 56 * S);
         VioletBox(pos, pos + size);
 
         // crest: open / close the main window
@@ -466,12 +466,15 @@ public sealed class Toolbar : Window
 
         // Now / Profile plates
         var bx = pos.X + textX + textW + 16 * S;
-        foreach (var (label, tip, act) in new (string, string, Action)[]
+        var buttons = new List<(string, string, Action)>
                  {
                      ("Status", "Open My Status: set what your character is up to (Now Playing) and your OOC note.", () => { Plugin.Main.Page = Page.Broadcast; Plugin.Main.IsOpen = true; }),
                      ("Profile", "Switch which profile this character uses.", () => ImGui.OpenPopup("tb_wear")),
                      ("NPC", "NPC speech: voice an NPC in a scene (also /sphere npc).", () => Plugin.Npc.IsOpen = !Plugin.Npc.IsOpen),
-                 })
+                 };
+        if (cfg.Combat.On)
+            buttons.Add(("Battle", "Set up a battle with your target.", Plugin.OpenFight));
+        foreach (var (label, tip, act) in buttons)
         {
             var p0 = new Vector2(bx, pos.Y + 12 * S);
             var bs = new Vector2(btnW - 6 * S, 32 * S);
@@ -509,7 +512,7 @@ public sealed class Toolbar : Window
             {
                 if (ImGui.Selectable("(none)")) ses.Wear(c, null);
                 foreach (var card in ses.Me.Cards)
-                    if (ImGui.Selectable($"{(card.Id == c.ActiveCard ? "> " : "   ")}{card.Label}##{card.Id}"))
+                    if (ImGui.Selectable($"{(card.Id == c.ActiveCard ? "> " : "   ")}{Disguise.Of(card.Label)}##{card.Id}"))
                         ses.Wear(c, card.Id);
             }
             ImGui.EndPopup();

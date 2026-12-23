@@ -9,6 +9,7 @@ import { isRp, tagListing, isSocial, dcOfWorld } from "./pf";
 import { pullXivpf } from "./xivpf";
 import { ONLINE_MS, icNow, isOn, CODE_TTL_MS, Env, HOUR, HttpError, LODESTONE, MAX_BATCH, MAX_CARDS, MAX_CHARACTERS, MAX_ICON, MAX_PETS, MAX_PICTURE, MAX_SECTION_BYTES, PET_KINDS, auth, body, hits, isAdmin, json, limit, nameKey, now, optionalAuth, ownCharacter, randomCode, randomToken, requireAdmin, section, sha256, sniffImage, str, throttle, validName, cleanAuras, liveAuras, ensureColumns } from "./core";
 import { extendedRoutes, expireTrades } from "./extended";
+import { battleRoutes, forgetBattles } from "./battles";
 import { communityRoutes, scenesFor } from "./community";
 import { storyRoutes, bondsFor, closeIdleScenes, forgetCharacters } from "./story";
 // ---------- Lodestone ----------
@@ -783,6 +784,11 @@ async function route(req: Request, env: Env, ctx?: ExecutionContext): Promise<Re
     if (r) return r;
   }
 
+  if (path === "/battles" || path.startsWith("/battles/")) {
+    const r = await battleRoutes(req, env, m, path, url);
+    if (r) return r;
+  }
+
   // Public: someone's profile by name and world.
   if (m === "GET" && path === "/p") {
     const name = url.searchParams.get("name") ?? "";
@@ -1482,7 +1488,9 @@ async function beat(req: Request, env: Env): Promise<Response> {
     .bind(c.id, account, c.id).first<{ invites: number; asks: number }>();
   // changes whenever one of their bonds does, so the plugin knows to look again
   const bm = await env.DB.prepare("SELECT COUNT(*) AS n, coalesce(MAX(updated), 0) AS last FROM bonds WHERE (from_char = ?1 OR to_char = ?1) AND status IN ('open','accepted')").bind(c.id).first<{ n: number; last: number }>();
-  return json({ bondMark: `${bm?.n ?? 0}:${bm?.last ?? 0}`, groupInvites: g?.invites ?? 0, groupAsks: g?.asks ?? 0, ...(await scenesFor(env, c, b)), shown, gifts: gifts?.n ?? 0, lastGift: gifts?.last ?? 0 });
+  // someone asking them to battle (the plugin usually hears sooner, by looking when it notices somebody's attention)
+  const asked = b.battles === true ? await env.DB.prepare("SELECT COUNT(*) AS n FROM battle_people p JOIN battles x ON x.id = p.battle_id WHERE p.character_id = ? AND p.state = 'asked' AND x.status = 'open'").bind(c.id).first<{ n: number }>() : null;
+  return json({ battleAsk: asked?.n ?? 0, bondMark: `${bm?.n ?? 0}:${bm?.last ?? 0}`, groupInvites: g?.invites ?? 0, groupAsks: g?.asks ?? 0, ...(await scenesFor(env, c, b)), shown, gifts: gifts?.n ?? 0, lastGift: gifts?.last ?? 0 });
 }
 
 async function mapRoutes(req: Request, env: Env, m: string, path: string, url: URL): Promise<Response> {
@@ -1563,6 +1571,7 @@ export default {
     ctx.waitUntil(runPull(env));
     ctx.waitUntil(env.DB.prepare("DELETE FROM rpmap WHERE updated < ?").bind(now() - MAP_STALE_MS).run());
     ctx.waitUntil(expireTrades(env));
+    ctx.waitUntil(forgetBattles(env));
     ctx.waitUntil(closeIdleScenes(env));
   },
 

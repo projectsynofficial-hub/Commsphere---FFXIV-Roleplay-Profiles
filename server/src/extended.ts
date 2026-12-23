@@ -69,6 +69,8 @@ function itemData(kind: string, v: unknown): string {
       note: txt(obj(d.aura).note, 160),
     } : null,
     clearAura: txt(d.clearAura, 32).trim(),
+    battle: ["hp", "mp", "both", "wake", "hurt"].includes(String(d.battle)) ? String(d.battle) : "",   // what it does in a battle
+    battlePower: int(d.battlePower, 0, 2, 0),
     // crafting: using this recipe takes these from your bag and gives the item itself
     recipe: arr(d.recipe, 6).map((r) => ({ item: txt(obj(r).item, 20), count: int(obj(r).count, 1, 99, 1) })).filter((r) => /^IT-[A-Za-z0-9]{6,20}$/.test(r.item)),
   };

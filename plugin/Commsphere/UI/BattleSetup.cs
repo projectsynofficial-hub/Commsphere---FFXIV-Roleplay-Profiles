@@ -1,0 +1,497 @@
+using System.Numerics;
+using Dalamud.Bindings.ImGui;
+using Dalamud.Game.ClientState.Objects.Types;
+using Dalamud.Interface.Utility;
+using Dalamud.Interface.Windowing;
+using static Commsphere.UI.Blitz;
+using ActionRow = Lumina.Excel.Sheets.Action;
+
+namespace Commsphere.UI;
+
+/// <summary>Who's fighting, your six numbers, what your moves do and look like, and the music.</summary>
+public sealed class BattleSetupWindow : Window
+{
+    private sealed class Entry { public ulong Id; public string Name = ""; public bool Ours; public int Level = 1; }
+
+    private static readonly string[] Levels = ["Weaker", "Even match", "Tougher", "Boss"];
+    private static readonly int[][] LevelPoints = [[3, 3, 3, 3, 4, 4], [5, 5, 5, 5, 5, 5], [6, 6, 6, 5, 6, 5], [16, 7, 7, 6, 6, 5]];
+    private static readonly string[] Weights = ["Quick", "Normal", "Heavy"];
+
+    private readonly List<Entry> others = [];
+    private string note = "";
+    private string search = "";
+    private string songSearch = "";
+    private string songFor = "";
+
+    public BattleSetupWindow() : base("Battle###CommsphereBattle", ImGuiWindowFlags.NoCollapse)
+    {
+        Size = new Vector2(760, 700);
+        SizeCondition = ImGuiCond.FirstUseEver;
+        SizeConstraints = new WindowSizeConstraints { MinimumSize = new Vector2(640, 360), MaximumSize = new Vector2(1100, 1400) };
+    }
+
+    private static CombatConfig Cfg => Plugin.Config.Combat;
+
+    public void Show()
+    {
+        note = "";
+        others.RemoveAll(e => Plugin.Ot.All(x => x.GameObjectId != e.Id));
+        IsOpen = true;
+        // a new target takes the last one's place; with several set up, you're building something, so they stay
+        if (Plugin.Tm.Target is ICharacter t and not Dalamud.Game.ClientState.Objects.SubKinds.IPlayerCharacter && others.All(e => e.Id != t.GameObjectId) && others.Count(e => !e.Ours) == 1) others.RemoveAll(e => !e.Ours);
+        if (others.All(e => e.Ours) && Plugin.Tm.Target is not Dalamud.Game.ClientState.Objects.SubKinds.IPlayerCharacter) Add(false);
+        BringToFront();
+    }
+
+    private void Add(bool ours)
+    {
+        note = "";
+        var t = Plugin.Tm.Target;
+        if (t is not ICharacter || t.GameObjectId == Plugin.Ot.LocalPlayer?.GameObjectId) { if (IsOpen) note = "Target someone first: an NPC, a monster or a striking dummy."; return; }
+        // another player has to say yes: that's asked from their right-click menu
+        if (!ours && t is Dalamud.Game.ClientState.Objects.SubKinds.IPlayerCharacter) { note = "Players have to agree first. Right-click them and choose Battle."; return; }
+        others.RemoveAll(e => e.Id == t.GameObjectId);
+        if (others.Count >= 11) return;
+        others.Add(new Entry { Id = t.GameObjectId, Name = t.Name.TextValue, Ours = ours });
+    }
+
+    private static FightSheet MySheet()
+    {
+        var me = Plugin.Ot.LocalPlayer;
+        var key = me == null ? "" : Configuration.Key(me.Name.TextValue, me.HomeWorld.Value.Name.ExtractText());
+        if (!Cfg.Sheets.TryGetValue(key, out var s)) Cfg.Sheets[key] = s = new FightSheet();
+        s.Tidy();
+        return s;
+    }
+
+    private static Card? MyCard() => Plugin.Session.CardById(Plugin.Session.Current?.ActiveCard);
+
+    private static string Job => Plugin.Ot.LocalPlayer?.ClassJob.Value.Abbreviation.ExtractText() ?? "";
+
+    /// <summary>A job move's settings: your name for it, its menu and its looks. What it does isn't yours to set.</summary>
+    private static MoveSetup Setup(FightSheet s, JobMove j)
+    {
+        var set = s.For(Job);
+        if (!set.TryGetValue(j.Name, out var m)) set[j.Name] = m = new MoveSetup { Use = j.Default.Use, Ver = 2 };
+        // set up before buffs were understood: take what's known now
+        if (m.Ver < 2) (m.Use, m.Ver) = (j.Default.Use, 2);
+        return m;
+    }
+
+    /// <summary>The two that aren't one of the job's own: "Attack" and "Overdrive".</summary>
+    private static MoveSetup Setup(FightSheet s, string name)
+    {
+        var set = s.For(Job);
+        if (!set.TryGetValue(name, out var m)) set[name] = m = new MoveSetup();
+        return m;
+    }
+
+    /// <summary>You, as you'd walk into a battle: your numbers, your moves and what's in your bags.</summary>
+    public static Fighter Mine()
+    {
+        var me = Plugin.Ot.LocalPlayer!;
+        var sheet = MySheet();
+        var card = MyCard();
+        var mine = new Fighter { Name = card?.DisplayName(me.Name.TextValue) ?? me.Name.TextValue, Me = true, Ours = true, ObjectId = me.GameObjectId, Points = [.. sheet.Points], Picture = Plugin.Session.Current is { } sc ? ImageCache.PortraitUrl(sc.Status, card) : "" };
+        var hit = Setup(sheet, "Attack");
+        mine.Moves.Add(Move.Attack with { Action = hit.Action, Effects = hit.Effects, Hits = hit.Hits });
+        // everything else is one of your job's actions, under your name for it
+        foreach (var j in JobMoves.Mine())
+            if (Setup(sheet, j) is { Use: true } set && Move.From(j, set) is var m && mine.Moves.All(x => x.Name != m.Name)) mine.Moves.Add(m);
+        // your own Overdrive; with none at all there'd be nothing to fill the gauge for
+        var own = Setup(sheet, "Overdrive");
+        if (own.Use || mine.Moves.All(m => m.Kind != MoveKind.Overdrive))
+        {
+            // unless you've picked a look, it's the grandest thing your job has learned
+            var grand = JobMoves.Mine().Where(j => j.Default is { Heals: false, Shields: false, Boosts: false }).OrderByDescending(j => j.Default.Weight).ThenByDescending(j => j.Level).FirstOrDefault()?.Id ?? 0;
+            mine.Moves.Add(new Move(own.Called.Trim() is { Length: > 0 } od ? od : "Overdrive", MoveKind.Overdrive) { Action = own.Action != 0 ? own.Action : grand, Effects = own.Effects, Hits = own.Hits });
+        }
+        // if your profile describes one of these by name, that's shown with it
+        foreach (var a in card?.Characteristics.Abilities ?? [])
+            if (a.Text.Trim() != "" && mine.Moves.FindIndex(m => m.Name.Equals(a.Name.Trim(), StringComparison.OrdinalIgnoreCase)) is >= 0 and var at) mine.Moves[at] = mine.Moves[at] with { Text = a.Text.Trim() };
+        BattleItems.Pack(mine);
+        mine.Frame = Cfg.Frames.GetValueOrDefault(mine.Picture);
+        return mine;
+    }
+
+    /// <summary>What the others need to know about you before a battle.</summary>
+    public static object Sheet() => new { n = MyCard()?.DisplayName(Plugin.Ot.LocalPlayer?.Name.TextValue ?? "") ?? "", p = MySheet().Points, r = Fight.Rules };
+
+    private bool Begin()
+    {
+        note = CombatStage.CantStart();
+        if (note != "") return false;
+        var list = new List<Fighter>();
+        list.Add(Mine());
+        foreach (var e in others)
+        {
+            if (Plugin.Ot.All(x => x.GameObjectId != e.Id)) { note = $"{e.Name} isn't here any more."; return false; }
+            var f = new Fighter { Name = e.Name, Ours = e.Ours, ObjectId = e.Id, Points = [.. LevelPoints[e.Ours ? 1 : e.Level]], Boss = !e.Ours && e.Level == 3, Picture = PictureOf(e.Id) };
+            f.Moves.AddRange([Move.Attack, new Move("Heavy Blow", MoveKind.Skill) { Weight = 2, Cost = 6 }, new Move("Overdrive", MoveKind.Overdrive)]);
+            list.Add(f);
+        }
+        if (list.All(f => f.Ours)) { note = "Add someone to fight."; return false; }
+        Plugin.Config.Save();
+        return CombatStage.Start(list);
+    }
+
+    /// <summary>Someone's Commsphere picture, if they have a profile you can see.</summary>
+    public static string PictureOf(ulong id)
+    {
+        try
+        {
+            if (Plugin.Ot.FirstOrDefault(x => x.GameObjectId == id) is not Dalamud.Game.ClientState.Objects.SubKinds.IPlayerCharacter p) return "";
+            string name = p.Name.TextValue, world = p.HomeWorld.Value.Name.ExtractText();
+            return Plugin.Cache.Get(name, world) is { Found: true } prof && !MainWindow.IsMatureHidden(Configuration.Key(name, world), prof.Card) ? ImageCache.PortraitUrl(prof.Status, prof.Card) : "";
+        }
+        catch { return ""; }
+    }
+
+    public override void Draw()
+    {
+        GameCursor.Mark();
+        S = ImGuiHelpers.GlobalScale;
+        Fs = 1;
+        Options.PushFieldStyle();
+        if (CombatStage.Busy)
+        {
+            ImGui.TextColored(Soft, "A battle is going on.");
+            if (Options.Btn("Call it off")) CombatStage.Stop();
+        }
+        else Body();
+        Options.PopFieldStyle();
+        ClearFs();
+    }
+
+    private static void Head(string s)
+    {
+        ImGui.Dummy(new Vector2(1, 6 * S));
+        using (Use(Menu)) ImGui.TextColored(Gold, s);
+    }
+
+    private void Body()
+    {
+        var save = false;
+        var w = ImGui.GetContentRegionAvail().X;
+        ImGui.TextColored(Soft, "Against NPCs, monsters and striking dummies. Only you see it.");
+
+        Head("Your side");
+        ImGui.TextColored(White, Disguise.Of(MyCard()?.DisplayName(Plugin.Ot.LocalPlayer?.Name.TextValue ?? "") ?? Plugin.Ot.LocalPlayer?.Name.TextValue ?? "You"));
+        People(true, w);
+        if (Options.Btn("Add your target##ours")) Add(true);
+        Head("Other side");
+        People(false, w);
+        if (Options.Btn("Add your target##theirs")) Add(false);
+
+        ImGui.Dummy(new Vector2(1, 8 * S));
+        if (Options.Btn("Start the battle", new Vector2(200 * S, 34 * S)) && Begin()) IsOpen = false;
+        if (note != "") { ImGui.SameLine(); ImGui.TextColored(Orange, note); }
+
+        var sheet = MySheet();
+        Head($"Your numbers  \u00B7  {FightSheet.Pool - sheet.Spent} points left");
+        for (var i = 0; i < 6; i++)
+        {
+            ImGui.PushID(i);
+            ImGui.TextColored(White, FightSheet.Names[i]);
+            if (ImGui.IsItemHovered()) ImGui.SetTooltip(FightSheet.About[i]);
+            ImGui.SameLine(110 * S);
+            if (Options.SmallBtn(" - ") && sheet.Points[i] > FightSheet.Min) { sheet.Points[i]--; save = true; }
+            ImGui.SameLine();
+            ImGui.TextColored(Gold, sheet.Points[i].ToString().PadLeft(2));
+            ImGui.SameLine();
+            if (Options.SmallBtn(" + ") && sheet.Points[i] < FightSheet.Max && sheet.Spent < FightSheet.Pool) { sheet.Points[i]++; save = true; }
+            if (i is 0) { ImGui.SameLine(); ImGui.TextColored(Soft, $"{180 + 36 * sheet.Points[0]} HP"); }
+            if (i is 2) { ImGui.SameLine(); ImGui.TextColored(Soft, $"{20 + 6 * sheet.Points[2]} MP"); }
+            ImGui.PopID();
+        }
+
+        Portrait(ref save);
+        var job = JobMoves.Mine();
+        var jobName = Plugin.Ot.LocalPlayer?.ClassJob.Value.Name.ExtractText() ?? "";
+        Head($"Your moves  \u00B7  {(jobName == "" ? "" : char.ToUpperInvariant(jobName[0]) + jobName[1..])}");
+        ImGui.TextColored(Soft, "Your job's actions. What each one does is fixed. The name, the menu it's under and how it looks\nare yours. Every job keeps its own setup.");
+        save |= MoveRow(sheet, "Attack", "Medium damage to an enemy.", w);
+        foreach (var j in job) save |= MoveRow(sheet, j.Name, "", w, j);
+        save |= MoveRow(sheet, "Overdrive", new Move("", MoveKind.Overdrive).Does, w);
+        if (job.Count == 0) ImGui.TextColored(Soft, "This job has no combat actions.");
+        AnimPicker(ref save);
+
+        Head("Music");
+        save |= Song("Battle", "battle", Cfg.BattleSongs.Count == 0 ? "The game's boss themes, at random" : string.Join(", ", Cfg.BattleSongs.Select(x => ThemeSong.NameOf(x))));
+        save |= Song("Victory", "victory", Cfg.VictorySong == 0 ? "The game's fanfare" : ThemeSong.NameOf(Cfg.VictorySong));
+        save |= Song("Defeat", "defeat", Cfg.DefeatSong == 0 ? "Silence" : ThemeSong.NameOf(Cfg.DefeatSong));
+        if (Options.Btn("Open the battle music folder"))
+            try { Directory.CreateDirectory(BattleMusic.Folder); System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(BattleMusic.Folder) { UseShellExecute = true }); }
+            catch (Exception e) { note = e.Message; }
+        ImGui.TextColored(Soft, "Your own files play instead: battle, victory or defeat at the start\nof the name, like battle 2.mp3. Several battle files play at random.\nSounds too: glass, hit, critical and miss.");
+        foreach (var (label, key) in new[] { ("Glass", "glass"), ("Hit", "hit"), ("Critical", "critical"), ("Miss", "miss") })
+        {
+            if (Options.SmallBtn($"Hear {label.ToLowerInvariant()}")) Sfx.PlayBuiltIn(key);
+            ImGui.SameLine();
+        }
+        ImGui.NewLine();
+        SongPicker(ref save);
+
+        Head("Options");
+        bool a1 = Cfg.WaitForPost, a2 = Cfg.TheirsAuto, a3 = Cfg.Camera, a4 = Cfg.Glass, a5 = Cfg.Music;
+        if (ImGui.Checkbox("Your move waits for your post (/echo works for testing)", ref a1)) { Cfg.WaitForPost = a1; save = true; }
+        if (ImGui.Checkbox("The other side picks its own moves", ref a2)) { Cfg.TheirsAuto = a2; save = true; }
+        if (ImGui.Checkbox("Battle camera", ref a3)) { Cfg.Camera = a3; save = true; }
+        if (ImGui.Checkbox("Screen shatters at the start", ref a4)) { Cfg.Glass = a4; save = true; }
+        var a6 = Cfg.ClearScreen;
+        if (ImGui.Checkbox("Hide everything but the chat during a battle", ref a6)) { Cfg.ClearScreen = a6; save = true; }
+        if (ImGui.Checkbox("Battle music", ref a5)) { Cfg.Music = a5; save = true; }
+        var a7 = Cfg.FullOverdrive;
+        if (ImGui.Checkbox("Start with a full overdrive (not against other players)", ref a7)) { Cfg.FullOverdrive = a7; save = true; }
+        var a8 = Cfg.HideName;
+        if (ImGui.Checkbox("Hide my name (for recording, only on your screen)", ref a8)) { Cfg.HideName = a8; save = true; Disguise.Tick(true); }
+        if (Cfg.HideName)
+        {
+            ImGui.SameLine();
+            ImGui.SetNextItemWidth(130 * S);
+            var shown = Cfg.HideNameAs;
+            if (ImGui.InputTextWithHint("##hideas", "Shown as", ref shown, 24)) { Cfg.HideNameAs = shown; save = true; Disguise.Tick(true); }
+        }
+        if (Cfg.MenuX >= 0 && Options.Btn("Put the battle menu back")) { Cfg.MenuX = Cfg.MenuY = -1; save = true; }
+        if (save) Plugin.Config.Save();
+    }
+
+    /// <summary>The close-up of you in the turn order: found by itself, or framed by hand.</summary>
+    private static void Portrait(ref bool save)
+    {
+        if (Plugin.Session.Current is not { } c) return;
+        var url = ImageCache.PortraitUrl(c.Status, MyCard());
+        if (url == "") return;
+        Head("Your turn order picture");
+        var size = new Vector2(140, 90) * S;
+        var frame = Cfg.Frames.GetValueOrDefault(url);
+        var p = ImGui.GetCursorScreenPos();
+        DL.AddRectFilled(p, p + size, U(0.46f, 0.49f, 0.63f, 1));
+        if (frame is { Length: 3 })
+        {
+            // straight from the whole picture while you move it about
+            if (ImageCache.Get(url) is { Width: > 0, Height: > 0 } full)
+            {
+                var half = new Vector2(frame[2], frame[2] * full.Width * 45f / 70f / full.Height) / 2;
+                var mid = new Vector2(frame[0], frame[1]);
+                DL.AddImage(full.Handle, p, p + size, mid - half, mid + half);
+            }
+        }
+        else if (ImageCache.GetFace(url, 140, 90) is { } auto) DL.AddImage(auto.Handle, p, p + size, Vector2.Zero, Vector2.One);
+        DL.AddRect(p, p + size, U(0.04f, 0.03f, 0.05f, 1), 0, ImDrawFlags.None, 2 * S);
+        ImGui.Dummy(size);
+        ImGui.SameLine();
+        ImGui.BeginGroup();
+        if (frame is not { Length: 3 })
+        {
+            if (Options.Btn("Frame it myself")) { Cfg.Frames[url] = [.. ImageCache.Framed.GetValueOrDefault(url) ?? [0.5f, 0.25f, 0.5f]]; save = true; }
+        }
+        else
+        {
+            save |= Slide("Zoom", ref frame[2], 0.05f, 1f) | Slide("Across", ref frame[0], 0f, 1f) | Slide("Down", ref frame[1], 0f, 1f);
+            if (Options.SmallBtn("Automatic")) { Cfg.Frames.Remove(url); save = true; }
+        }
+        ImGui.EndGroup();
+
+        static bool Slide(string label, ref float v, float lo, float hi)
+        {
+            ImGui.SetNextItemWidth(200 * S);
+            var changed = ImGui.SliderFloat(label, ref v, lo, hi, "");
+            return changed;
+        }
+    }
+
+    private void People(bool ours, float w)
+    {
+        foreach (var e in others.Where(e => e.Ours == ours).ToList())
+        {
+            ImGui.PushID(e.Id.ToString());
+            ImGui.TextColored(White, e.Name);
+            if (!ours) { ImGui.SameLine(w - 220 * S); Options.Dropdown("##lvl", "How tough", ref e.Level, Levels, 130 * S); }
+            ImGui.SameLine(w - 70 * S);
+            if (Options.SmallBtn("Remove")) others.Remove(e);
+            ImGui.PopID();
+        }
+    }
+
+    private static readonly string[] Groups = ["Skill", "Special", "White Magic", "Black Magic", "Overdrive"];     // the first four as on your profile
+    private static readonly string[] HitCounts = ["Hits: auto", "1 hit", "2 hits", "3 hits", "4 hits", "5 hits", "6 hits", "7 hits", "8 hits"];
+
+    /// <summary>One move: on or off, your name for it, its menu, its looks; and underneath, what it is and does.</summary>
+    private bool MoveRow(FightSheet sheet, string name, string does, float w, JobMove? job = null)
+    {
+        var m = job != null ? Setup(sheet, job) : Setup(sheet, name);
+        var save = false;
+        ImGui.PushID(name);
+        if (name == "Attack") { ImGui.Dummy(new Vector2(ImGui.GetFrameHeight())); }
+        else
+        {
+            var use = m.Use;
+            if (ImGui.Checkbox("##use", ref use)) { m.Use = use; save = true; }
+            if (ImGui.IsItemHovered()) ImGui.SetTooltip("In your battle menu");
+        }
+        ImGui.SameLine();
+        var x = ImGui.GetCursorPosX();
+        if (name == "Attack") ImGui.TextColored(White, name);
+        else
+        {
+            ImGui.SetNextItemWidth(w * 0.26f);
+            var called = m.Called;
+            if (ImGui.InputTextWithHint("##called", name, ref called, 32)) m.Called = called;
+            if (ImGui.IsItemDeactivatedAfterEdit()) save = true;
+            if (ImGui.IsItemHovered()) ImGui.SetTooltip("Your name for it");
+        }
+        ImGui.SameLine(w * 0.33f);
+        if (job != null)
+        {
+            var g = m.Group is >= 0 and <= 4 ? m.Group : job.Kind switch { MoveKind.Special => 1, MoveKind.White => 2, MoveKind.Black => 3, _ => 0 };
+            if (Options.Dropdown("##group", "The menu it's under", ref g, Groups, w * 0.16f)) { m.Group = g; save = true; }
+        }
+        ImGui.SameLine(w * 0.51f);
+        if (Options.SmallBtn($"{Fit(m.Action == 0 ? "Animation" : LookName(m.Action), w * 0.15f)}##an")) { pickFor = m; pickName = name; pickEffects = false; search = ""; openAnim = true; }
+        if (ImGui.IsItemHovered()) ImGui.SetTooltip("The movement: any action, or an emote");
+        ImGui.SameLine(w * 0.69f);
+        if (Options.SmallBtn($"{Fit(m.Effects == 0 ? "Effects" : LookName(m.Effects), w * 0.14f)}##fx")) { pickFor = m; pickName = name; pickEffects = true; search = ""; openAnim = true; }
+        if (ImGui.IsItemHovered()) ImGui.SetTooltip("The VFX and sounds: its own, or another action's");
+        ImGui.SameLine(w * 0.86f);
+        var seen = CombatStage.Seen(m.Effects != 0 ? m.Effects : m.Action != 0 ? m.Action : job?.Id ?? 0);
+        var counts = HitCounts;
+        if (seen > 0) { counts = [.. HitCounts]; counts[0] = $"Auto ({seen})"; }
+        var hits = Math.Clamp(m.Hits, 0, 8);
+        if (Options.Dropdown("##hits", "How many times it's seen to strike. The damage is the same.", ref hits, counts, w * 0.13f)) { m.Hits = hits; save = true; }
+
+        var (what, cost) = job == null ? (does, 0) : Move.From(job, m) is var mv ? (mv.Does, mv.Cost) : ("", 0);
+        ImGui.SetCursorPosX(x);
+        ImGui.TextColored(m.Use ? Soft : Soft with { W = 0.5f }, (job != null && m.Called.Trim() != "" ? name + ": " : "") + what + (cost > 0 ? $"  {cost} MP." : ""));
+        ImGui.PopID();
+        return save;
+    }
+
+    // ---------- picking the animation ----------
+
+    private bool openAnim, openSong;
+    private static List<(uint Id, string Name, string Job)>? actions;
+
+    private static string LookName(uint id) => id >= Move.Emote ? Cues.EmoteList().FirstOrDefault(e => e.Id == id - Move.Emote).Name ?? "Emote" : Actions().FirstOrDefault(a => a.Id == id).Name ?? $"#{id}";
+
+    private static List<(uint Id, string Name, string Job)> Actions()
+    {
+        if (actions != null) return actions;
+        actions = [];
+        foreach (var a in Plugin.Dm.GetExcelSheet<ActionRow>())
+        {
+            try
+            {
+                if (!a.IsPlayerAction || a.AnimationEnd.RowId is 0 or > 60000) continue;
+                var n = a.Name.ExtractText();
+                if (n != "") actions.Add((a.RowId, n, a.ClassJob.ValueNullable?.Abbreviation.ExtractText() ?? ""));
+            }
+            catch { }
+        }
+        actions = actions.OrderBy(a => a.Name, StringComparer.OrdinalIgnoreCase).ToList();
+        return actions;
+    }
+
+    private MoveSetup? pickFor;
+    private string pickName = "";
+    private bool pickEffects, pickEmotes;
+
+    private void AnimPicker(ref bool save)
+    {
+        if (openAnim) { ImGui.OpenPopup("##animpick"); openAnim = false; pickEmotes = !pickEffects && pickFor?.Action >= Move.Emote; }
+        ImGui.SetNextWindowSize(new Vector2(320, 380) * S);
+        if (!ImGui.BeginPopup("##animpick")) return;
+        if (pickFor is not { } m) { ImGui.EndPopup(); return; }
+        Options.VioletTitle($"{pickName}: {(pickEffects ? "effects" : "animation")}");
+        if (!pickEffects)
+        {
+            if (ImGui.RadioButton("Actions", !pickEmotes)) pickEmotes = false;
+            ImGui.SameLine();
+            if (ImGui.RadioButton("Emotes", pickEmotes)) pickEmotes = true;
+        }
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.IsWindowAppearing()) ImGui.SetKeyboardFocusHere();
+        ImGui.InputTextWithHint("##animsearch", pickEmotes && !pickEffects ? "Search your emotes" : "Search actions, or a job like SAM", ref search, 40);
+        var now = pickEffects ? m.Effects : m.Action;
+        uint? chosen = null;
+        if (ImGui.BeginChild("##animlist", new Vector2(0, 0)))
+        {
+            if (ImGui.Selectable(pickEffects ? "The animation's own" : "The usual one", now == 0)) chosen = 0;
+            var q = search.Trim();
+            if (pickEmotes && !pickEffects)
+            {
+                foreach (var (id, name) in Cues.EmoteList())
+                    if ((q == "" || name.Contains(q, StringComparison.OrdinalIgnoreCase)) && Known(id) && ImGui.Selectable($"{name}##e{id}", now == Move.Emote + id)) chosen = Move.Emote + id;
+            }
+            else
+                foreach (var (id, name, job) in Actions())
+                {
+                    if (q != "" && !name.Contains(q, StringComparison.OrdinalIgnoreCase) && !job.Equals(q, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (ImGui.Selectable($"{name}{(job != "" ? $"  ({job})" : "")}##{id}", now == id)) chosen = id;
+                }
+        }
+        ImGui.EndChild();
+        if (chosen is { } c)
+        {
+            if (pickEffects) m.Effects = c; else m.Action = c;
+            save = true;
+            ImGui.CloseCurrentPopup();
+        }
+        ImGui.EndPopup();
+    }
+
+    private static unsafe bool Known(uint emote)
+    {
+        var u = FFXIVClientStructs.FFXIV.Client.Game.UI.UIState.Instance();
+        return u == null || u->IsEmoteUnlocked((ushort)emote);
+    }
+
+    // ---------- picking tracks ----------
+
+    private bool Song(string label, string which, string now)
+    {
+        var changed = false;
+        ImGui.TextColored(White, label);
+        ImGui.SameLine(90 * S);
+        ImGui.TextColored(Soft, now);
+        if (!ThemeSong.Orchestrion) return false;
+        ImGui.SameLine();
+        if (Options.SmallBtn($"Pick##{which}")) { songFor = which; songSearch = ""; openSong = true; }
+        if (which == "battle" ? Cfg.BattleSongs.Count > 0 : which == "victory" ? Cfg.VictorySong != 0 : Cfg.DefeatSong != 0)
+        {
+            ImGui.SameLine();
+            if (Options.SmallBtn($"Clear##{which}"))
+            {
+                if (which == "battle") Cfg.BattleSongs.Clear(); else if (which == "victory") Cfg.VictorySong = 0; else Cfg.DefeatSong = 0;
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
+    private void SongPicker(ref bool save)
+    {
+        if (openSong) { ImGui.OpenPopup("##battlesong"); openSong = false; }
+        ImGui.SetNextWindowSize(new Vector2(360, 360) * S);
+        if (!ImGui.BeginPopup("##battlesong")) return;
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.IsWindowAppearing()) ImGui.SetKeyboardFocusHere();
+        ImGui.InputTextWithHint("##songsearch", "Search songs or places", ref songSearch, 80);
+        if (ImGui.BeginChild("##songlist", new Vector2(0, 0)))
+        {
+            var q = songSearch.Trim();
+            foreach (var t in ThemeSong.Tracks())
+            {
+                if (q != "" && !t.Name.Contains(q, StringComparison.OrdinalIgnoreCase) && !t.Where.Contains(q, StringComparison.OrdinalIgnoreCase)) continue;
+                var on = songFor switch { "battle" => Cfg.BattleSongs.Contains(t.Id), "victory" => Cfg.VictorySong == t.Id, _ => Cfg.DefeatSong == t.Id };
+                if (!ImGui.Selectable($"{t.Name}##{t.Id}", on)) continue;
+                save = true;
+                // several battle tracks can be on at once, so that list stays open
+                if (songFor == "battle") { if (!Cfg.BattleSongs.Remove(t.Id)) Cfg.BattleSongs.Add(t.Id); }
+                else { if (songFor == "victory") Cfg.VictorySong = t.Id; else Cfg.DefeatSong = t.Id; ImGui.CloseCurrentPopup(); }
+            }
+        }
+        ImGui.EndChild();
+        ImGui.EndPopup();
+    }
+}

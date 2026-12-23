@@ -357,6 +357,8 @@ public sealed partial class MainWindow
         }, r => !r.Counted ? "Nothing was used up." : r.UsesLeft > 0 ? $"Used. {r.UsesLeft} {(r.UsesLeft == 1 ? "use" : "uses")} left in it." : it.Data.Consumable ? $"Used. {Math.Max(0, r.Left)} left." : "Used.");
     }
 
+    private static readonly string[] BattleKinds = ["", "hp", "mp", "both", "wake", "hurt"];
+
     private static string Span(TimeSpan t) => t.TotalMinutes < 1 ? "a moment" : t.TotalHours < 1 ? $"{Math.Ceiling(t.TotalMinutes):0} min" : t.Minutes == 0 ? $"{(int)t.TotalHours} h" : $"{(int)t.TotalHours} h {t.Minutes} min";
 
     private void Inspect(float x0, float x1, float y, float bottom, Vector2 max, BagEntry e, string? owner = null)
@@ -1164,6 +1166,12 @@ public sealed partial class MainWindow
                     var co = d.Consumable; o.Toggle("Used up", ref co, "One is taken away when it's used."); d.Consumable = co;
                     if (co) { var un = d.Uses; o.Int("After this many uses", ref un, 1, 99, ""); d.Uses = un; }
                     var cd = d.Cooldown; o.Int("Wait between uses", ref cd, 0, 10080, "In minutes. 0 = no wait."); d.Cooldown = cd;
+
+                    o.Heading("In a battle");
+                    var bi = Math.Max(0, Array.IndexOf(BattleKinds, d.Battle));
+                    o.Choice("Does", ref bi, ["Nothing", "Restores HP", "Restores MP", "Restores both", "Revives an ally", "Damages an enemy"], "Shows it in the Item menu during battles.");
+                    d.Battle = BattleKinds[Math.Clamp(bi, 0, BattleKinds.Length - 1)];
+                    if (d.Battle != "") { var bp = d.BattlePower; o.Choice("How much", ref bp, ["A little", "Some", "A lot"], ""); d.BattlePower = bp; }
 
                     o.Heading("Conditions");
                     var hasAura = d.Aura != null;

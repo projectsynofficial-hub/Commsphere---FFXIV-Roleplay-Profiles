@@ -56,6 +56,7 @@ public class Configuration : IPluginConfiguration
     public int NpcVerb { get; set; }
     public bool SeenWelcome { get; set; }
     public bool Sounds { get; set; } = true;
+    public CombatConfig Combat { get; set; } = new();   // RP combat, a test that stays on this PC
     public float SoundVolume { get; set; } = 0.5f;
     public bool ThemeAutoPlay { get; set; }             // play a profile's theme song when you open its About page
     public float ReadingScale { get; set; } = 1.25f;    // About pages, At a Glance and other long text, on top of the UI scale

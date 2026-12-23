@@ -34,6 +34,19 @@ public static class ChatNames
 
     private static void OnChat(IHandleableChatMessage m)
     {
+        Named(m);
+        if (!Disguise.Chat) return;
+        try
+        {
+            SeString who = m.Sender, said = m.Message;
+            if (Disguise.Of(who) is var a && !ReferenceEquals(a, who)) m.Sender = a;
+            if (Disguise.Of(said) is var b && !ReferenceEquals(b, said)) m.Message = b;
+        }
+        catch (Exception e) { Plugin.Log.Debug("Commsphere chat: " + e.Message); }
+    }
+
+    private static void Named(IHandleableChatMessage m)
+    {
         var cfg = Plugin.Config;
         var kind = m.LogKind;
         try
@@ -43,6 +56,7 @@ public static class ChatNames
             Scenes.OnRoll(kind, m.Sender.TextValue, m.Message.TextValue);
             Story.Record(kind, m.Sender.TextValue, m.Message.TextValue);
             Cues.Heard(kind, m.Sender.TextValue, m.Message.TextValue);
+            CombatStage.OnChat(kind, m.Sender.TextValue, m.Message.TextValue);
             if (cfg.ChatLinks && ChatLinks.Has(m.Message.TextValue))
                 m.Message = ChatLinks.Rewrite(m.Message);
         }

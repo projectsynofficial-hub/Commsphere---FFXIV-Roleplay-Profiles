@@ -41,7 +41,7 @@ public static class Blitz
     public static ImDrawListPtr DL => ImGui.GetWindowDrawList();
 
     // ---------- fonts ----------
-    public static IFontHandle? Title, Menu, Num, Small, Body;
+    public static IFontHandle? Title, Menu, Num, Small, Body, Battle, Big;
 
     public static void BuildFonts()
     {
@@ -69,11 +69,15 @@ public static class Blitz
         Small = Make("Exo2-SemiBold.ttf", 16.5f);
         // everything without its own font (typed values, help lines, About text, tooltips) in the main window
         Body = Make("Exo2-SemiBold.ttf", 18);
+        // the battle screen's own lettering: one size for its menus, a larger one for the numbers over heads
+        Battle = Make("BIZUDPGothic-Bold.ttf", 40);
+        Big = Plugin.Pi.UiBuilder.FontAtlas.NewDelegateFontHandle(e => e.OnPreBuild(tk =>
+            tk.Font = tk.AddFontFromFile(Path.Combine(dir, "BIZUDPGothic-Bold.ttf"), new SafeFontConfig { SizePx = 84, GlyphRanges = [0x0020, 0x007E, 0] })));
     }
 
     public static void DisposeFonts()
     {
-        Title?.Dispose(); Menu?.Dispose(); Num?.Dispose(); Small?.Dispose(); Body?.Dispose();
+        Title?.Dispose(); Menu?.Dispose(); Num?.Dispose(); Small?.Dispose(); Body?.Dispose(); Battle?.Dispose(); Big?.Dispose();
     }
 
     /// <summary>Push a font if it's ready; dispose the result to pop.</summary>
@@ -102,7 +106,7 @@ public static class Blitz
     }
 
     // ---------- text ----------
-    public static Vector2 Measure(string s) => ImGui.CalcTextSize(s);
+    public static Vector2 Measure(string s) => ImGui.CalcTextSize(Disguise.Of(s));
 
     /// <summary>An on/off tick box with its label, for list columns. Returns true when clicked.</summary>
     public static bool TickBox(string id, string label, bool on, Vector2 pos, float width)
@@ -134,6 +138,7 @@ public static class Blitz
     /// <summary>Cut text with "…" so it fits a width in the current font (no overlapping what's beside it).</summary>
     public static string Fit(string s, float width)
     {
+        s = Disguise.Of(s);
         if (width <= 0 || Measure(s).X <= width) return s;
         var lo = 0; var hi = s.Length;
         while (lo < hi)
@@ -151,12 +156,13 @@ public static class Blitz
     public static void UText(Vector4 col, string s)
     {
         ImGui.PushStyleColor(ImGuiCol.Text, col);
-        ImGui.TextUnformatted(s);
+        ImGui.TextUnformatted(Disguise.Of(s));
         ImGui.PopStyleColor();
     }
 
     public static void Text(Vector2 pos, string s, Vector4 col, bool shadow = true)
     {
+        s = Disguise.Of(s);
         if (shadow)
             DL.AddText(pos + new Vector2(1.5f, 1.7f) * S, U(Shadow), s);
         DL.AddText(pos, U(col), s);

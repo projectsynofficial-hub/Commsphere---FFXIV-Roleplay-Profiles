@@ -160,6 +160,31 @@ public static class NamePlates
 
     private static void OnUpdate(INamePlateUpdateContext context, IReadOnlyList<INamePlateUpdateHandler> handlers)
     {
+        Dress(handlers);
+        if (!Disguise.On) return;
+        foreach (var h in handlers)
+            try
+            {
+                if (h.PlayerCharacter is { } pc && pc.GameObjectId == Plugin.Ot.LocalPlayer?.GameObjectId)
+                {
+                    // the title and free company would give you away as easily
+                    h.Name = new SeString(new List<Payload> { new TextPayload(Disguise.Of(pc.Name.TextValue)) });
+                    h.Title = new SeString(new List<Payload>());
+                    h.DisplayTitle = false;
+                    h.FreeCompanyTag = new SeString(new List<Payload>());
+                }
+                else
+                {
+                    SeString name = h.Name, title = h.Title;
+                    if (Disguise.Of(name) is var n && !ReferenceEquals(n, name)) h.Name = n;
+                    if (Disguise.Of(title) is var t && !ReferenceEquals(t, title)) h.Title = t;      // "Your Name's minion"
+                }
+            }
+            catch (Exception e) { Plugin.Log.Debug("Commsphere plates: " + e.Message); }
+    }
+
+    private static void Dress(IReadOnlyList<INamePlateUpdateHandler> handlers)
+    {
         var cfg = Plugin.Config;
         if (!cfg.PlateNames && !cfg.PlateTitles)
             return;

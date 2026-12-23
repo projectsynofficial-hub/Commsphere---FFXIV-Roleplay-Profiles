@@ -157,7 +157,7 @@ public static class Sfx
     }
 
     /// <summary>Decode a file to 44.1 kHz stereo floats, kept in memory so it plays instantly.</summary>
-    private static float[] Load(string file)
+    private static float[] Load(string file, float most = 0.35f)
     {
         WaveStream reader = Path.GetExtension(file).Equals(".ogg", StringComparison.OrdinalIgnoreCase)
             ? new VorbisWaveReader(file)
@@ -180,9 +180,109 @@ public static class Sfx
             var data = all.ToArray();
             var peak = 0f;
             foreach (var v in data) peak = Math.Max(peak, Math.Abs(v));
-            if (peak > 0.35f)
-                for (var i = 0; i < data.Length; i++) data[i] *= 0.35f / peak;
+            if (peak > most)
+                for (var i = 0; i < data.Length; i++) data[i] *= most / peak;
             return data;
+        }
+    }
+
+    // ---------- battle sounds and your own battle music ----------
+
+    private static readonly Dictionary<string, float[]> builtIn = [];
+    private static MusicPlayer? music;
+
+    /// <summary>One of the battle sounds that come with the plugin (Sounds/glass.wav, miss.wav).</summary>
+    public static void PlayBuiltIn(string name, float level = 1)
+    {
+        if (!Plugin.Config.Sounds || Plugin.Config.SoundVolume <= 0) return;
+        try
+        {
+            // yours, if the battle music folder has one by this name
+            var file = BattleMusic.File(name) ?? Path.Combine(Plugin.Pi.AssemblyLocation.DirectoryName ?? "", "Sounds", name + ".wav");
+            // by when it was saved as well, so a changed file is heard without restarting
+            var key = file + File.GetLastWriteTimeUtc(file).Ticks;
+            if (!builtIn.TryGetValue(key, out var data))
+            {
+                builtIn[key] = data = Load(file, 0.85f);
+                Plugin.Log.Information($"Commsphere battle sound {name}: {file}, {data.Length / 2f / MixFormat.SampleRate:0.0} seconds");
+            }
+            EnsureOutput();
+            // the menu clicks can be quiet; these have to be heard over a battle
+            mixer?.AddMixerInput(new ClipPlayer(data, level * MathF.Sqrt(Math.Clamp(Plugin.Config.SoundVolume, 0f, 1f)), 0.95f));
+        }
+        catch (Exception e) { Plugin.Log.Debug("Commsphere sound: " + e.Message); }
+    }
+
+    /// <summary>Play a music file from your PC, read as it goes. One at a time.</summary>
+    public static bool PlayMusic(string file, bool loop)
+    {
+        StopMusic();
+        try
+        {
+            EnsureOutput();
+            music = new MusicPlayer(file, loop, 0.5f * Math.Clamp(Plugin.Config.SoundVolume, 0f, 1f));
+            mixer?.AddMixerInput(music);
+            return true;
+        }
+        catch (Exception e)
+        {
+            Plugin.Log.Warning($"Commsphere: couldn't play {Path.GetFileName(file)}: {e.Message}");
+            music = null;
+            return false;
+        }
+    }
+
+    public static void StopMusic() { music?.End(); music = null; }
+
+    /// <summary>Reads a file from disk as it plays; fades out over a third of a second when told to end.</summary>
+    private sealed class MusicPlayer : ISampleProvider
+    {
+        private readonly WaveStream reader;
+        private readonly ISampleProvider source;
+        private readonly bool loop;
+        private readonly float gain;
+        private float fade = 1;
+        private volatile bool ending;
+        private bool closed;
+        public WaveFormat WaveFormat => MixFormat;
+
+        public MusicPlayer(string file, bool loop, float gain)
+        {
+            reader = Path.GetExtension(file).Equals(".ogg", StringComparison.OrdinalIgnoreCase) ? new VorbisWaveReader(file) : new AudioFileReader(file);
+            var sp = (ISampleProvider)reader;
+            if (sp.WaveFormat.Channels == 1) sp = new MonoToStereoSampleProvider(sp);
+            if (sp.WaveFormat.SampleRate != MixFormat.SampleRate) sp = new WdlResamplingSampleProvider(sp, MixFormat.SampleRate);
+            source = sp;
+            this.loop = loop;
+            this.gain = gain;
+        }
+
+        public void End() => ending = true;
+
+        public int Read(float[] buffer, int offset, int count)
+        {
+            if (closed) return 0;
+            var n = 0;
+            try
+            {
+                var rewound = false;
+                while (n < count)
+                {
+                    var got = source.Read(buffer, offset + n, count - n);
+                    if (got > 0) { n += got; rewound = false; continue; }
+                    if (!loop || rewound) break;
+                    reader.Position = 0;
+                    rewound = true;
+                }
+            }
+            catch { n = 0; }
+            for (var i = 0; i < n; i++)
+            {
+                if (ending) fade = Math.Max(0, fade - 1f / (MixFormat.SampleRate * 2 * 0.35f));
+                buffer[offset + i] *= gain * fade;
+            }
+            if (n < count || fade <= 0) { closed = true; reader.Dispose(); }
+            return fade <= 0 ? 0 : n;
         }
     }
 
@@ -211,7 +311,7 @@ public static class Sfx
         mixer = null;
     }
 
-    private sealed class ClipPlayer(float[] data, float volume) : ISampleProvider
+    private sealed class ClipPlayer(float[] data, float volume, float most = 0.5f) : ISampleProvider
     {
         private int pos;
         public WaveFormat WaveFormat => MixFormat;
@@ -220,7 +320,7 @@ public static class Sfx
         {
             var n = Math.Min(count, data.Length - pos);
             for (var i = 0; i < n; i++)
-                buffer[offset + i] = Math.Clamp(data[pos + i] * volume, -0.5f, 0.5f);
+                buffer[offset + i] = Math.Clamp(data[pos + i] * volume, -most, most);
             pos += n;
             return n;
         }

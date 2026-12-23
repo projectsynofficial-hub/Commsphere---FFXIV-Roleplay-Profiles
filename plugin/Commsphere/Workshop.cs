@@ -46,6 +46,8 @@ public class ItemData
     public int Uses { get; set; } = 1;                // used up after this many
     public int Cooldown { get; set; }                 // minutes to wait between uses
     public List<Rule> Rules { get; set; } = new();     // when this happens, if that, then these
+    public string Battle { get; set; } = "";           // what it does in a battle: hp | mp | both | wake | hurt, "" = nothing
+    public int BattlePower { get; set; }               // 0 small, 1 medium, 2 large
     public bool Unique { get; set; }
     public string Dice { get; set; } = "";
     public string CraftNote { get; set; } = "";

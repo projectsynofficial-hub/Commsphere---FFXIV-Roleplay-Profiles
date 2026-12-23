@@ -23,7 +23,9 @@ public sealed partial class MainWindow
     private static (Vector2 Min, Vector2 Max) myLine;   // the Currently line in your own bar, as last drawn
     private DateTime homeNearbyAt = DateTime.MinValue;
 
-    private readonly record struct Member(string Name, string World, string Job, int Level, Dalamud.Game.ClientState.Objects.Types.IGameObject? Obj, float Distance = -1);
+    internal readonly record struct Member(string Name, string World, string Job, int Level, Dalamud.Game.ClientState.Objects.Types.IGameObject? Obj, float Distance = -1);
+
+    internal static List<Member> Together() => PartyMembers();
 
     private static List<Member> PartyMembers()
     {

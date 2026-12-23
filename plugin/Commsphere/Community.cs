@@ -55,6 +55,7 @@ public class SceneState
     public Scene? Current { get; set; }
     public List<SceneHere> Here { get; set; } = new();
     public int BondRequests { get; set; }
+    public int BattleAsk { get; set; }              // someone wants a battle
     public string BondMark { get; set; } = "";      // changes when any of your bonds does
     public int GroupInvites { get; set; }           // groups that want you
     public int GroupAsks { get; set; }              // people asking to join a group you run

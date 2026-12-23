@@ -29,6 +29,7 @@ public sealed class Plugin : IDalamudPlugin
     [PluginService] public static IGameGui Gui { get; private set; } = null!;
     [PluginService] public static IPartyList Party { get; private set; } = null!;
     [PluginService] public static IKeyState Keys { get; private set; } = null!;
+    [PluginService] public static IAddonLifecycle Life { get; private set; } = null!;
     [PluginService] public static IGameInteropProvider Hooks { get; private set; } = null!;
 
     public static Configuration Config { get; private set; } = null!;
@@ -45,6 +46,8 @@ public sealed class Plugin : IDalamudPlugin
     public static UI.ScoreWindow Score { get; private set; } = null!;
     public static UI.ItemViewWindow ItemView { get; private set; } = null!;
     public static UI.TutorialWindow Tutorial { get; private set; } = null!;
+    public static UI.BattleSetupWindow BattleSetup { get; private set; } = null!;
+    public static UI.ChallengeWindow Challenge { get; private set; } = null!;
 
     private readonly WindowSystem windows = new("Commsphere");
 
@@ -88,6 +91,10 @@ public sealed class Plugin : IDalamudPlugin
         windows.AddWindow(ItemView);
         Tutorial = new UI.TutorialWindow();
         windows.AddWindow(Tutorial);
+        BattleSetup = new UI.BattleSetupWindow();
+        windows.AddWindow(BattleSetup);
+        Challenge = new UI.ChallengeWindow();
+        windows.AddWindow(Challenge);
 
         Cmd.AddHandler("/commsphere", new CommandInfo(OnCommand) { HelpMessage = "Open the Commsphere RP Network window." });
         Cmd.AddHandler("/sphere", new CommandInfo(OnCommand) { HelpMessage = "Open Commsphere. \"/sphere on\" / \"/sphere off\": in or out of character. \"/sphere npc\": NPC speech. \"/sphere scene\": the Scene window. \"/sphere tutorial\": how it all works." });
@@ -98,6 +105,7 @@ public sealed class Plugin : IDalamudPlugin
         Pi.UiBuilder.Draw += UI.MapOverlay.Draw;
         Pi.UiBuilder.Draw += UI.SphereOverlay.Draw;
         Pi.UiBuilder.Draw += UI.NativeMenuIcon.Draw;
+        Pi.UiBuilder.Draw += UI.BattleHud.Draw;
         Pi.UiBuilder.Draw += UI.GameCursor.Apply;
         Pi.UiBuilder.OpenMainUi += OpenMain;
         Pi.UiBuilder.OpenConfigUi += OpenSettings;
@@ -108,17 +116,36 @@ public sealed class Plugin : IDalamudPlugin
         Framework.Update += Talk.TakeKeys;
         Framework.Update += Tutorial.TakeKeys;
         Framework.Update += OnUpdate;
+        Framework.Update += CombatTick;
         Cm.OnMenuOpened += OnMenu;
         PfWatch.Init();
+        Disguise.Init();
         ChatNames.Init();
         NamePlates.Init();
         RollCommand.Init();
         RollStats.Init();
         Story.Init();
         Cues.Init();
+        BattleScreen.Init();
 
         if (Session.SignedIn && !string.IsNullOrEmpty(Config.ServerUrl))
             Session.Refresh();
+    }
+
+    private void CombatTick(IFramework framework)
+    {
+        try { Disguise.Tick(); } catch (Exception e) { Log.Debug("Commsphere names: " + e.Message); }
+        try { Duel.Tick(); } catch (Exception e) { Log.Error(e, "Commsphere battle requests"); }
+        try { Spectate.Tick(); } catch (Exception e) { Log.Error(e, "Commsphere battles nearby"); }
+        CombatStage.Tick();
+        BattleTrace.Tick();
+    }
+
+    /// <summary>The battle setup, with your target on the other side.</summary>
+    public static void OpenFight()
+    {
+        if (!Config.Combat.On) { Chat.Print("[Commsphere] RP combat is off. Turn it on in Settings, Battles."); return; }
+        BattleSetup.Show();
     }
 
     private void OpenMain() => Main.IsOpen = true;
@@ -158,6 +185,16 @@ public sealed class Plugin : IDalamudPlugin
         if (a is "tutorial" or "help" or "tour")
         {
             Tutorial.Open();
+            return;
+        }
+        if (a is "fight" or "battle")
+        {
+            OpenFight();
+            return;
+        }
+        if (a is "fight stop" or "battle stop")
+        {
+            CombatStage.Stop();
             return;
         }
         if (a == "scene")
@@ -203,6 +240,19 @@ public sealed class Plugin : IDalamudPlugin
         if (string.IsNullOrEmpty(world))
             return;
 
+        UI.NativeMenuIcon.Begin();
+        // an enemy's menu (a striking dummy's, say) may not say which object it's for, but it's always your target's
+        var who = t.TargetObject ?? (Tm.Target?.Name.TextValue == t.TargetName ? Tm.Target : null);
+        if (Config.Combat.On && who != null && who.GameObjectId != Ot.LocalPlayer?.GameObjectId && !CombatStage.Busy)
+        {
+            // another player is asked first; anything else just fights
+            if (who is IPlayerCharacter)
+            {
+                if (Session.Current != null) args.AddMenuItem(UI.NativeMenuIcon.Line("Battle", () => { Tm.Target = who; Challenge.Ask(t.TargetName, world); }));
+            }
+            else args.AddMenuItem(UI.NativeMenuIcon.Line("Start a Battle", () => { Tm.Target = who; OpenFight(); }));
+        }
+
         var name = t.TargetName;
         var local = Session.LocalCharacter();
         if (local != null && local.Value.Name == name && local.Value.World == world)
@@ -211,12 +261,10 @@ public sealed class Plugin : IDalamudPlugin
             if (c == null)
                 return;
             var on = c.Status.Ic == 1;
-            UI.NativeMenuIcon.Begin();
             args.AddMenuItem(UI.NativeMenuIcon.Line(on ? "Go Out of Character" : "Go In Character", () => SetOnAir(!on)));
             return;
         }
 
-        UI.NativeMenuIcon.Begin();
         args.AddMenuItem(UI.NativeMenuIcon.Line("Open profile", () => Main.ShowPlayer(name, world)));
         // someone near you who's on Commsphere: hand them something
         if (Session.Current != null && Cache.GetGentle(name, world) is { Found: true, Card: not null } &&
@@ -304,8 +352,14 @@ public sealed class Plugin : IDalamudPlugin
         PfWatch.Dispose();
         ChatNames.Dispose();
         ChatLinks.Dispose();
+        Disguise.Dispose();
         NamePlates.Dispose();
         Framework.Update -= OnUpdate;
+        Framework.Update -= CombatTick;
+        try { Framework.RunOnFrameworkThread(CombatStage.Dispose).Wait(1000); }   // everyone back where they were
+        catch (Exception e) { Log.Warning(e, "Commsphere battle: clean-up"); }
+        BattleScreen.Dispose();
+        Pi.UiBuilder.Draw -= UI.BattleHud.Draw;
         Framework.Update -= Main.TakeKeys;
         Framework.Update -= Doc.TakeKeys;
         Framework.Update -= Talk.TakeKeys;

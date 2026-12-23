@@ -51,11 +51,12 @@ public static class Beat
                 var r = await Plugin.Api.Beat(new
                 {
                     characterId = c.Id, share, world = w.World, territory = w.Territory, map = w.Map, zone = w.Zone,
-                    ward = w.Ward, plot = w.Plot, x = w.Pos.X, z = w.Pos.Z,
+                    battles = Plugin.Config.Combat.On, ward = w.Ward, plot = w.Plot, x = w.Pos.X, z = w.Pos.Z,
                 });
                 await Plugin.Framework.RunOnFrameworkThread(() =>
                 {
                     Scenes.Arrived(r);
+                    Duel.Waiting(r.BattleAsk);
                     Workshop.GiftsWaiting(c.Id, r.Gifts, r.LastGift);
                     RpMap.Shared(r.Shown ? c.Id : 0, w);
                 });
