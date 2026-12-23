@@ -24,7 +24,7 @@ public static class Disguise
     {
         try { board = Plugin.Pi.GetOrCreateData(Shared, () => new string[3]); }
         catch (Exception e) { Plugin.Log.Debug("Commsphere: can't tell Blitz HUD about names: " + e.Message); }
-        Tick(true);
+        next = default;   // who you are is read on the first frame: the game says no while the plugin is still loading
     }
 
     public static void Dispose()
