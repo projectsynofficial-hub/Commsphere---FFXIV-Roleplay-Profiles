@@ -74,6 +74,19 @@ public static unsafe class CombatStage
         return "";
     }
 
+    /// <summary>How near you have to be to start a battle with somebody, from your edge to theirs.</summary>
+    private const float Within = 15;
+
+    /// <summary>Near enough to start a battle with them. If not, it says so the way the game does, with its error sound.</summary>
+    public static bool CloseEnough(IGameObject? who)
+    {
+        if (Plugin.Ot.LocalPlayer is not { } me) return false;
+        if (who != null && Vector3.Distance(me.Position, who.Position) - me.HitboxRadius - who.HitboxRadius <= Within) return true;
+        Sfx.Request(Sfx.Kind.Error);
+        Plugin.Toast.ShowError(Disguise.Of(who == null ? "They aren't here any more." : $"Move closer to {who.Name.TextValue} to start a battle."));
+        return false;
+    }
+
     /// <summary>With other players: moves come from them, and leaving means something.</summary>
     public static bool Online { get; private set; }
 

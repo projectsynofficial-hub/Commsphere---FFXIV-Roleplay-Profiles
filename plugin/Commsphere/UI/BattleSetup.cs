@@ -68,7 +68,7 @@ public sealed class BattleSetupWindow : Window
     private unsafe void Pack(IGameObject first)
     {
         if (!Foe(first)) { Plugin.Log.Information($"Commsphere battle: {first.Name.TextValue} ({first.ObjectKind} {first.SubKind}) doesn't bring others"); return; }
-        const float near = 12, far = 40;
+        const float near = 27.5f, far = 40;
         var around = Plugin.Ot.Where(o => o.GameObjectId != first.GameObjectId && Vector3.Distance(o.Position, first.Position) < far && Foe(o)).ToList();
         var pack = new List<IGameObject> { first };
         for (var i = 0; i < pack.Count; i++)
@@ -176,6 +176,8 @@ public sealed class BattleSetupWindow : Window
         }
         if (list.All(f => f.Ours)) { note = "Add someone to fight."; return false; }
         Plugin.Config.Save();
+        var me = Plugin.Ot.LocalPlayer!.Position;
+        if (!CombatStage.CloseEnough(Plugin.Ot.Where(o => list.Any(f => !f.Ours && f.ObjectId == o.GameObjectId)).OrderBy(o => Vector3.Distance(o.Position, me)).FirstOrDefault())) { note = "Move closer to start."; return false; }
         if (!Together) return CombatStage.Start(list);
         // whoever's coming plays themselves
         list.RemoveAll(f => f.Me || mates.Any(m => m.Ready && Plugin.Ot.FirstOrDefault(o => o.GameObjectId == f.ObjectId) is Dalamud.Game.ClientState.Objects.SubKinds.IPlayerCharacter p && p.Name.TextValue == m.Name));

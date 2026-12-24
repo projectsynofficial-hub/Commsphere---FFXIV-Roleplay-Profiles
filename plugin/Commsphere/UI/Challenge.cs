@@ -131,7 +131,7 @@ public sealed class ChallengeWindow : Window
         theirs = Math.Clamp(theirs, 1, 1 + look.Party.Count);
 
         ImGui.Dummy(new Vector2(1, 6 * S));
-        if (Button(mine == 1 && theirs == 1 ? "Battle" : $"Battle, {mine} on {theirs}", 190)) { Sfx.Request(Sfx.Kind.Confirm); Duel.Ask(name, world, mine, theirs); }
+        if (Button(mine == 1 && theirs == 1 ? "Battle" : $"Battle, {mine} on {theirs}", 190)) { if (CombatStage.CloseEnough(Duel.Here(name, world))) { Sfx.Request(Sfx.Kind.Confirm); Duel.Ask(name, world, mine, theirs); } }
         if (Button("Cancel", 130)) { Sfx.Request(Sfx.Kind.Back); IsOpen = false; }
         EndButtons();
     }

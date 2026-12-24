@@ -23,6 +23,7 @@ public sealed class Plugin : IDalamudPlugin
     [PluginService] public static IFramework Framework { get; private set; } = null!;
     [PluginService] public static ICondition Cond { get; private set; } = null!;
     [PluginService] public static IChatGui Chat { get; private set; } = null!;
+    [PluginService] public static IToastGui Toast { get; private set; } = null!;
     [PluginService] public static IContextMenu Cm { get; private set; } = null!;
     [PluginService] public static IPartyFinderGui Pf { get; private set; } = null!;
     [PluginService] public static INamePlateGui Plates { get; private set; } = null!;
@@ -248,9 +249,9 @@ public sealed class Plugin : IDalamudPlugin
             // another player is asked first; anything else just fights
             if (who is IPlayerCharacter)
             {
-                if (Session.Current != null) args.AddMenuItem(UI.NativeMenuIcon.Line("Battle", () => { Tm.Target = who; Challenge.Ask(t.TargetName, world); }));
+                if (Session.Current != null) args.AddMenuItem(UI.NativeMenuIcon.Line("Battle", () => { Tm.Target = who; if (CombatStage.CloseEnough(who)) Challenge.Ask(t.TargetName, world); }));
             }
-            else args.AddMenuItem(UI.NativeMenuIcon.Line("Start a Battle", () => { Tm.Target = who; OpenFight(); }));
+            else args.AddMenuItem(UI.NativeMenuIcon.Line("Start a Battle", () => { Tm.Target = who; if (CombatStage.CloseEnough(who)) OpenFight(); }));
         }
 
         var name = t.TargetName;
