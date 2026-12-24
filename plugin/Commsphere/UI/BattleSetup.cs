@@ -466,7 +466,7 @@ public sealed class BattleSetupWindow : Window
         ImGui.SameLine(w * 0.51f);
         if (Options.SmallBtn($"{Fit(WinPoses.NameOf(m.Action), w * 0.24f)}##victory")) { pickFor = m; pickName = "Victory pose"; pickEffects = false; pickVictory = true; search = ""; poseNote = ""; openAnim = true; }
         ImGui.SameLine(w * 0.78f);
-        if (Options.SmallBtn("Try it##victory")) poseNote = CombatStage.TryPose(m.Action) ? "" : m.Action >= WinPoses.Class && !WinPoses.Penumbra ? "Another class's pose needs Penumbra." : "Can't play it right now.";
+        if (Options.SmallBtn("Try it##victory")) poseNote = CombatStage.Try(m.Action) ? "" : m.Action >= WinPoses.Class && !WinPoses.Penumbra ? "Another class's movements need Penumbra." : "Can't play it right now.";
         ImGui.SetCursorPosX(x);
         ImGui.TextColored(poseNote != "" ? Orange : Soft, poseNote != "" ? poseNote : "Any class's victory pose, or an emote.");
     }
@@ -544,6 +544,12 @@ public sealed class BattleSetupWindow : Window
         {
             if (pickEffects) m.Effects = c; else m.Action = c;
             save = true;
+            // shown on you as you pick it
+            if (!pickEffects && (pickVictory || c != 0))
+            {
+                var shown = pickVictory ? CombatStage.Try(c) : CombatStage.Try(0, c);
+                poseNote = shown ? "" : WinPoses.Penumbra ? "Can't play it right now." : "Another class's movements need Penumbra.";
+            }
             ImGui.CloseCurrentPopup();
         }
         ImGui.EndPopup();

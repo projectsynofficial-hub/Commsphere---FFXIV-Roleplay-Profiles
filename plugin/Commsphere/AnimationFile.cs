@@ -63,7 +63,7 @@ public static class AnimationFile
     {
         if (body == 0) return (null, "");
         var set = key.Split('/').FirstOrDefault(x => x.StartsWith("bt_")) ?? "bt_common";
-        foreach (var b in new[] { body, (ushort)(body / 100 % 2 == 0 ? 201 : 101), (ushort)101 }.Distinct())
+        foreach (var b in WinPoses.Bodies(body))
         {
             var path = Resolve($"chara/human/c{b:0000}/animation/a0001/{set}/{key}.pap", index);
             if (Path.IsPathRooted(path) && File.Exists(path)) return (path, path + File.GetLastWriteTimeUtc(path).Ticks);
@@ -121,9 +121,9 @@ public static class AnimationFile
         return x with { Hits = [Math.Clamp(x.Length * 0.6f, 0.3f, 20)], Guess = true };
     }
 
-    private static string Resolve(string game, int index)
+    public static string Resolve(string game, int index)
     {
-        try { return Plugin.Pi.GetIpcSubscriber<string, int, string>("Penumbra.ResolveGameObjectPath").InvokeFunc(game, index) is { Length: > 0 } p ? p : game; }
+        try { return Plugin.Pi.GetIpcSubscriber<string, int, string>("Penumbra.ResolveGameObjectPath").InvokeFunc(game, index) is { Length: > 0 } p ? Path.IsPathRooted(p) ? p : p.Replace('\\', '/') : game; }
         catch { return game; }       // no Penumbra: the game's own
     }
 

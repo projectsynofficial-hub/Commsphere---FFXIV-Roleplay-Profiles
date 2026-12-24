@@ -170,6 +170,7 @@ public static unsafe class CombatStage
         if (Cfg.Glass) { UI.GlassBreak.Start(); }
         To(Phase.Glass);
         BattleScreen.Clear(true);
+        readied = false;
         // quiet for the shatter, then the battle theme comes in as the pieces go
         if (Cfg.Glass) { BattleMusic.Hush(); musicAt = DateTime.UtcNow.AddSeconds(2.1); }
         else BattleMusic.Battle();
@@ -388,11 +389,20 @@ public static unsafe class CombatStage
         /// <summary>What they celebrate with.</summary>
         public ushort Won { get; private set; } = WinPose;
 
-        public bool Borrow(uint win) => WinPoses.Borrow(win, (Find(id) as Dalamud.Game.ClientState.Objects.Types.ICharacter)?.ClassJob.RowId ?? 0, Build);
+        private uint Job => (Find(id) as Dalamud.Game.ClientState.Objects.Types.ICharacter)?.ClassJob.RowId ?? 0;
+        /// <summary>Has their victory pose to hand, a moment before it's played. False if it can't be had.</summary>
+        public bool Prepare(uint win) => !Human || WinPoses.Ready(win, Index, Job, Build);
+        /// <summary>Has the movement for an action to hand, whichever class it's from.</summary>
+        public bool Lend(uint action)
+        {
+            if (!Human) return true;
+            var (cast, go, _) = Animation(new Move("", MoveKind.Skill) { Action = action }, new Fighter());
+            return WinPoses.Lend(cast, Index, Job, Build) & WinPoses.Lend(go, Index, Job, Build);
+        }
 
         public void Celebrate(uint win)
         {
-            (Won, var emote) = WinPoses.For(Human ? win : 0);
+            (Won, var emote) = WinPoses.For(Human ? win : 0, Job, Build);
             // an emote is held, or the ordinary stance goes over it
             if (emote) Pose(Won); else Play(Won);
         }
@@ -956,6 +966,8 @@ public static unsafe class CombatStage
             return;
         }
 
+        // somebody else's move is only known now
+        if (me.Human && m.Kind != MoveKind.Item && m.Action is > 0 and < Commsphere.Move.Emote) me.Lend(m.Action);
         var (cast, go, hit) = m.Kind == MoveKind.Item ? (me.Drawn ? (ushort)89 : (ushort)83, me.Drawn ? (ushort)91 : (ushort)85, m.Hurts > 0 ? Struck : Animation(new Move("", MoveKind.White), b.By).Hit) : Animation(m, b.By);
         if (b.To != b.By) me.Face(it.Home);
         if (!m.Friendly) foreach (var x in b.Every) if (x.To != b.By && x.To.Up && Of(x.To) is { } h) h.Face(me.Home);
@@ -1521,8 +1533,15 @@ public static unsafe class CombatStage
         To(won ? Phase.Won : Phase.Lost);
         beats.Clear();
         beatStart = DateTime.UtcNow;
-        // anyone with another class's pose needs it to hand a moment before
-        if (won || Watching) On(0.1, () => { foreach (var f in Fight!.Side(won).Where(f => f.Up && f.Win >= WinPoses.Class)) if (Of(f) is { } a) a.Borrow(f.Win); });
+        if (won || Watching)
+            foreach (var f in Fight!.Side(won).Where(f => f.Up))
+            {
+                if (Of(f) is not { Human: true } a) continue;
+                a.Prepare(f.Win);
+                // the game may have put it away since; the pose is done with it in hand
+                if (f.Win is >= Commsphere.Move.Emote and < WinPoses.Class || a.Drawn) continue;
+                if (!f.Me) a.Arm(true); else { drewMine = true; RpTag.Send("/battlemode on"); }
+            }
         if (Watching)
         {
             On(PoseAt, () => Celebrate(won));
@@ -1549,32 +1568,92 @@ public static unsafe class CombatStage
         foreach (var f in Fight!.Side(side).Where(f => f.Up)) if (Of(f) is { } a) { a.Unpose(); a.Celebrate(f.Win); }
     }
 
-    private static (Actor Who, uint Win, DateTime At, DateTime End)? trying;
+    private static bool readied;
 
-    /// <summary>Your victory pose now, to see it. Only on your screen. False if it can't be had.</summary>
-    public static bool TryPose(uint win)
+    /// <summary>
+    /// Everything borrowed from another class is found at the start.
+    /// </summary>
+    private static void Readying()
+    {
+        if (readied) return;
+        readied = true;
+        foreach (var f in Fight!.All)
+            if (Of(f) is { Human: true } a)
+                foreach (var m in f.Moves) if (m.Action is > 0 and < Commsphere.Move.Emote) a.Lend(m.Action);
+    }
+
+    /// <summary>Something being shown to you outside a battle, and how far your hands have moved since it started.</summary>
+    private sealed class Trial
+    {
+        public required Actor Who;
+        public uint Win, Action;
+        public DateTime At, End = DateTime.MaxValue;
+        public ushort Playing;
+        public Vector3 Low = new(99), High = new(-99);
+    }
+
+    private static Trial? trying;
+
+    /// <summary>A victory pose, or one of your moves, on you right now to see it. Only on your screen. False if it can't be had.</summary>
+    public static bool Try(uint win, uint action = 0)
     {
         if (Fight != null || Plugin.Ot.LocalPlayer is not { } me) return false;
-        if (trying is { } t) { t.Who.Unpose(); trying = null; }
-        WinPoses.Return();
+        trying?.Who.Unpose();
+        trying = null;
         var a = new Actor(me.Address, me.GameObjectId);
-        if (!a.Borrow(win)) return false;
-        trying = (a, win, DateTime.UtcNow.AddSeconds(0.4), DateTime.MaxValue);
+        var t = new Trial { Who = a, Win = win, Action = action, At = DateTime.UtcNow.AddSeconds(0.35) };
+        if (action != 0) { if (!a.Lend(action)) return false; }
+        else if (!a.Prepare(win)) return false;
+        // these are done weapon in hand, so it comes out first, as it does for the real thing
+        if (!a.Drawn && (action != 0 ? action : win) is var what && (what < Commsphere.Move.Emote || what >= WinPoses.Class))
+        {
+            if (!outToTry) RpTag.Send("/battlemode on");
+            outToTry = true;
+            t.At = DateTime.UtcNow.AddSeconds(1.3);
+        }
+        trying = t;
         return true;
+    }
+
+    private static bool outToTry;
+
+    /// <summary>The weapon goes away again after a try, if it was only out for that. A battle that's begun keeps it.</summary>
+    private static void TriedOut()
+    {
+        if (!outToTry || trying != null) return;
+        outToTry = false;
+        if (Fight != null) { drewMine = true; return; }
+        if (Plugin.Cs.IsLoggedIn && !Plugin.Cond[ConditionFlag.InCombat]) RpTag.Send("/battlemode off");
     }
 
     private static void Trying()
     {
+        if (Fight != null) WinPoses.Hold();
         WinPoses.Tick();
+        TriedOut();
         if (trying is not { } t) return;
         if (Fight != null || Find(t.Who.Id) is not { } o || o.Address != t.Who.Address) { trying = null; return; }
+        var now = DateTime.UtcNow;
         if (t.End == DateTime.MaxValue)
         {
-            if (DateTime.UtcNow < t.At) return;
-            t.Who.Celebrate(t.Win);
-            trying = t with { End = DateTime.UtcNow.AddSeconds(Math.Clamp(AnimationFile.For(t.Who.Won, t.Who.Index, t.Who.Build)?.Length ?? 4, 2, 12)) };
+            if (now < t.At) return;
+            if (t.Action == 0) { t.Who.Celebrate(t.Win); t.Playing = t.Who.Won; }
+            else
+            {
+                t.Playing = Animation(new Move("", MoveKind.Skill) { Action = t.Action }, new Fighter()).Go;
+                if (t.Action >= Commsphere.Move.Emote) t.Who.Pose(t.Playing); else t.Who.Play(t.Playing);
+            }
+            t.End = now.AddSeconds(Math.Clamp(AnimationFile.For(t.Playing, t.Who.Index, t.Who.Build)?.Length ?? 4, 1.5, 12));
         }
-        else if (DateTime.UtcNow > t.End) { t.Who.Unpose(); trying = null; }
+        else if (now > t.End)
+        {
+            // what the game was asked for is no proof: whether they moved is
+            var far = t.High.X < t.Low.X ? 0 : Vector3.Distance(t.High, t.Low);
+            Plugin.Log.Information($"Commsphere battle: tried {(t.Action != 0 ? t.Action : t.Win)} (animation {t.Playing}) with c{t.Who.Build:0000}: weapon {(t.Who.Drawn ? "out" : "away")}, hands moved over {far:0.00} yalms{(far < 0.25f ? ", so it didn't show" : "")}");
+            t.Who.Unpose();
+            trying = null;
+        }
+        else if (t.Who.Hands(out var r, out var l)) { t.Low = Vector3.Min(t.Low, r); t.High = Vector3.Max(t.High, r); }
     }
 
     // ---------- every frame ----------
@@ -1676,6 +1755,7 @@ public static unsafe class CombatStage
             CameraTick();
             Posing();
             if (DateTime.UtcNow >= musicAt) { musicAt = DateTime.MaxValue; BattleMusic.Battle(); }
+            Readying();
             if (Now == Phase.Glass && Age > 0.6 && !opened) { opened = true; LineUp(); CameraOpen(); }
             if (Now != Phase.Glass || Age > 0.6) Weapons();
             if (Now != Phase.Glass || Age > 0.6) BattleScreen.Tick();     // after the shatter has its picture of the screen
@@ -1914,7 +1994,7 @@ public static unsafe class CombatStage
         catch (Exception e) { pivotBad = true; Plugin.Log.Warning(e, "Commsphere battle: the camera will stay on you"); }
     }
 
-    public static void Dispose() { Stop(); if (trying is { } t && Find(t.Who.Id) is { } o && o.Address == t.Who.Address) t.Who.Unpose(); trying = null; WinPoses.Return(); Pins.Dispose(); pivotHook?.Dispose(); pivotHook = null; }
+    public static void Dispose() { Stop(); if (trying is { } t && Find(t.Who.Id) is { } o && o.Address == t.Who.Address) t.Who.Unpose(); trying = null; WinPoses.Dispose(); Pins.Dispose(); pivotHook?.Dispose(); pivotHook = null; }
 
     private static float Side() => Random.Shared.Next(2) == 0 ? 1 : -1;
     private static bool Chance(int inHundred) => Random.Shared.Next(100) < inHundred;
