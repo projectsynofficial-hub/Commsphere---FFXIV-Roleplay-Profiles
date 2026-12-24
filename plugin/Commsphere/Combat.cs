@@ -188,6 +188,7 @@ public sealed class Fighter
     public bool Me;
     public bool Player;           // somebody's playing them, here or elsewhere
     public bool Benched;          // waiting to be switched in
+    public int Place;             // where in their side's line, the same on every screen: 0 the middle, then left, right and further out
     public bool Gone;             // fled or dropped out
     public float HpTimes = 1;     // a whole party's enemies can take more
     public ulong ObjectId;
@@ -268,6 +269,7 @@ public sealed class Fight(Func<int, int>? roll = null)
     {
         foreach (var f in All) f.Ready();
         if (Shared) foreach (var side in new[] { true, false }) foreach (var f in All.Where(f => f.Ours == side && f.Player).Skip(Front)) f.Benched = true;
+        foreach (var side in new[] { true, false }) { var n = 0; foreach (var f in Side(side)) f.Place = n++; }
         Now = Pick(All, last, row);
         if (Now != null) Now.Defending = false;
     }
@@ -388,6 +390,7 @@ public sealed class Fight(Func<int, int>? roll = null)
         who.Benched = false;
         who.Defending = false;
         who.Clock = f.Clock;
+        who.Place = f.Place;
         f.Benched = true;
         Now = who;
         return true;

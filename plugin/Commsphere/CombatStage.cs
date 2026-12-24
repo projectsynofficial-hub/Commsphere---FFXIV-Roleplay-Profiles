@@ -373,6 +373,15 @@ public static unsafe class CombatStage
         public void Pose(ushort loop, ushort intro = 0, Actor? on = null)
         {
             Holding = loop;
+            after = 0;
+            // the way into it first, played as any other movement is. The pose is only set once that's over: set together, the game
+            // goes straight to the pose, and somebody knocked out is suddenly just lying there
+            if (intro != 0 && Free)
+            {
+                (after, leading, led, leadAt) = (loop, intro, false, DateTime.UtcNow);
+                Play(intro);
+                return;
+            }
             if (!Free) { if (on != null) Play(loop, on); else Play(intro != 0 ? intro : loop); return; }
             if (!posed) { oldMode = Ch->Mode; oldParam = Ch->ModeParam; }
             // without this the game puts the ordinary idle back over it straight away
@@ -383,9 +392,24 @@ public static unsafe class CombatStage
             if (on != null) Play(loop, on); else Play(intro != 0 ? intro : loop);
         }
 
+        private ushort after, leading;       // the pose that's coming, and what leads into it
+        private bool led;
+        private DateTime leadAt;
+
+        /// <summary>Every frame: into the pose as soon as what leads into it has played.</summary>
+        public void Lead()
+        {
+            if (after == 0) return;
+            var on = Ch->Timeline.TimelineSequencer.GetSlotTimeline(0) == leading;
+            led |= on;
+            var age = (DateTime.UtcNow - leadAt).TotalSeconds;
+            if (led ? !on || age > 5 : age > 0.4) Pose(after);
+        }
+
         public void Unpose()
         {
             Holding = 0;
+            if (after != 0) { after = 0; if (!posed) { Play(oldBase != 0 ? oldBase : Drawn ? BattleIdle : Idle); return; } }
             if (!posed) return;
             if (still != 0) { Ch->Timeline.BaseOverride = still; Play(still); return; }
             posed = false;
@@ -483,7 +507,7 @@ public static unsafe class CombatStage
         /// <summary>Keeps the real one's walking and turning on the spot from showing through.</summary>
         public void Stand()
         {
-            if (pin == null || still == 0) return;
+            if (pin == null || still == 0 || after != 0) return;
             if (posed && Ch->Mode == CharacterModes.Normal) { modes++; Ch->Mode = CharacterModes.AnimLock; Ch->ModeParam = 0; }
             var loop = Holding != 0 ? Holding : still;
             if (posed && Ch->Timeline.BaseOverride != loop) Ch->Timeline.BaseOverride = loop;
@@ -1040,7 +1064,7 @@ public static unsafe class CombatStage
             On(n + 0.35, Over);
         }
 
-        void Over() => On(Clock + (b.Outcome == Outcome.Miss ? 0.25 : b.Down ? 0.8 : 0), () =>
+        void Over() => On(Clock + (b.Outcome == Outcome.Miss ? 0.25 : b.Down ? 1.6 : 0), () =>
         {
             if (b.To == b.By && b.Outcome == Outcome.Heal && it.Holding != 0) Stand(b.To, it);
             Ready(b.By); Ready(b.To); EndMove();
@@ -1305,14 +1329,10 @@ public static unsafe class CombatStage
         beatStart = DateTime.UtcNow;
         Sfx.Request(Sfx.Kind.Confirm);
         if (!Watching) Plugin.Chat.Print(Disguise.Of($"[Commsphere] {come.Name} switches in for {go.Name}."));
-        // you're never moved. Anyone else takes the empty place, unless it's where you're standing
-        Vector3? place = !go.Me && Of(go) is { } g ? g.Home : null;
         if (!go.Me && Of(go) is { } old) { old.Restore(); actors.Remove(go); }
-        if (Of(come) is { } a)
-        {
-            if (!come.Me && place is { } p) { a.Station = p - a.Real; a.Move(Vector3.Zero); }
-            Ready(come);
-        }
+        // their place in the line goes with the turn. You're never moved, so if it's you coming in, the line forms up around you;
+        // and if you're the one stepping back, whoever's in for you stands just ahead
+        LineUp(!come.Me, go.Me ? come : null);
         On(0.9, NextTurn);
     }
 
@@ -1434,7 +1454,7 @@ public static unsafe class CombatStage
         if (!Plugin.Cs.IsLoggedIn || Plugin.Ot.LocalPlayer == null || Plugin.Cs.TerritoryType != zone || Plugin.Cond[ConditionFlag.BetweenAreas] || Plugin.Cond[ConditionFlag.BoundByDuty]) { Stop(); return; }
         Play();
         if (Fight == null) return;
-        foreach (var a in actors.Values) { a.Check(); a.Hold(); a.Stand(); }
+        foreach (var a in actors.Values) { a.Check(); a.Hold(); a.Lead(); a.Stand(); }
         Pops.RemoveAll(p => (DateTime.UtcNow - p.At).TotalSeconds > 1.6);
         if (!opened) { opened = true; LineUp(); }
         Weapons();
@@ -1473,6 +1493,7 @@ public static unsafe class CombatStage
                 // you can turn and walk while it isn't anybody's move
                 if (a.Address == me.Address && Now is not (Phase.Act or Phase.Glass)) a.Release();
                 a.Hold();
+                a.Lead();
                 a.Stand();
             }
             Pops.RemoveAll(p => (DateTime.UtcNow - p.At).TotalSeconds > 1.6);
@@ -1528,8 +1549,11 @@ public static unsafe class CombatStage
     /// The two sides facing each other with room between them. Whoever's already well placed stays put; the others are drawn in a
     /// line: the other side across from you, and yours beside you. You're never moved, so walking still works as you'd expect.
     /// </summary>
-    private static void LineUp()
+    /// <param name="keep">Where the line was before, rather than from where you're standing now.</param>
+    /// <param name="forward">Someone who'd be standing on top of you.</param>
+    private static void LineUp(bool keep = false, Fighter? forward = null)
     {
+        if (Fight?.Shared == true) { Formation(keep, forward); return; }
         // from outside, the line's drawn from whoever's battle it is
         if ((Fight?.Field.FirstOrDefault(f => f.Me) ?? Fight?.Field.FirstOrDefault(f => f.Ours && Of(f) != null)) is not { } mine || Of(mine) is not { } me) return;
         var all = Fight!.Field.Where(f => f != mine && Of(f) != null).Select(f => (f.Ours, A: Of(f)!)).ToList();
@@ -1582,15 +1606,66 @@ public static unsafe class CombatStage
                 if (best[i] is { } spot) { who[i].Station = spot - who[i].Real; who[i].Move(Vector3.Zero); }
         }
 
-        // somewhere with ground under it, a slope at most from where you are, and nothing solid on the way there
-        Vector3? Stands(Vector3 p)
+        Vector3? Stands(Vector3 p) => Footing(p, me.Real);
+    }
+
+    private static Vector3 lineAt, lineTo;               // the middle of your side's line, and the way it faces
+
+    /// <summary>
+    /// The line in a battle with other players in it: everyone in the same place on every screen, starter in the middle, next to
+    /// join on the left, then the right, and the other side facing them the same way. Where it all stands goes by where you are,
+    /// since you're never moved.
+    /// </summary>
+    private static void Formation(bool keep, Fighter? forward)
+    {
+        if (Fight == null) return;
+        var mine = Fight.Field.FirstOrDefault(f => f.Me) ?? Fight.Field.FirstOrDefault(f => f.Ours && Of(f) != null);
+        if (mine == null || Of(mine) is not { } me) return;
+        var foes = Fight.Side(false).Where(f => Of(f) != null).OrderBy(f => Spot(f.Place)).ToList();
+        if (foes.Count == 0) return;
+        const float room = 2.4f;
+        if (!keep || lineTo == default)
         {
-            if (Solid(p + new Vector3(0, 2.5f, 0), -Vector3.UnitY, 5) is not { } down) return null;
-            p.Y += 2.5f - down;
-            var from = me.Real + new Vector3(0, 1.3f, 0);
-            var way = p + new Vector3(0, 1.3f, 0) - from;
-            return Solid(from, Vector3.Normalize(way), way.Length() + 0.4f) == null ? p : null;
+            var d = foes.Select(f => Of(f)!.Real).Aggregate((x, y) => x + y) / foes.Count - me.Real;
+            d.Y = 0;
+            lineTo = d.LengthSquared() < 0.3f ? new Vector3(MathF.Sin(me.Yaw), 0, MathF.Cos(me.Yaw)) : Vector3.Normalize(d);
+            lineAt = me.Real - Right(lineTo) * Spot(mine.Place) * room;
         }
+        var right = Right(lineTo);
+
+        // your side, evenly either side of the middle
+        foreach (var f in Fight.Side(true))
+            if (f != mine && !f.Me && Of(f) is { } a) Put(a, right * Spot(f.Place) * room + lineTo * (f == forward ? 1.6f : 0));
+        // theirs across from it: their left is your right. The big ones get more room
+        var big = foes.Max(f => Of(f)!.Wide);
+        var gap = 6f + Math.Min(4, big * 0.5f);
+        var at = new float[foes.Count];
+        for (var i = 1; i < foes.Count; i++) at[i] = at[i - 1] + Math.Max(room, Of(foes[i - 1])!.Wide + Of(foes[i])!.Wide + 0.8f);
+        for (var i = 0; i < foes.Count; i++) if (Of(foes[i]) is { } a) Put(a, lineTo * (gap + a.Wide) - right * (at[i] - at[^1] / 2));
+        // everyone but you is held there, other players too: when they turned to a friend to heal them, the turn swung them round to the
+        // far side of the line, and anyone shuffling about would put it out of shape
+        foreach (var f in Fight.Field) if (!f.Me && Of(f) is { } a) a.Pin();
+        foreach (var f in Fight.Field) Ready(f);
+
+        static Vector3 Right(Vector3 facing) => new(-facing.Z, 0, facing.X);
+        static int Spot(int place) => place % 2 == 1 ? -(place + 1) / 2 : place / 2;
+
+        // there, or a little closer in if there's a wall or a drop
+        void Put(Actor a, Vector3 from)
+        {
+            foreach (var near in new[] { 1f, 0.8f, 0.6f })
+                if (Footing(lineAt + from * near, me.Real) is { } spot) { a.Station = spot - a.Real; a.Move(Vector3.Zero); return; }
+        }
+    }
+
+    /// <summary>Somewhere with ground under it, a slope at most from where you are, and nothing solid on the way there.</summary>
+    private static Vector3? Footing(Vector3 p, Vector3 from)
+    {
+        if (Solid(p + new Vector3(0, 2.5f, 0), -Vector3.UnitY, 5) is not { } down) return null;
+        p.Y += 2.5f - down;
+        from += new Vector3(0, 1.3f, 0);
+        var way = p + new Vector3(0, 1.3f, 0) - from;
+        return way.LengthSquared() < 0.01f || Solid(from, Vector3.Normalize(way), way.Length() + 0.4f) == null ? p : null;
     }
 
     // ---------- weapons ----------

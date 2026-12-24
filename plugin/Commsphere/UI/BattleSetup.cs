@@ -59,22 +59,25 @@ public sealed class BattleSetupWindow : Window
     }
 
     private const uint Dummy = 541, OldDummy = 13078;   // striking dummies stand in rows without being together
-    private int MostTogether => Together ? 5 : 3;   // on your own, more than three is a beating
+    private static int MostTogether => Cfg.WithParty && MainWindow.Together().Count > 1 ? 5 : 3;   // on your own, more than three is a beating
 
     /// <summary>
-    /// Out in the world enemies stand in groups, and touching one of them means the lot, as in FFX. The game doesn't say who's with
-    /// whom, so it goes by where they stand: more of the same kind close by, or anything hostile right beside them.
+    /// Out in the world enemies stand in groups, and touching one of them means the lot, as in FFX. Any joined by one of the game's
+    /// lines are together however far apart they are; otherwise it's whatever's close by, nearest first.
     /// </summary>
-    private void Pack(IGameObject first)
+    private unsafe void Pack(IGameObject first)
     {
-        if (!Foe(first)) return;
+        if (!Foe(first)) { Plugin.Log.Information($"Commsphere battle: {first.Name.TextValue} ({first.ObjectKind} {first.SubKind}) doesn't bring others"); return; }
+        const float near = 12, far = 40;
+        var around = Plugin.Ot.Where(o => o.GameObjectId != first.GameObjectId && Vector3.Distance(o.Position, first.Position) < far && Foe(o)).ToList();
         var pack = new List<IGameObject> { first };
-        for (var i = 0; i < pack.Count && pack.Count < MostTogether; i++)
-            foreach (var o in Plugin.Ot.Where(o => Foe(o) && !pack.Contains(o) && Vector3.Distance(o.Position, first.Position) < 16).OrderBy(o => Vector3.Distance(o.Position, pack[i].Position)).ToList())
-            {
-                if (pack.Count >= MostTogether) break;
-                if (Vector3.Distance(o.Position, pack[i].Position) < (o.Name.TextValue == first.Name.TextValue ? 8 : 4)) pack.Add(o);
-            }
+        for (var i = 0; i < pack.Count; i++)
+            foreach (var o in around.Where(o => !pack.Contains(o) && (Tied(pack[i], o) || Tied(o, pack[i]))).ToList()) if (pack.Count < MostTogether) pack.Add(o);
+        foreach (var o in around.Where(o => !pack.Contains(o)).OrderBy(o => Vector3.Distance(o.Position, first.Position)))
+            if (pack.Count < MostTogether && Vector3.Distance(o.Position, first.Position) < near) pack.Add(o);
+        // what it saw, to go by when it picks the wrong ones
+        Plugin.Log.Information($"Commsphere battle: {first.Name.TextValue} brings {pack.Count - 1}; around it: " + string.Join(", ", around.OrderBy(o => Vector3.Distance(o.Position, first.Position)).Take(8)
+            .Select(o => $"{o.Name.TextValue} {Vector3.Distance(o.Position, first.Position):0.0}y{(Tied(first, o) || Tied(o, first) ? " tied" : "")}{(pack.Contains(o) ? " in" : "")}")));
         packed = pack.Count > 1 && others.Count(e => !e.Ours) == 1;
         if (pack.Count == 1) return;
         // several at once are each a lighter fight, unless you say otherwise
@@ -84,8 +87,16 @@ public sealed class BattleSetupWindow : Window
             if (others.Count < 11) others.Add(new Entry { Id = o.GameObjectId, Name = o.Name.TextValue, Level = 0 });
         }
 
-        static bool Foe(IGameObject o) => o is ICharacter { NameId: not (Dummy or OldDummy) } c && o.ObjectKind == Dalamud.Game.ClientState.Objects.Enums.ObjectKind.BattleNpc
-            && c.StatusFlags.HasFlag(Dalamud.Game.ClientState.Objects.Enums.StatusFlags.Hostile) && !o.IsDead && o.IsTargetable;
+        // something you could attack
+        static bool Foe(IGameObject o) => o is ICharacter { NameId: not (Dummy or OldDummy) } && o.ObjectKind == Dalamud.Game.ClientState.Objects.Enums.ObjectKind.BattleNpc && o.SubKind == 5
+            && o.Address != 0 && !o.IsDead && o.IsTargetable && FFXIVClientStructs.FFXIV.Client.Game.ActionManager.CanUseActionOnTarget(142, (FFXIVClientStructs.FFXIV.Client.Game.Object.GameObject*)o.Address);
+
+        static bool Tied(IGameObject from, IGameObject to)
+        {
+            foreach (var t in ((FFXIVClientStructs.FFXIV.Client.Game.Character.Character*)from.Address)->Vfx.Tethers)
+                if (t.Id != 0 && (ulong)t.TargetId == to.GameObjectId) return true;
+            return false;
+        }
     }
 
     private static FightSheet MySheet()
