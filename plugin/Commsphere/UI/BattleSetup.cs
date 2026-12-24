@@ -8,13 +8,18 @@ using ActionRow = Lumina.Excel.Sheets.Action;
 
 namespace Commsphere.UI;
 
-/// <summary>Who's fighting, your six numbers, what your moves do and look like, and the music.</summary>
+/// <summary>Who's fighting, your stats, what your moves do and look like, and the music.</summary>
 public sealed class BattleSetupWindow : Window
 {
     private sealed class Entry { public ulong Id; public string Name = ""; public bool Ours; public int Level = 2; }
 
     private static readonly string[] Levels = ["Small", "Weaker", "Even match", "Tougher", "Boss"];
     private static readonly int[][] LevelPoints = [[3, 1, 3, 3, 2, 2], [3, 3, 3, 3, 4, 4], [5, 5, 5, 5, 5, 5], [6, 6, 6, 5, 6, 5], [16, 7, 7, 6, 6, 5]];
+    private static readonly string[] StatHelp =
+    [
+        "How hard weapon moves hit.", "How much of a weapon hit you shrug off.", "How strong spells and heals are, and how much MP you have.", "How much of a spell you shrug off.",
+        "How soon your turns come up.", "How often you land a critical.", "How well you dodge.", "How well you aim.",
+    ];
     private static readonly string[] Weights = ["Quick", "Normal", "Heavy"];
 
     private readonly List<Entry> others = [];
@@ -140,7 +145,7 @@ public sealed class BattleSetupWindow : Window
         var me = Plugin.Ot.LocalPlayer!;
         var sheet = MySheet();
         var card = MyCard();
-        var mine = new Fighter { Name = card?.DisplayName(me.Name.TextValue) ?? me.Name.TextValue, Me = true, Ours = true, ObjectId = me.GameObjectId, Job = me.ClassJob.RowId, Points = [.. sheet.Points], Picture = Plugin.Session.Current is { } sc ? ImageCache.PortraitUrl(sc.Status, card) : "" };
+        var mine = new Fighter { Name = card?.DisplayName(me.Name.TextValue) ?? me.Name.TextValue, Me = true, Ours = true, ObjectId = me.GameObjectId, Job = me.ClassJob.RowId, Picture = Plugin.Session.Current is { } sc ? ImageCache.PortraitUrl(sc.Status, card) : "" };
         mine.Win = Setup(sheet, "Victory pose").Action;
         var hit = Setup(sheet, "Attack");
         mine.Moves.Add(Move.Attack with { Action = hit.Action, Effects = hit.Effects, Hits = hit.Hits });
@@ -163,8 +168,25 @@ public sealed class BattleSetupWindow : Window
         return mine;
     }
 
+    /// <summary>What you've renamed, put under another menu or left out, so your profile lists your moves the way you have them.</summary>
+    public static Dictionary<string, string> Own()
+    {
+        var all = new Dictionary<string, string>();
+        var sheet = MySheet();
+        if (Plugin.Ot.LocalPlayer?.ClassJob.RowId != BattleStats.Job) return MyCard()?.Characteristics.Moves ?? all;
+        foreach (var j in JobMoves.Mine())
+        {
+            if (!sheet.For(Job).TryGetValue(j.Name, out var m)) continue;
+            m = Setup(sheet, j);
+            if (!m.Use) all[j.Id.ToString()] = "-";
+            else if (m.Called.Trim() != "" || m.Group >= 0) all[j.Id.ToString()] = $"{m.Group}:{m.Called.Trim()}";
+        }
+        if (sheet.For(Job).TryGetValue("Overdrive", out var od) && od.Called.Trim() != "") all["od"] = "4:" + od.Called.Trim();
+        return all;
+    }
+
     /// <summary>What the others need to know about you before a battle.</summary>
-    public static object Sheet() => new { n = MyCard()?.DisplayName(Plugin.Ot.LocalPlayer?.Name.TextValue ?? "") ?? "", p = MySheet().Points, r = Fight.Rules + 100 * (Plugin.Ot.LocalPlayer?.ClassJob.RowId ?? 0), w = Setup(MySheet(), "Victory pose").Action };
+    public static object Sheet() => new { n = MyCard()?.DisplayName(Plugin.Ot.LocalPlayer?.Name.TextValue ?? "") ?? "", p = new[] { 5, 5, 5, 5, 5, 5 }, r = Fight.Rules + 100 * (Plugin.Ot.LocalPlayer?.ClassJob.RowId ?? 0), w = Setup(MySheet(), "Victory pose").Action };
 
     private bool Begin()
     {
@@ -279,21 +301,20 @@ public sealed class BattleSetupWindow : Window
         if (note != "") { ImGui.SameLine(); ImGui.TextColored(Orange, note); }
 
         var sheet = MySheet();
-        Head($"Your numbers  \u00B7  {FightSheet.Pool - sheet.Spent} points left");
-        for (var i = 0; i < 6; i++)
+        var mineIs = new Characteristics { Kit = Kit.Battle, Class = BattleStats.Job };
+        var (hp, mp) = BattleStats.Pools(mineIs);
+        Head("Your stats");
+        ImGui.TextColored(Soft, "Set by your class, the same for everyone who plays it. Battles only ever use these.\nDuring one, point at anyone to see theirs.");
+        ImGui.TextColored(White, "HP"); ImGui.SameLine(110 * S); ImGui.TextColored(Gold, hp.ToString());
+        ImGui.SameLine(220 * S); ImGui.TextColored(White, "MP"); ImGui.SameLine(330 * S); ImGui.TextColored(Gold, mp.ToString());
+        var eight = BattleStats.Of(mineIs);
+        for (var i = 0; i < eight.Count; i++)
         {
-            ImGui.PushID(i);
-            ImGui.TextColored(White, FightSheet.Names[i]);
-            if (ImGui.IsItemHovered()) ImGui.SetTooltip(FightSheet.About[i]);
-            ImGui.SameLine(110 * S);
-            if (Options.SmallBtn(" - ") && sheet.Points[i] > FightSheet.Min) { sheet.Points[i]--; save = true; }
-            ImGui.SameLine();
-            ImGui.TextColored(Gold, sheet.Points[i].ToString().PadLeft(2));
-            ImGui.SameLine();
-            if (Options.SmallBtn(" + ") && sheet.Points[i] < FightSheet.Max && sheet.Spent < FightSheet.Pool) { sheet.Points[i]++; save = true; }
-            if (i is 0) { ImGui.SameLine(); ImGui.TextColored(Soft, $"{180 + 36 * sheet.Points[0]} HP"); }
-            if (i is 2) { ImGui.SameLine(); ImGui.TextColored(Soft, $"{20 + 6 * sheet.Points[2]} MP"); }
-            ImGui.PopID();
+            if (i % 2 == 1) ImGui.SameLine(220 * S);
+            ImGui.TextColored(White, eight[i].Name);
+            if (ImGui.IsItemHovered()) ImGui.SetTooltip(StatHelp[i]);
+            ImGui.SameLine((i % 2 == 1 ? 330 : 110) * S);
+            ImGui.TextColored(Gold, eight[i].Bonus.ToString());
         }
 
         Portrait(ref save);

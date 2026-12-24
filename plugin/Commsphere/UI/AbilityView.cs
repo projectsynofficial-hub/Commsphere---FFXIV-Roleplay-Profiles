@@ -20,7 +20,10 @@ public sealed partial class MainWindow
         var mine = Mine(card);
         var worn = MyChar(prof) && Ses.Current!.ActiveCard == card.Id;
         // in the game's order: Skill, Special, White Magic, Black Magic; then as they were added
-        var list = card.Characteristics.Abilities.Select((a, i) => (A: a, I: i)).Where(e => e.A.Name.Trim() != "").OrderBy(e => Math.Clamp(e.A.Kind, 0, AbilityKinds.Length - 1)).ToList();
+        // unless they're written by hand, they come from the class; a blitzball technique is theirs either way
+        var set = BattleStats.Set(card.Characteristics);
+        var list = card.Characteristics.Abilities.Select((a, i) => (A: a, I: i)).Where(e => e.A.Name.Trim() != "" && (!set || e.A.Kind == 4))
+            .Concat(BattleStats.Abilities(card.Characteristics).Select((a, i) => (A: a, I: -1 - i))).OrderBy(e => Order(e.A.Kind)).ToList();
         abilityHelp = "";
         if (list.Count == 0 && !mine)
         {
@@ -44,15 +47,16 @@ public sealed partial class MainWindow
                 var (click, hov) = Hit($"##cab{idx}", p, size);
                 if (hov) abilityHelp = a.Text.Trim() != "" ? a.Text.Trim() : AbilityKinds[Math.Clamp(a.Kind, 0, AbilityKinds.Length - 1)];
                 StatBar(p, size, a.Name.Trim(), a.Cost.Trim(), hov && mine, Math.Clamp(a.Kind, 0, AbilityKinds.Length - 1));
-                if (click && mine) QuickCharAbility(p, p + size, card, idx, worn);
+                if (click && mine && idx >= 0) QuickCharAbility(p, p + size, card, idx, worn);
+                else if (click && worn) OpenQuick(p, p + size, a.Name.Trim(), null, null, [new($"Use {a.Name.Trim()}", () => RollCommand.UseAbility(a), Right: a.Rolls != "" ? $"rolls {a.Rolls}" : "")]);
             }
             var rows = (list.Count + 1) / 2;
-            if (mine && list.Count < MaxCharAbilities)
+            if (mine && (set ? list.Count(e => e.I >= 0) : list.Count) < MaxCharAbilities)
             {
                 var p = At(list.Count);
                 var (click, hov) = Hit("##cabadd", p, size);
-                StatBar(p, size, "Add an ability", "+", hov, -1, 0.45f);
-                if (click) QuickAddAbility(p, p + size, card);
+                StatBar(p, size, set ? "Add a blitzball technique" : "Add an ability", "+", hov, -1, 0.45f);
+                if (click) { if (set) AddOf(p, p + size, card, 4); else QuickAddAbility(p, p + size, card); }
                 rows = list.Count / 2 + 1;
             }
             ImGui.SetCursorScreenPos(new Vector2(o.X, o.Y + 14 * S + rows * pitch));
@@ -60,6 +64,9 @@ public sealed partial class MainWindow
         }
         ImGui.EndChild();
     }
+
+    /// <summary>The game's order, with the Overdrive before anything FFX hasn't got.</summary>
+    private static int Order(int kind) => kind switch { 5 => 4, 4 => 5, _ => Math.Clamp(kind, 0, 3) };
 
     /// <summary>The mark for its kind: a blade, a ring, a light diamond, a dark diamond, a ball.</summary>
     private static void KindMark(Vector2 c, float r, int kind)
@@ -86,6 +93,16 @@ public sealed partial class MainWindow
                 break;
             case 2: Tile(light, dark); break;
             case 3: Tile(dark, light); break;
+            case 5:   // overdrive
+                for (var i = 0; i < 4; i++)
+                {
+                    var (s, k) = MathF.SinCos(i * MathF.PI / 2 - MathF.PI / 2);
+                    var d = new Vector2(k, s);
+                    var n = new Vector2(-s, k) * r * 0.30f;
+                    DL.AddTriangleFilled(c + n, c - n, c + d * r * 1.25f, U(1f, 0.72f, 0.22f, 1f));
+                }
+                DL.AddCircleFilled(c, r * 0.32f, light, 12);
+                break;
             default:  // blitzball
                 DL.AddCircleFilled(c, r, U(0.45f, 0.85f, 1f, 1f), 20);
                 DL.AddCircle(c, r, light, 20, 1.4f * S);
@@ -96,7 +113,7 @@ public sealed partial class MainWindow
 
     // ---------- changing them ----------
 
-    private static readonly string[] AbilityKinds = ["Skill", "Special", "White Magic", "Black Magic", "Blitzball"];
+    private static readonly string[] AbilityKinds = ["Skill", "Special", "White Magic", "Black Magic", "Blitzball", "Overdrive"];
 
     private static readonly (string Name, string Cost, string Text)[][] AbilityIdeas =
     [
@@ -129,6 +146,10 @@ public sealed partial class MainWindow
         [
             ("Power Shot", "", "A shot that goes through a block."), ("Curve Shot", "", "A shot that bends around the keeper."), ("Hard Tackle", "", "Knocks the ball loose."),
             ("Quick Pass", "", "Gone before anyone can close in."), ("Long Dive", "", "Gets a hand to anything near the goal."),
+        ],
+        [
+            ("Swordplay", "", "A flurry of everything they know with a blade."), ("Bushido", "", "A swordmaster's secret art."), ("Fury", "", "One spell after another, as fast as they can cast."),
+            ("Grand Summon", "", "Calls an ally in at full strength."), ("Slots", "", "Leaves it to luck, spectacularly."), ("Mix", "", "Two things that shouldn't go together, thrown."),
         ],
     ];
 

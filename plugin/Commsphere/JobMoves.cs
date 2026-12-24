@@ -24,24 +24,54 @@ public static class JobMoves
         var key = (me.ClassJob.RowId, (int)me.Level);
         if (key == from) return list;
         from = key;
-        list = [];
+        return list = List(key.Item1, key.Item2, true);
+    }
+
+    private static readonly Dictionary<(uint, int), List<JobMove>> others = [];
+
+    /// <summary>Everything a class has by a level, whoever's asking.</summary>
+    public static List<JobMove> Of(uint job, int level)
+    {
+        if (others.TryGetValue((job, level), out var had)) return had;
+        if (others.Count > 60) others.Clear();
+        return others[(job, level)] = List(job, level, false);
+    }
+
+    /// <summary>What an action costs and does in the game, in the game's language.</summary>
+    public static (string Cost, string Says) InGame(uint id)
+    {
         try
         {
-            var parent = me.ClassJob.Value.ClassJobParent.RowId;
+            var cost = Plugin.Dm.GetExcelSheet<ActionRow>().TryGetRow(id, out var a) && a.PrimaryCostType == 3 && a.PrimaryCostValue > 0 ? (a.PrimaryCostValue * 100).ToString() : "";
+            var says = Plugin.Dm.GetExcelSheet<Lumina.Excel.Sheets.ActionTransient>().TryGetRow(id, out var t) ? System.Text.RegularExpressions.Regex.Replace(t.Description.ExtractText(), @"\s+", " ").Trim() : "";
+            // the help line holds a sentence or two
+            if (says.Length > 170) says = says[..170].LastIndexOf(". ", StringComparison.Ordinal) is var end and > 40 ? says[..(end + 1)] : says[..says.LastIndexOf(' ', 165)] + "...";
+            return (cost, says);
+        }
+        catch { return ("", ""); }
+    }
+
+    private static List<JobMove> List(uint job, int level, bool mine)
+    {
+        var list = new List<JobMove>();
+        try
+        {
+            if (!Plugin.Dm.GetExcelSheet<Lumina.Excel.Sheets.ClassJob>().TryGetRow(job, out var row)) return list;
+            var parent = row.ClassJobParent.RowId;
+            var called = row.Abbreviation.ExtractText();
             var says = Plugin.Dm.GetExcelSheet<Lumina.Excel.Sheets.ActionTransient>(Dalamud.Game.ClientLanguage.English);
             foreach (var a in Plugin.Dm.GetExcelSheet<ActionRow>())
             {
-                if (!a.IsPlayerAction || a.IsPvP || a.ClassJobLevel == 0 || a.ClassJobLevel > key.Item2 || a.AnimationEnd.RowId is 0 or > 60000) continue;
-                if (a.ClassJob.RowId != key.Item1 && a.ClassJob.RowId != parent && !(a.IsRoleAction && Shares(a, me.ClassJob.Value.Abbreviation.ExtractText()))) continue;
-                if (a.ActionCategory.RowId is not (2 or 3 or 4) || !Learned(a.UnlockLink.RowId)) continue;
+                if (!a.IsPlayerAction || a.IsPvP || a.ClassJobLevel == 0 || a.ClassJobLevel > level || a.AnimationEnd.RowId is 0 or > 60000) continue;
+                if (a.ClassJob.RowId != job && a.ClassJob.RowId != parent && !(a.IsRoleAction && Shares(a, called))) continue;
+                if (a.ActionCategory.RowId is not (2 or 3 or 4) || mine && !Learned(a.UnlockLink.RowId)) continue;
                 var name = a.Name.ExtractText();
                 if (name == "" || list.Any(x => x.Name == name)) continue;
-                list.Add(Read(a.RowId, name, a.ActionCategory.RowId, a.ClassJobLevel, a.CanTargetHostile, a.CanTargetSelf, a.CanTargetParty, a.Range, a.EffectRange, a.Recast100ms, Healers.Contains(key.Item1), says.TryGetRow(a.RowId, out var w) ? w.Description.ExtractText() : "", Wide(a)));
+                list.Add(Read(a.RowId, name, a.ActionCategory.RowId, a.ClassJobLevel, a.CanTargetHostile, a.CanTargetSelf, a.CanTargetParty, a.Range, a.EffectRange, a.Recast100ms, Healers.Contains(job), says.TryGetRow(a.RowId, out var w) ? w.Description.ExtractText() : "", Wide(a), job));
             }
         }
         catch (Exception e) { Plugin.Log.Warning(e, "Commsphere battle: couldn't read your job's actions"); }
-        list = list.OrderBy(x => x.Kind).ThenBy(x => x.Level).ToList();
-        return list;
+        return list.OrderBy(x => x.Kind).ThenBy(x => x.Level).ToList();
     }
 
     /// <summary>An action a whole role has, this class among them (Rampart, Second Wind).</summary>
@@ -64,7 +94,7 @@ public static class JobMoves
 
     public static bool Wide(uint action) => action is > 0 and < Move.Emote && Plugin.Dm.GetExcelSheet<ActionRow>().TryGetRow(action, out var a) && Wide(a);
 
-    public static JobMove Read(uint id, string name, uint category, int level, bool hostile, bool self, bool party, int range, int area, int recast, bool healer, string says = "", bool wide = false)
+    public static JobMove Read(uint id, string name, uint category, int level, bool hostile, bool self, bool party, int range, int area, int recast, bool healer, string says = "", bool wide = false, uint job = 0)
     {
         var kind = category switch { 3 => MoveKind.Skill, 2 => healer || party && !hostile ? MoveKind.White : MoveKind.Black, _ => MoveKind.Special };
         var strikes = hostile || self && !party && range == 0 && area is > 0 and <= 10;    // the last is a swing all around you
@@ -96,7 +126,7 @@ public static class JobMoves
             evades = fx.Has("rfx");
             boosts = evades || fx.Kind == 's' && fx.Parts.Any(p => p.Code is "hst" or "chr" or "foc" or "lck" or "aim" or "bsk" or "odg" or "mpr");
             if (!strikes) weight = fx.Kind switch { 'h' => recast >= 300 ? 2 : 1, 's' => 0, _ => 1 };
-            if (fx.Kind != 'a' && category == 2) kind = fx.Kind == 'e' ? MoveKind.Black : MoveKind.White;
+            kind = Under(id, category, fx, says, job, healer);
             cost = fx.Kind switch { 'a' or 'h' => cost, 'r' => 12, 'e' => 5, _ => evades || fx.Has("odg") ? 3 : fx.Has("stn") || fx.Has("mpr") || fx.Has("grd") || fx.Has("shk") ? 0 : all ? 9 : 5 };
             return new JobMove(id, name, kind, level, cost, true, new MoveSetup { Heals = heals, Shields = evades || fx.Kind == 's' && !boosts, Boosts = boosts, Weight = weight, FromAfar = range > 5 || !strikes || category == 2 || Sent.Contains(id), Use = true, Ver = 4 },
                 evades || fx.Kind is 's' or 'h' && !party && !all, all, off || does != Does(says));
@@ -111,6 +141,33 @@ public static class JobMoves
             Use = true,
             Ver = 4,
         }, evades || !strikes && !party && !all, all, off || does != Does(says));
+    }
+
+    // light magic, which is the only kind FFX counts as white: Holy, Glare, Dia and the like, and a paladin's
+    private static readonly HashSet<uint> Holy = [139, 25860, 16533, 25859, 37009, 16532, 16535, 3571, 7384, 16458, 16459, 23270, 34662];
+
+    /// <summary>
+    /// The menu FFX would have it under. Skill is anything done with a weapon, breaks and delays among them. Special is what isn't
+    /// an attack or a spell: Cheer, Focus, Guard, Provoke, Threaten, Pray. White magic heals, raises, shields, hastens and cleanses,
+    /// and has Holy. Black magic is every other spell that harms.
+    /// </summary>
+    private static MoveKind Under(uint id, uint category, Fx fx, string says, uint job, bool healer)
+    {
+        var spell = category == 2;
+        var casts = healer || Arts.Casts(job);
+        switch (fx.Kind)
+        {
+            case 'r': return MoveKind.White;
+            case 'h': return spell || casts ? MoveKind.White : MoveKind.Special;
+            case 'a':
+                if (Holy.Contains(id)) return spell || casts ? MoveKind.White : MoveKind.Skill;
+                return spell || casts && category == 4 && !says.Contains("elivers a", StringComparison.Ordinal) ? MoveKind.Black : MoveKind.Skill;
+            case 'e':
+                if (spell) return fx.Has("dsp") || fx.Parts.All(p => p.Code == "slw") ? MoveKind.White : MoveKind.Black;
+                return fx.Parts.Any(p => p.Code is "pbr" or "mbr" or "abr" or "tbr" or "sil" or "dly" or "slw") ? MoveKind.Skill : MoveKind.Special;
+            default:
+                return (spell || casts) && fx.Parts.Any(p => p.Code is "pro" or "she" or "nul" or "rgn" or "hst" or "esu" or "aut") ? MoveKind.White : MoveKind.Special;
+        }
     }
 
     private static readonly (char What, System.Text.RegularExpressions.Regex Says)[] Words =

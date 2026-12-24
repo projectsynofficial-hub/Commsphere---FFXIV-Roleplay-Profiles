@@ -63,6 +63,7 @@ public static class BattleHud
             var over = phase is CombatStage.Phase.Won or CombatStage.Phase.Lost;
             var since = Since();
             var results = over && since > (phase == CombatStage.Phase.Won ? 3.2f : 3.0f);
+            pointing = null;
             Layer("##battleback", () =>
             {
                 if (phase == CombatStage.Phase.Won) Won(since);
@@ -71,7 +72,9 @@ public static class BattleHud
                 if (!results && phase != CombatStage.Phase.Lost) Party(fight);
                 if (!over) Help(fight, phase);
                 var aims = Aim(phase);
-                if (aims.Count == 1) Info(aims[0]);
+                // whoever the mouse is on, or else whoever a move's being aimed at
+                if (!over && pointing != null) Info(pointing, pointing.Short);
+                else if (aims.Count == 1) Info(aims[0]);
                 foreach (var t in aims) TargetCursor(t);
                 Ailments(fight);
                 Arriving();
@@ -85,6 +88,13 @@ public static class BattleHud
             if (results) Results(fight, phase == CombatStage.Phase.Won);
         }
         GlassBreak.Draw(o, screen);
+    }
+
+    private static Fighter? pointing;             // whose name or turn the mouse is on
+    private static void Over(Fighter f, Vector2 a, Vector2 b)
+    {
+        var m = ImGui.GetMousePos();
+        if (m.X >= a.X && m.X <= b.X && m.Y >= a.Y && m.Y <= b.Y) pointing = f;
     }
 
     /// <summary>Who's being pointed at, if anyone.</summary>
@@ -399,6 +409,7 @@ public static class BattleHud
     /// <summary>Someone in the turn order: a close-up of their eyes from their picture if they have one, else a nameplate, red for the other side and blue for yours.</summary>
     private static void Tile(Fighter f, Vector2 a, Vector2 b)
     {
+        Over(f, a, b);
         var tex = f.Picture == "" ? null : ImageCache.GetFace(f.Picture, (int)MathF.Round(70 * u), (int)MathF.Round(45 * u), f.Frame);
         if (tex != null) DL.AddImage(tex.Handle, a, b, Vector2.Zero, Vector2.One);
         else
@@ -430,6 +441,7 @@ public static class BattleHud
         var y = 838f - Math.Max(0, list.Count - 3) * 52.5f;
         foreach (var f in list)
         {
+            Over(f, R(1240, y), R(1890, y + 50));
             if (fight.Now == f && CombatStage.Now is not (CombatStage.Phase.Won or CombatStage.Phase.Lost))
             {
                 Vector2 a = R(1180, y), b = R(1870, y + 48);
@@ -470,10 +482,10 @@ public static class BattleHud
 
     // ---------- the enemy you're pointing at ----------
 
-    private static void Info(Fighter f)
+    private static void Info(Fighter f, string title = "Info")
     {
         var d = o + new Vector2(93 * u, 225 * u);
-        Frame(o + new Vector2(95 * u, 242 * u), o + new Vector2(480 * u, 346 * u));
+        Frame(o + new Vector2(95 * u, 242 * u), o + new Vector2(480 * u, 456 * u));
         Vector2 a = o + new Vector2(110 * u, 250 * u), b = o + new Vector2(466 * u, 286 * u);
         Bar(a, b, (0, None), (0.15f, new Vector4(0.16f, 0.26f, 0.60f, 0.8f)), (0.6f, new Vector4(0.36f, 0.16f, 0.62f, 0.85f)), (1, new Vector4(0.40f, 0.14f, 0.60f, 0.8f)));
         Put(o + new Vector2(136 * u, 255 * u), "HP", 26, new Look { Top = HpTop, Low = HpLow, Wide = 1.1f });
@@ -482,7 +494,16 @@ public static class BattleHud
         Put(o + new Vector2(136 * u, 295 * u), "MP", 26, new Look { Top = MpTop, Low = MpLow, Wide = 1.1f });
         Put(o + new Vector2(452 * u, 294 * u), f.Mp.ToString(), 27, new Look { Align = 1, Wide = 1.06f });
         Gauge(o + new Vector2(114 * u, 327 * u), o + new Vector2(462 * u, 337 * u), f.Overdrive);
-        Strip(d, o.X + 420 * u, "Info", "");
+        // the stats this battle is using, whatever their profile says
+        var n = f.Stats.InOrder;
+        for (var i = 0; i < n.Length; i++)
+        {
+            var (left, right) = i % 2 == 0 ? (116, 262) : (278, 456);
+            var y = 346 + i / 2 * 26;
+            Put(o + new Vector2(left, y) * u, Labels.StatPresets[i], 19, new Look { Fit = (right - left - 20) * u, Shrink = true, Edge = 1.6f });
+            Put(o + new Vector2(right, y) * u, n[i].ToString(), 20, new Look { Align = 1, Edge = 1.6f, Top = new(1f, 0.93f, 0.45f, 1), Low = new(0.95f, 0.66f, 0.16f, 1) });
+        }
+        Strip(d, o.X + 420 * u, title, "");
     }
 
     /// <summary>The spike that points at them from the side: red-backed for the other side, green for your own.</summary>

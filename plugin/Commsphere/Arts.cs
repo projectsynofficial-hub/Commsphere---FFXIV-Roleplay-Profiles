@@ -6,6 +6,12 @@ public enum Ail { Haste, Slow, Protect, Shell, Nul, AutoLife, Unhurt, Holdfast, 
 /// <summary>One thing a move does besides its damage or healing.</summary>
 public sealed record Part(string Code, int Turns, int Chance, bool Self);
 
+/// <summary>FFX's eight, 1 to 10 with 5 in the middle. They add up to 40 for every class.</summary>
+public readonly record struct Nums(int Strength, int Defense, int Magic, int MagicDefense, int Agility, int Luck, int Evasion, int Accuracy)
+{
+    public int[] InOrder => [Strength, Defense, Magic, MagicDefense, Agility, Luck, Evasion, Accuracy];      // as in Labels.StatPresets
+}
+
 /// <summary>What an action does in a battle, by its number in the game.</summary>
 public sealed record Fx(char Kind, bool All, List<Part> Parts)
 {
@@ -125,9 +131,20 @@ public static class Arts
     /// numbers. That says nothing about spells, songs or shots, so the rest go by how they play. A few are then nudged so none falls
     /// behind: a dark knight, who has little to mend himself with, takes more felling and hits harder for it.
     /// </summary>
-    public static (float Wait, float Hit, float Hp) Build(uint job)
+    public static (float Wait, float Hit, float Hp) Build(uint job) => builds.TryGetValue(job, out var b) ? b : builds[job] = Built(job);
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<uint, (float, float, float)> builds = [];
+
+    private static (float Wait, float Hit, float Hp) Built(uint job)
     {
         var (wait, hit, hp) = Carriage(job);
+        // Its eight stats say what a class is good at, not how strong it is altogether: what they add is taken back off here, so
+        // every class stays as strong as it was tested to be
+        if (!Fights(job)) return (wait, hit, hp);       // an NPC, or somebody who only crafts
+        var n = Of(job);
+        hit *= 1.03f / (1 + 0.1f * ((Casts(job) ? n.Magic : n.Strength) - 5));
+        wait *= 11 / (13.5f - 0.5f * n.Agility);
+        hp *= 1.03f * (1 - 0.05f * (n.Defense * 0.8f + n.MagicDefense * 0.2f - 5));      // most of what comes at them is weapons and claws
         return (wait, hit * (job switch
         {
             0 => 1, 1 or 3 or 19 or 21 or 32 or 37 => 0.9f,         // tanks last, and make themselves the ones to hit
@@ -136,11 +153,29 @@ public static class Arts
         }), hp);
     }
 
+    /// <summary>They fight with magic, whatever the move.</summary>
+    public static bool Casts(uint job) => job is 6 or 7 or 24 or 25 or 26 or 27 or 28 or 33 or 35 or 36 or 40 or 42;
+
+    /// <summary>It's a class that fights, rather than one that makes or gathers things.</summary>
+    public static bool Fights(uint job) => Of(job) != new Nums(5, 5, 5, 5, 5, 5, 5, 5);
+
+    /// <summary>A class's stats. Nobody picks their own, so nobody has better ones than somebody else.</summary>
+    public static Nums Of(uint job) => job switch
+    {
+        1 or 19 => new(6, 7, 5, 6, 5, 4, 3, 4), 3 or 21 => new(8, 7, 3, 4, 3, 5, 4, 6), 32 => new(7, 7, 4, 7, 4, 4, 3, 4), 37 => new(7, 6, 3, 5, 6, 5, 4, 4),
+        6 or 24 => new(2, 3, 8, 7, 5, 5, 5, 5), 28 => new(2, 4, 8, 6, 5, 6, 4, 5), 33 => new(2, 3, 8, 6, 6, 7, 4, 4), 40 => new(2, 4, 8, 6, 7, 4, 5, 4),
+        2 or 20 => new(7, 5, 2, 3, 8, 5, 6, 4), 4 or 22 => new(8, 5, 2, 3, 5, 6, 5, 6), 29 or 30 => new(6, 4, 3, 3, 8, 5, 8, 3), 34 => new(8, 4, 2, 3, 6, 7, 4, 6),
+        39 => new(8, 5, 4, 4, 4, 5, 4, 6), 41 => new(7, 4, 2, 3, 8, 5, 6, 5), 43 => new(6, 5, 2, 4, 8, 5, 5, 5),
+        5 or 23 => new(6, 3, 4, 5, 6, 6, 4, 6), 31 => new(7, 4, 2, 4, 5, 5, 4, 9), 38 => new(6, 3, 3, 5, 7, 6, 7, 3),
+        7 or 25 => new(1, 2, 10, 7, 3, 6, 4, 7), 26 or 27 => new(2, 3, 8, 6, 6, 5, 5, 5), 35 => new(5, 3, 7, 5, 7, 4, 5, 4), 42 => new(1, 3, 9, 6, 4, 6, 4, 7), 36 => new(3, 4, 8, 5, 5, 6, 4, 5),
+        _ => new(5, 5, 5, 5, 5, 5, 5, 5),
+    };
+
     private static (float Wait, float Hit, float Hp) Carriage(uint job) => job switch
     {
-        1 or 19 => (0.80f, 0.80f, 1.15f), 3 or 21 => (1.20f, 1.26f, 1.17f), 32 => (1.06f, 1.22f, 1.28f), 37 => (1, 1, 1.15f),
-        2 or 20 => (0.91f, 0.98f, 1.05f), 4 or 22 => (1, 1.05f, 1.04f), 29 or 30 => (0.91f, 0.91f, 1.01f), 34 => (0.94f, 0.96f, 1.02f), 39 => (1.14f, 1.19f, 1.04f), 41 => (0.94f, 0.94f, 1.03f), 43 => (0.80f, 0.80f, 1.02f),
-        31 => (1.10f, 1.10f, 1), 38 => (0.90f, 0.90f, 1), 7 or 25 => (1.25f, 1.30f, 1), 26 or 27 => (0.95f, 1.02f, 1.03f), 35 => (0.90f, 0.90f, 1), 42 => (1.15f, 1.31f, 1.03f),
+        1 or 19 => (0.80f, 0.80f, 1.15f), 3 or 21 => (1.20f, 1.26f, 1.17f), 32 => (1.06f, 1.30f, 1.34f), 37 => (1, 1, 1.15f),
+        2 or 20 => (0.91f, 0.98f, 1.05f), 4 or 22 => (1, 1.05f, 1.04f), 29 or 30 => (0.91f, 0.91f, 1.01f), 34 => (0.94f, 0.96f, 1.02f), 39 => (1.14f, 1.25f, 1.05f), 41 => (0.94f, 0.94f, 1.03f), 43 => (0.80f, 0.83f, 1.04f),
+        31 => (1.10f, 1.22f, 1.03f), 38 => (0.90f, 0.90f, 1), 7 or 25 => (1.25f, 1.34f, 1.02f), 26 or 27 => (0.95f, 1.10f, 1.05f), 35 => (0.90f, 0.93f, 1.02f), 36 => (1, 1.08f, 1.08f), 5 or 23 => (1, 1.05f, 1.02f), 42 => (1.15f, 1.36f, 1.05f),
         6 or 24 => (1.10f, 1.10f, 1), 33 => (0.95f, 0.95f, 1), 40 => (0.90f, 0.90f, 1), _ => (1, 1, 1),
     };
 }

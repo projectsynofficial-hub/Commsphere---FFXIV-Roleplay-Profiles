@@ -1557,10 +1557,21 @@ public sealed partial class MainWindow : Window
     private void BattleSettings(ref Options o, ref bool save)
     {
         var c = Cfg.Combat;
-        o.Heading("Battles (test)");
+        o.Heading("Battles");
         var on = c.On;
         o.Toggle("RP battles", ref on, "Turn-based battles in the style of Final Fantasy X. Right-click a player, an NPC, a monster or a striking dummy to start one.");
-        if (on != c.On) { c.On = on; save = true; if (!on) CombatStage.Stop(); }
+        if (on && !c.On) { c.On = true; save = true; }
+        else if (!on && c.On)
+            // it stays on until they've said yes
+            Confirm.Ask("Turn off RP battles?",
+                "Until you turn them back on:\n\n"
+                + "\u2022 You can't start battles, and nobody can ask you to one.\n"
+                + "\u2022 You won't see battles going on around you.\n"
+                + "\u2022 The Battle button and right-click options are hidden.\n"
+                + (CombatStage.Fight != null && !CombatStage.Watching ? "\u2022 The battle you're in ends now.\n" : "")
+                + "\nYour profile, its stats and your battle setup stay as they are."
+                + (c.Requests != 2 ? "\n\nIf it's only the requests, keep battles on and use \"Auto-deny player battles\" below instead." : ""),
+                "Turn off battles", () => { c.On = false; Plugin.Config.Save(); CombatStage.Stop(); }, no: "Keep them on");
         if (!c.On) return;
         if (Options.Plate("Set up your moves", new Vector2(o.ValueX, o.Y), 220 * S)) Plugin.BattleSetup.Show();
         o.Y += 48 * S;

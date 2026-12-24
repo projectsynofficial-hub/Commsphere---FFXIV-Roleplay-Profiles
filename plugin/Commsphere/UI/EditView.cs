@@ -13,6 +13,18 @@ public sealed class EditView
 
 
     private string savedJson = "";
+    private static List<Stat> away = [];           // your own versions of what battles set: kept, and not shown while they're on
+
+    /// <summary>Saves, unless something in it isn't allowed while battles are on.</summary>
+    private static bool Keep(Card card)
+    {
+        if (BattleStats.Problem(card.Characteristics, away) is { Length: > 0 } why) { Plugin.Session.Note(why, true); return false; }
+        // it may have been set up while this was open
+        if (card.Characteristics.Kit == Kit.Unset) card.Characteristics.Kit = Plugin.Session.CardById(card.Id)?.Characteristics.Kit ?? Kit.Unset;
+        BattleStats.Stamp(card.Characteristics);
+        Plugin.Session.SaveCard(card);
+        return true;
+    }
     private void Close()
     {
         Card = null;
@@ -26,6 +38,7 @@ public sealed class EditView
         if (!ch.Heterochromia && ch.EyeColor2 != "" && ch.EyeColor2 != ch.EyeColor)
             ch.Heterochromia = true;
         ch.StartStats();
+        away = [.. ch.Stats.Where(s => BattleStats.Taken(s.Name))];
         tab = on;
         PictureRequested = false;
         IconPicker.UploadWanted = false;
@@ -44,7 +57,7 @@ public sealed class EditView
             var card = Card!;
             Confirm.Ask("Leave without saving?", $"You changed \"{card.Label}\" and haven't saved yet.",
                 "Discard changes", Close, danger: true,
-                alt: "Save and leave", onAlt: () => { Plugin.Session.SaveCard(card); Close(); },
+                alt: "Save and leave", onAlt: () => { if (Keep(card)) Close(); },
                 no: "Keep editing");
             return true;
         }
@@ -94,14 +107,12 @@ public sealed class EditView
         var bx = x1 - 150 * S;
         if (Options.Plate("Save & close", new Vector2(bx, top - 10 * S), 150 * S))
         {
-            Plugin.Session.SaveCard(card);
-            keep = false;
+            if (Keep(card)) keep = false;
         }
         bx -= 110 * S;
         if (Options.Plate("Save", new Vector2(bx, top - 10 * S), 100 * S))
         {
-            Plugin.Session.SaveCard(card);
-            savedJson = Snapshot();
+            if (Keep(card)) savedJson = Snapshot();
         }
         using (Use(Small))
         {
@@ -456,16 +467,27 @@ public sealed class EditView
     private static float StatsTab(Characteristics c, Vector2 o, float w)
     {
         var gap = 16 * S;
+        o.Y = KitPane(c, o, w) + gap;
         var h = 32 * S + 2 * FieldH * S + 14 * S;
-        Pane(o, o + new Vector2(w, h), "Character Bar", "leave the numbers empty to show your real in-game ones");
+        Pane(o, o + new Vector2(w, h), "Character Bar", BattleStats.Set(c) ? "HP and MP are set for you" : "leave the numbers empty to show your real in-game ones");
         var colW = (w - 5 * 16 * S) / 4;
         float X(int i) => o.X + 16 * S + i * (colW + 16 * S);
         var ry = o.Y + 42 * S;
+        var now = Now(c);
         string v;
         v = c.Level; Field("lvl", "Level", ref v, 8, new Vector2(X(0), ry), colW, "in-game"); c.Level = v;
         v = c.Next; Field("next", "Next (XP)", ref v, 16, new Vector2(X(1), ry), colW, "in-game"); c.Next = v;
+        if (BattleStats.Set(c))
+        {
+            var (hp, mp) = BattleStats.Pools(now);
+            Fixed("HP", hp.ToString(), new Vector2(X(2), ry));
+            Fixed("MP", mp.ToString(), new Vector2(X(3), ry));
+        }
+        else
+        {
         v = c.Hp; Field("hp", "HP", ref v, 24, new Vector2(X(2), ry), colW, "in-game, or 8818/8818"); c.Hp = v;
         v = c.Mp; Field("mp", "MP", ref v, 24, new Vector2(X(3), ry), colW, "in-game, or 370/370"); c.Mp = v;
+        }
         ry += FieldH * S;
         using (Use(Small)) Text(new Vector2(X(0), ry), "Limit level", Teal);
         ImGui.SetCursorScreenPos(new Vector2(X(0), ry + 19 * S));
@@ -476,14 +498,63 @@ public sealed class EditView
         return StatsPane(c, new Vector2(o.X, o.Y + h + gap), w) + 10 * S;
     }
 
+    /// <summary>What the profile would have if it were saved now.</summary>
+    private static Characteristics Now(Characteristics c)
+    {
+        var x = new Characteristics { Kit = c.Kit, Class = c.Class, ClassLevel = c.ClassLevel, Real = c.Real, Moves = c.Moves };
+        BattleStats.Stamp(x);
+        return x;
+    }
+
+    // where the stats and abilities come from: three to pick from, side by side
+    private static float KitPane(Characteristics c, Vector2 o, float w)
+    {
+        var cw = (w - 4 * 16 * S) / 3;
+        float tall;
+        using (Use(Small)) tall = BattleStats.KitHelp.Max(t => MathF.Ceiling(Measure(t).X / (cw - 28 * S) + 0.4f)) * Measure("Ag").Y * 1.15f;
+        var h = 32 * S + 42 * S + tall + 32 * S;
+        Pane(o, o + new Vector2(w, h), "Stats & Abilities", "choose what your profile shows. Switching back and forth loses nothing");
+        var at = c.Kit == Kit.Unset ? 2 : (int)c.Kit - 1;
+        for (var i = 0; i < 3; i++)
+        {
+            var p = new Vector2(o.X + 16 * S + i * (cw + 16 * S), o.Y + 42 * S);
+            var q = p + new Vector2(cw, 52 * S + tall);
+            var (click, hov) = Hit($"##kit{i}", p, q - p);
+            if (click) c.Kit = (Kit)(i + 1);
+            var on = at == i;
+            DL.AddRectFilled(p, q, on ? U(0.36f, 0.24f, 0.72f, 0.85f) : U(0.05f, 0.12f, 0.28f, hov ? 0.9f : 0.6f), 6 * S);
+            DL.AddRect(p, q, on ? U(Gold) : U(0.55f, 0.9f, 1f, hov ? 0.7f : 0.3f), 6 * S, ImDrawFlags.None, (on ? 2.2f : 1.2f) * S);
+            using (Use(Menu)) Text(p + new Vector2(14 * S, 9 * S), BattleStats.KitNames[i], on ? Gold : White);
+            using (Use(Small)) TextWrapped(p + new Vector2(14 * S, 38 * S), BattleStats.KitHelp[i], on ? White : Soft, q.X - 14 * S);
+        }
+        return o.Y + h;
+    }
+
+    private static void Fixed(string label, string value, Vector2 at)
+    {
+        using (Use(Small)) Text(at, label, Teal);
+        using (Use(Menu)) Text(at + new Vector2(0, 21 * S), value, Gold);
+    }
+
     // Stats: names with a bonus, rolled with /roll and the name
     private static float StatsPane(Characteristics c, Vector2 o, float w)
     {
         var rowH = 42 * S;
-        var h = 32 * S + Math.Max(1, c.Stats.Count) * rowH + 58 * S;
-        Pane(o, o + new Vector2(w, h), "Stats", "rename them, untick the ones you don't want, or add your own");
+        // the ones that come from the class or the game are set, and only what's extra is yours to change
+        var set = BattleStats.Set(c) ? BattleStats.Of(Now(c)) : [];
+        bool Hidden(Stat s) => set.Count > 0 && away.Contains(s);
+        var yours = c.Stats.Count(s => !Hidden(s));
+        var h = 32 * S + Math.Max(1, (set.Count + 1) / 2 + yours) * rowH + 58 * S;
+        Pane(o, o + new Vector2(w, h), "Stats", set.Count > 0 ? c.Kit == Kit.Battle ? "your class sets these, and battles use them. Add your own extras below" : "read from the game, and not used in battles. Add your own extras below" : "yours to write, and not used in battles. Rename them, untick the ones you don't want, or add more");
         var y = o.Y + 42 * S;
-        if (c.Stats.Count == 0)
+        for (var i = 0; i < set.Count; i++)
+        {
+            var p = new Vector2(o.X + 16 * S + i % 2 * (w / 2), y + i / 2 * rowH + 8 * S);
+            using (Use(Menu)) { Text(p, set[i].Name, White); Text(p + new Vector2(190 * S, 0), set[i].Real != "" ? set[i].Real : set[i].Bonus.ToString(), Gold); }
+            using (Use(Small)) Text(p + new Vector2(280 * S, 3 * S), "rolls " + set[i].Expr, Soft);
+        }
+        y += (set.Count + 1) / 2 * rowH;
+        if (yours == 0 && set.Count == 0)
         {
             using (Use(Small)) Text(new Vector2(o.X + 16 * S, y + 8 * S), "No stats yet. Add one below.", Soft);
             y += rowH;
@@ -492,6 +563,8 @@ public sealed class EditView
         for (var i = 0; i < c.Stats.Count; i++)
         {
             var st = c.Stats[i];
+            if (Hidden(st)) continue;
+            var mustnt = set.Count > 0 && BattleStats.Taken(st.Name);
             ImGui.PushID($"stat{i}");
             var x = o.X + 16 * S;
             ImGui.SetCursorScreenPos(new Vector2(x, y + 3 * S));
@@ -520,7 +593,7 @@ public sealed class EditView
             using (Use(Small))
             {
                 var good = Dice.Make(st.Expr, out _) != null;
-                Text(new Vector2(x, y + 9 * S), !on ? "off" : good ? "rolls " + st.Expr : "that isn't dice", good || !on ? Soft : Orange);
+                Text(new Vector2(x, y + 9 * S), mustnt ? "already set for you" : !on ? "off" : good ? "rolls " + st.Expr : "that isn't dice", !mustnt && (good || !on) ? Soft : Orange);
             }
             ImGui.PopStyleVar();
             ImGui.SetCursorScreenPos(new Vector2(o.X + w - 16 * S - 78 * S, y + 3 * S));
@@ -535,13 +608,19 @@ public sealed class EditView
         var by = o.Y + h - 48 * S;
         if (c.Stats.Count < 30 && Options.Plate("+ Add a stat", new Vector2(o.X + 16 * S, by), 200 * S))
             ImGui.OpenPopup("##addstat");
+        // on a hand-written sheet: the battle numbers to start from, or to go back to
+        if (set.Count == 0 && BattleStats.Job != 0 && Options.Plate("Fill in my battle stats", new Vector2(o.X + 232 * S, by), 250 * S))
+        {
+            if (c.Hp.Trim() == "" && c.Mp.Trim() == "" && c.Stats.All(s => s.Bonus == 0 && s.Dice.Trim() == "" || !Labels.StatPresets.Contains(s.Name.Trim()))) BattleStats.Fill(c);
+            else Confirm.Ask("Fill in your battle stats?", "HP, MP and the eight FFX stats change to the ones your class has in battle. Your other stats stay as they are, and nothing's final until you save.", "Fill them in", () => BattleStats.Fill(c), false);
+        }
         if (ImGui.BeginPopup("##addstat"))
         {
             Options.VioletTitle("Add a Stat");
-            if (Labels.StatPresets.Count(n => c.Stats.All(s => s.Name != n)) > 1 && ImGui.Selectable("All eight"))
+            if (set.Count == 0 && Labels.StatPresets.Count(n => c.Stats.All(s => s.Name != n)) > 1 && ImGui.Selectable("All eight"))
                 foreach (var n in Labels.StatPresets.Where(n => c.Stats.All(s => s.Name != n)).ToList())
                     c.Stats.Add(new Stat { Name = n });
-            foreach (var n in Labels.StatPresets.Where(n => c.Stats.All(s => s.Name != n)))
+            foreach (var n in Labels.StatPresets.Where(n => set.Count == 0 && c.Stats.All(s => s.Name != n)))
                 if (ImGui.Selectable(n)) c.Stats.Add(new Stat { Name = n });
             if (Labels.BlitzStatPresets.Any(n => c.Stats.All(s => s.Name != n)))
             {

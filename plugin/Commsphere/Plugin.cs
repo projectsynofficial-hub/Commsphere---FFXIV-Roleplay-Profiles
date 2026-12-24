@@ -147,7 +147,7 @@ public sealed class Plugin : IDalamudPlugin
     /// <summary>The battle setup, with your target on the other side.</summary>
     public static void OpenFight()
     {
-        if (!Config.Combat.On) { Chat.Print("[Commsphere] RP combat is off. Turn it on in Settings, Battles."); return; }
+        if (BattleStats.WhyNot is { Length: > 0 } why) { Chat.Print("[Commsphere] " + why); return; }
         BattleSetup.Show();
     }
 
@@ -246,7 +246,7 @@ public sealed class Plugin : IDalamudPlugin
         UI.NativeMenuIcon.Begin();
         // an enemy's menu (a striking dummy's, say) may not say which object it's for, but it's always your target's
         var who = t.TargetObject ?? (Tm.Target?.Name.TextValue == t.TargetName ? Tm.Target : null);
-        if (Config.Combat.On && who != null && who.GameObjectId != Ot.LocalPlayer?.GameObjectId && !CombatStage.Busy)
+        if (BattleStats.Can && who != null && who.GameObjectId != Ot.LocalPlayer?.GameObjectId && !CombatStage.Busy)
         {
             // another player is asked first; anything else just fights
             if (who is IPlayerCharacter)
@@ -293,6 +293,7 @@ public sealed class Plugin : IDalamudPlugin
         Beat.Tick();
         Cache.Tick();
         Gearsets.Tick();
+        BattleStats.Tick();
 
         var c = Session.Current;
         if (c == null || Session.Busy)

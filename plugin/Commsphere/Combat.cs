@@ -26,10 +26,6 @@ public sealed class MoveSetup
 /// <summary>A character's six fight numbers, 1 to 10, sharing a pool.</summary>
 public sealed class FightSheet
 {
-    public const int Pool = 30, Min = 1, Max = 10;
-    public static readonly string[] Names = ["Vitality", "Strength", "Magic", "Defense", "Agility", "Reflex"];
-    public static readonly string[] About = ["How much HP you have.", "How hard physical moves hit.", "How strong spells and heals are, and how much MP you have.", "How much of each hit you shrug off.", "How soon your turns come up.", "How well you aim and dodge."];
-    public int[] Points { get; set; } = [5, 5, 5, 5, 5, 5];
     public Dictionary<string, MoveSetup> Moves { get; set; } = [];   // from before each job had its own
     public Dictionary<string, Dictionary<string, MoveSetup>> Jobs { get; set; } = [];
 
@@ -42,13 +38,8 @@ public sealed class FightSheet
         return Jobs[job] = set;
     }
 
-    public int Spent => Points.Sum();
-
     public void Tidy()
     {
-        if (Points is not { Length: 6 }) Points = [5, 5, 5, 5, 5, 5];
-        for (var i = 0; i < 6; i++) Points[i] = Math.Clamp(Points[i], Min, Max);
-        while (Spent > Pool) Points[Array.IndexOf(Points, Points.Max())]--;
         Moves ??= [];
         Jobs ??= [];
     }
@@ -56,7 +47,8 @@ public sealed class FightSheet
 
 public sealed class CombatConfig
 {
-    public bool On { get; set; }                  // off until switched on in Settings
+    public bool On { get; set; } = true;
+    public bool Offered { get; set; }             // they've been switched on for everyone once; off after that is their own choice
     public bool WaitForPost { get; set; } = true;
     public bool Camera { get; set; } = true;
     public bool Glass { get; set; } = true;
@@ -226,7 +218,9 @@ public sealed class Fighter
     public float[]? Frame;           // your own framing of it, if you set one
     public string Picture = "";    // their profile picture, for the turn order
     public bool Boss;
+    /// <summary>An NPC's: vitality, strength, magic, defense, agility, reflex. Everyone else's come from their class.</summary>
     public int[] Points = [5, 5, 5, 5, 5, 5];
+    public Nums Stats => Job != 0 ? Arts.Of(Job) : new(Points[1], Points[3], Points[2], Points[3], Points[4], 5, Points[5], Points[5]);
     public List<Move> Moves = [];
     public Dictionary<string, int> Bag = [];   // how many of each item are left
 
@@ -294,12 +288,12 @@ public sealed class Fighter
     public float Clock;           // lower goes sooner
     public int Turns;
 
-    public int MaxHp => (int)MathF.Round((180 + 36 * Points[0]) * HpTimes * Arts.Build(Job).Hp);
-    public int MaxMp => 20 + 6 * Points[2];
+    public int MaxHp => (int)MathF.Round((180 + 36 * (Job != 0 ? 5 : Points[0])) * HpTimes * Arts.Build(Job).Hp);
+    public int MaxMp => 20 + 6 * Stats.Magic;
     public bool Up => Hp > 0;
     public bool Low => Up && Hp * 4 <= MaxHp;
     /// <summary>One tick of waiting: 13 at agility 1 down to 8.5 at 10, so quick people come up sooner.</summary>
-    public float Tick => (13.5f - 0.5f * Points[4]) * Arts.Build(Job).Wait * (Has(Ail.Haste) ? 0.5f : Has(Ail.Slow) ? 2 : 1);
+    public float Tick => (13.5f - 0.5f * Stats.Agility) * Arts.Build(Job).Wait * (Has(Ail.Haste) ? 0.5f : Has(Ail.Slow) ? 2 : 1);
 
     public void Ready() { Hp = MaxHp; Mp = MaxMp; Clock = Tick * 3; }
 }
@@ -332,7 +326,7 @@ public sealed record Blow(int Number, Fighter By, Fighter To, Move Move, Outcome
 public sealed class Fight(Func<int, int>? roll = null)
 {
     /// <summary>Goes up whenever a change here would make the same battle come out differently. Only the same ones can play together.</summary>
-    public const int Rules = 5;
+    public const int Rules = 6;
 
     /// <summary>How many players a side has on the field at once, as in FFX. The others wait and are switched in.</summary>
     public const int Front = 3;
@@ -514,7 +508,8 @@ public sealed class Fight(Func<int, int>? roll = null)
         if (m.Kind == MoveKind.Defend) return new Blow(n, by, by, m, Outcome.Defend, 0, 0, 0, false, false, post);
 
         var magic = m.Spell || m.Heals;
-        var might = by.Points[magic ? 2 : 1];
+        // someone who fights with magic does with all but a plain swing of their staff
+        var might = magic || Arts.Casts(by.Job) && m.Kind != MoveKind.Attack ? by.Stats.Magic : by.Stats.Strength;
         double power = m.Power * (1 + 0.1 * (might - 5)) * (0.9 + roll(21) * 0.01 - 0.01) * Arts.Build(by.Job).Hit;
         if (by.Has(Ail.Cheer)) power *= 1.2;
         if (by.Has(Ail.Focus) && magic) power *= 1.3;
@@ -523,7 +518,7 @@ public sealed class Fight(Func<int, int>? roll = null)
 
         int a = roll(20), b = roll(20);
         var sure = m.Spell || m.Kind == MoveKind.Overdrive;
-        var margin = a + by.Points[5] + 6 - (b + to.Points[5] + (to.Evasive ? Fighter.Nimble : 0)) + (by.Has(Ail.Aim) ? 5 : 0);
+        var margin = a + by.Stats.Accuracy + 6 - (b + to.Stats.Evasion + (to.Evasive ? Fighter.Nimble : 0)) + (by.Has(Ail.Aim) ? 5 : 0);
         // a share of what they have left, whoever throws it
         if (m.Fx?.Parts.FirstOrDefault(p => p.Code == "dem") is { } share && !to.Proof("dem"))
         {
@@ -533,9 +528,9 @@ public sealed class Fight(Func<int, int>? roll = null)
         // asleep, there's no dodging; in the dark, one swing in ten finds them
         if (to.Has(Ail.Sleep)) sure = true;
         if (by.Has(Ail.Darkness) && !m.Spell && m.Kind != MoveKind.Overdrive) { sure = false; margin = a >= 19 ? 0 : -9; }
-        var how = a >= (by.Has(Ail.Luck) ? 16 : 20) && margin > -9 ? Outcome.Critical : sure || margin >= 0 ? Outcome.Hit : margin >= -3 ? Outcome.Graze : Outcome.Miss;
+        var how = a >= 20 - (by.Has(Ail.Luck) ? 4 : 0) - Math.Max(0, by.Stats.Luck - 5) / 2 && margin > -9 ? Outcome.Critical : sure || margin >= 0 ? Outcome.Hit : margin >= -3 ? Outcome.Graze : Outcome.Miss;
         if (how == Outcome.Miss) return new Blow(n, by, to, m, how, 0, a, b, false, false, post);
-        power *= 1 - 0.05 * (to.Points[3] - 5);
+        power *= 1 - 0.05 * ((m.Spell ? to.Stats.MagicDefense : to.Stats.Defense) - 5);
         if (by.Has(Ail.Berserk)) power *= 1.5;
         if (to.Has(Ail.Sleep)) power *= 1.5;
         if (to.Has(m.Spell ? Ail.MentalBreak : Ail.ArmorBreak)) power *= 1.3;

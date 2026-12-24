@@ -463,8 +463,10 @@ public sealed partial class MainWindow
             foreach (var o in Plugin.Ot)
                 if (o is Dalamud.Game.ClientState.Objects.SubKinds.IPlayerCharacter p && p.Name.TextValue == name && p.HomeWorld.Value.Name.ExtractText() == world) { pc = p; break; }
         static string Pair(string own) => own.Contains('/') ? own.Replace("/", "/ ").Replace("/  ", "/ ") : $"{own}/ {own}";
-        var hp = c != null && c.Hp.Trim() != "" ? Pair(c.Hp.Trim()) : pc != null ? $"{pc.CurrentHp}/ {pc.MaxHp}" : "\u2014";
-        var mp = c != null && c.Mp.Trim() != "" ? Pair(c.Mp.Trim()) : pc != null ? $"{pc.CurrentMp}/ {pc.MaxMp}" : "\u2014";
+        var fights = c != null && BattleStats.Set(c) && !(c.Kit == Kit.InGame && pc != null) ? BattleStats.Pools(c) : default;
+        var typed = c != null && !BattleStats.Set(c);
+        var hp = fights.Hp > 0 ? $"{fights.Hp}/ {fights.Hp}" : typed && c!.Hp.Trim() != "" ? Pair(c.Hp.Trim()) : pc != null ? $"{pc.CurrentHp}/ {pc.MaxHp}" : "\u2014";
+        var mp = fights.Hp > 0 ? $"{fights.Mp}/ {fights.Mp}" : typed && c!.Mp.Trim() != "" ? Pair(c.Mp.Trim()) : pc != null ? $"{pc.CurrentMp}/ {pc.MaxMp}" : "\u2014";
         var lv = c != null && c.Level.Trim() != "" ? c.Level.Trim() : pc != null ? pc.Level.ToString() : "\u2014";
         var next = c != null && c.Next.Trim() != "" ? c.Next.Trim() : isMe ? SelfNext(me!) : "\u2014";
         return (hp, mp, lv, next);

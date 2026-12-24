@@ -88,6 +88,7 @@ public static unsafe class CombatStage
     public static string CantStart()
     {
         if (Plugin.Ot.LocalPlayer == null) return "Log in first.";
+        if (BattleStats.WhyNot is { Length: > 0 } sits) return sits;
         if (Plugin.Cond[ConditionFlag.InCombat]) return "Not while you're in a real fight.";
         if (Plugin.Cond[ConditionFlag.BoundByDuty] || Plugin.Cond[ConditionFlag.BoundByDuty56] || Plugin.Cond[ConditionFlag.BoundByDuty95]) return "Not in a duty.";
         if (Plugin.Cond[ConditionFlag.Mounted]) return "Dismount first.";
@@ -1612,7 +1613,7 @@ public static unsafe class CombatStage
             if (!Watching) Plugin.Chat.Print(Disguise.Of($"[Commsphere] {b.By.Name} uses {b.Move.Name}{what}: {string.Join("; ", b.Every.Select(x => One(x).Trim()))}."));
             return;
         }
-        var rolls = b.RollA == 0 || b.Move.Spell && b.Outcome != Outcome.Critical ? "" : $" ({b.RollA}+{b.By.Points[5] + 6} vs {b.RollB}+{b.To.Points[5] + (b.To.Evasive ? Fighter.Nimble : 0)})";
+        var rolls = b.RollA == 0 || b.Move.Spell && b.Outcome != Outcome.Critical ? "" : $" ({b.RollA}+{b.By.Stats.Accuracy + 6} vs {b.RollB}+{b.To.Stats.Evasion + (b.To.Evasive ? Fighter.Nimble : 0)})";
         var line = b.Outcome switch
         {
             Outcome.Defend when b.Move.Evades => $"{b.By.Name} uses {b.Move.Name}{(b.To == b.By ? "" : " on " + b.To.Name)}: much harder to hit until their next turn.",

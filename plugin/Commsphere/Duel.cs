@@ -432,7 +432,6 @@ public static class Duel
             f.Ours = p.Side == me.Side;
             f.Player = true;
             f.Job = p.Job;
-            if (p.Points.Length == 6) f.Points = [.. p.Points];
             if (!p.You) f.Win = p.Win;
             order.Add(f);
             ids[f] = p.Id;

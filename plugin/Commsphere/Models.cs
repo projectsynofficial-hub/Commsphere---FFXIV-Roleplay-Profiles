@@ -44,6 +44,12 @@ public class Characteristics
     public List<Trait> Traits { get; set; } = [];
     public List<Stat> Stats { get; set; } = [];
     public List<CharAbility> Abilities { get; set; } = [];
+    // where the stats and abilities come from, and what that needs so everyone else sees the same ones
+    public Kit Kit { get; set; }
+    public uint Class { get; set; }
+    public int ClassLevel { get; set; }
+    public int[] Real { get; set; } = [];               // In-Game: HP, MP, then the attributes in BattleStats' order
+    public Dictionary<string, string> Moves { get; set; } = [];     // Battle Ready: what they've renamed, moved to another menu or left out
     public bool StatsSet { get; set; }                  // the eight have been put in once (so taking them all out sticks)
 
     /// <summary>The stats to edit: a profile starts with FFX's eight, to rename, change, switch off or remove.</summary>
@@ -56,11 +62,11 @@ public class Characteristics
 
     /// <summary>The ones in use: named, and not switched off.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
-    public List<Stat> LiveStats => (StatsSet || Stats.Count > 0 ? Stats : Labels.StatPresets.Select(n => new Stat { Name = n })).Where(s => !s.Off && s.Name.Trim() != "").ToList();
+    public List<Stat> LiveStats => BattleStats.Set(this) ? [.. BattleStats.Of(this), .. Stats.Where(s => !s.Off && s.Name.Trim() != "" && !BattleStats.Taken(s.Name))] : (StatsSet || Stats.Count > 0 ? Stats : Labels.StatPresets.Select(n => new Stat { Name = n })).Where(s => !s.Off && s.Name.Trim() != "").ToList();
 
     /// <summary>What the profile shows: nothing until at least one has been given a number or a name of its own.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
-    public List<Stat> ShownStats => Stats.Any(s => !s.Off && (s.Bonus != 0 || s.Dice.Trim() != "" || !Labels.StatPresets.Contains(s.Name.Trim()))) ? LiveStats : [];
+    public List<Stat> ShownStats => BattleStats.Set(this) || Stats.Any(s => !s.Off && (s.Bonus != 0 || s.Dice.Trim() != "" || !Labels.StatPresets.Contains(s.Name.Trim()))) ? LiveStats : [];
 }
 
 /// <summary>Something they can do: a skill, a spell, a blitzball technique. Kind is its place in MainWindow.AbilityKinds.</summary>
@@ -82,13 +88,17 @@ public class Stat
     public string Dice { get; set; } = "";              // empty = 1d20
     public bool Off { get; set; }                       // kept, but not on the profile and not rollable
 
+    /// <summary>The number the game itself has for it.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string Real { get; set; } = "";
+
     private string Plus => Bonus > 0 ? $"+{Bonus}" : Bonus < 0 ? Bonus.ToString() : "";
     /// <summary>What gets rolled: "1d20+5".</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public string Expr => (Dice.Trim() == "" ? "1d20" : Dice.Replace(" ", "")) + Plus;
     /// <summary>What the profile shows: "+5", or the whole roll when it isn't a d20.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
-    public string Shown => Dice.Trim() == "" || Dice.Trim().ToLowerInvariant() is "1d20" or "d20" ? (Bonus > 0 ? $"+{Bonus}" : Bonus.ToString()) : Expr;
+    public string Shown => Real != "" ? Real : Dice.Trim() == "" || Dice.Trim().ToLowerInvariant() is "1d20" or "d20" ? (Bonus > 0 ? $"+{Bonus}" : Bonus.ToString()) : Expr;
 }
 
 public class InfoRow

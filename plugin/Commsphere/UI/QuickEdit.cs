@@ -205,6 +205,13 @@ public sealed partial class MainWindow
     private void QuickNumbers(Vector2 a, Vector2 b, Card card)
     {
         var n = card.Characteristics;
+        // these come from the class or the game
+        if (BattleStats.Set(n))
+        {
+            OpenQuick(a, b, "Character bar", [new("Level", n.Level, 8, "in-game"), new("Next", n.Next, 16, "in-game")],
+                f => { var (lv, next) = (f[0].Value.Trim(), f[1].Value.Trim()); EditCard(card, c => { c.Characteristics.Level = lv; c.Characteristics.Next = next; }); });
+            return;
+        }
         OpenQuick(a, b, "Character bar",
             [new("Level", n.Level, 8, "in-game"), new("HP", n.Hp, 24, "in-game"), new("MP", n.Mp, 24, "in-game"), new("Next", n.Next, 16, "in-game")],
             f =>
@@ -224,6 +231,12 @@ public sealed partial class MainWindow
         });
         var picks = new List<QuickPick>();
         if (worn) picks.Add(new($"Roll {name.Trim()}", () => RollCommand.Do(name), Right: st.Expr));
+        if (BattleStats.Set(card.Characteristics) && BattleStats.Taken(name))
+        {
+            if (picks.Count > 0) OpenQuick(a, b, name.Trim(), null, null, picks);
+            else Ses.Note("This one is set for you. Edit profile, Stats changes where it comes from.", false);
+            return;
+        }
         picks.Add(new("Switch off", () => Set(s => s.Off = true)));
         OpenQuick(a, b, name.Trim(),
             [new("Name", name, 30), new("Bonus", st.Bonus.ToString(), 5, "0"), new("Dice", st.Dice, 20, "1d20")],
@@ -231,6 +244,7 @@ public sealed partial class MainWindow
             {
                 var (n, d) = (f[0].Value.Trim(), f[2].Value.Trim());
                 var bonusOk = int.TryParse(f[1].Value.Trim().TrimStart('+') is "" ? "0" : f[1].Value.Trim().TrimStart('+'), out var bonus);
+                if (BattleStats.Set(card.Characteristics) && BattleStats.Taken(n)) { Ses.Note($"\"{n}\" is already set for you. Give yours another name.", true); return; }
                 if (!bonusOk) { Ses.Note("The bonus has to be a number, like 5 or -2.", true); return; }
                 Set(s => { if (n != "") s.Name = n; s.Bonus = Math.Clamp(bonus, -99, 99); s.Dice = d; });
             }, picks);
