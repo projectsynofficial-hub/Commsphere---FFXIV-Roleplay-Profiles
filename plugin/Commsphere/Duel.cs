@@ -19,7 +19,10 @@ public class DuelPerson
     public bool You { get; set; }
     public int[] Points { get; set; } = [];
     public uint Win { get; set; }                  // their victory pose
-    public int Rules { get; set; }                 // which version of the battle they play by
+    /// <summary>Which version of the battle they play by, and in the hundreds, their class. It goes as one number so it needs nothing new of the server.</summary>
+    [System.Text.Json.Serialization.JsonPropertyName("rules")] public int Sent { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore] public int Rules => Sent % 100;
+    [System.Text.Json.Serialization.JsonIgnore] public uint Job => (uint)Math.Max(0, Sent / 100);
 }
 
 /// <summary>What a move did to one more of them.</summary>
@@ -428,6 +431,7 @@ public static class Duel
             var f = p.You ? UI.BattleSetupWindow.Mine() : new Fighter { Name = p.Display, ObjectId = o?.GameObjectId ?? 0, Picture = o == null ? "" : UI.BattleSetupWindow.PictureOf(o.GameObjectId) };
             f.Ours = p.Side == me.Side;
             f.Player = true;
+            f.Job = p.Job;
             if (p.Points.Length == 6) f.Points = [.. p.Points];
             if (!p.You) f.Win = p.Win;
             order.Add(f);

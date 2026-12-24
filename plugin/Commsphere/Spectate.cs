@@ -184,7 +184,7 @@ public static class Spectate
         foreach (var p in s.People.Where(p => p.State is not ("out" or "asked")))
         {
             var o = Duel.Here(p.Name, p.World);
-            var f = new Fighter { Name = p.Display, Ours = p.Side == 0, ObjectId = o?.GameObjectId ?? 0, Player = true, Win = p.Win };
+            var f = new Fighter { Name = p.Display, Ours = p.Side == 0, ObjectId = o?.GameObjectId ?? 0, Player = true, Win = p.Win, Job = p.Job };
             if (p.Points.Length == 6) f.Points = [.. p.Points];
             order.Add(f);
             people[p.Id] = f;

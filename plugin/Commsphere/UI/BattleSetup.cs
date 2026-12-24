@@ -116,11 +116,13 @@ public sealed class BattleSetupWindow : Window
     private static MoveSetup Setup(FightSheet s, JobMove j)
     {
         var set = s.For(Job);
-        if (!set.TryGetValue(j.Name, out var m)) set[j.Name] = m = new MoveSetup { Use = j.Default.Use, Ver = 3 };
+        if (!set.TryGetValue(j.Name, out var m)) set[j.Name] = m = new MoveSetup { Use = j.Default.Use, Ver = 4 };
         // set up before buffs were understood: take what's known now
         if (m.Ver < 2) (m.Use, m.Ver) = (j.Default.Use, 3);
         // what some of them do was wrong before; the rest stay as you ticked them
         if (m.Ver < 3) (m.Use, m.Ver) = (j.Changed ? j.Default.Use : m.Use, 3);
+        // everything does something now, so what was left out for doing nothing comes back in
+        if (m.Ver < 4) (m.Use, m.Ver) = (j.Changed || m.Use, 4);
         return m;
     }
 
@@ -138,7 +140,7 @@ public sealed class BattleSetupWindow : Window
         var me = Plugin.Ot.LocalPlayer!;
         var sheet = MySheet();
         var card = MyCard();
-        var mine = new Fighter { Name = card?.DisplayName(me.Name.TextValue) ?? me.Name.TextValue, Me = true, Ours = true, ObjectId = me.GameObjectId, Points = [.. sheet.Points], Picture = Plugin.Session.Current is { } sc ? ImageCache.PortraitUrl(sc.Status, card) : "" };
+        var mine = new Fighter { Name = card?.DisplayName(me.Name.TextValue) ?? me.Name.TextValue, Me = true, Ours = true, ObjectId = me.GameObjectId, Job = me.ClassJob.RowId, Points = [.. sheet.Points], Picture = Plugin.Session.Current is { } sc ? ImageCache.PortraitUrl(sc.Status, card) : "" };
         mine.Win = Setup(sheet, "Victory pose").Action;
         var hit = Setup(sheet, "Attack");
         mine.Moves.Add(Move.Attack with { Action = hit.Action, Effects = hit.Effects, Hits = hit.Hits });
@@ -162,7 +164,7 @@ public sealed class BattleSetupWindow : Window
     }
 
     /// <summary>What the others need to know about you before a battle.</summary>
-    public static object Sheet() => new { n = MyCard()?.DisplayName(Plugin.Ot.LocalPlayer?.Name.TextValue ?? "") ?? "", p = MySheet().Points, r = Fight.Rules, w = Setup(MySheet(), "Victory pose").Action };
+    public static object Sheet() => new { n = MyCard()?.DisplayName(Plugin.Ot.LocalPlayer?.Name.TextValue ?? "") ?? "", p = MySheet().Points, r = Fight.Rules + 100 * (Plugin.Ot.LocalPlayer?.ClassJob.RowId ?? 0), w = Setup(MySheet(), "Victory pose").Action };
 
     private bool Begin()
     {

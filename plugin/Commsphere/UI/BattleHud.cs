@@ -73,6 +73,8 @@ public static class BattleHud
                 var aims = Aim(phase);
                 if (aims.Count == 1) Info(aims[0]);
                 foreach (var t in aims) TargetCursor(t);
+                Ailments(fight);
+                Arriving();
                 Numbers();
                 Flash();
             });
@@ -441,9 +443,10 @@ public static class BattleHud
             Put(R(1635, y + 4), f.Hp.ToString(), 27, ink with { Align = 1, Wide = 0.92f });
             Put(R(1660, y + 6), "MP", 26, new Look { Top = MpTop, Low = MpLow, Wide = 0.98f });
             Put(R(1783, y + 4), f.Mp.ToString(), 27, new Look { Align = 1, Wide = 0.92f });
-            if (f.Defending) Put(R(1796, y + 8), "DEF", 18, new Look { Top = Aqua, Low = new(0.3f, 0.6f, 0.8f, 1), Edge = 1.6f });
-            if (f.Evasive) Put(R(1796, y + (f.Defending ? 28 : 8)), "EVA", 18, new Look { Top = new(0.75f, 1f, 0.8f, 1), Low = new(0.3f, 0.75f, 0.5f, 1), Edge = 1.6f });
-            if (f.Boosted) Put(R(1796, y + 8 + (f.Defending ? 20 : 0) + (f.Evasive ? 20 : 0)), "ATK", 18, new Look { Top = Amber, Low = AmberLow, Edge = 1.6f });
+            // what's on them, in threes: good ones cool, bad ones warm
+            var tags = Tags(f);
+            for (var i = 0; i < Math.Min(tags.Count, 9); i++)
+                Put(R(1793 + i % 3 * 42, y + 2 + i / 3 * 16), tags[i].Text, 15, new Look { Top = tags[i].Bad ? new(1f, 0.72f, 0.62f, 1) : Aqua, Low = tags[i].Bad ? new(0.92f, 0.36f, 0.30f, 1) : new(0.3f, 0.6f, 0.8f, 1), Edge = 1.4f });
             Gauge(R(1255, y + 33), R(1782, y + 44), f.Overdrive);
             y += 52.5f;
         }
@@ -897,6 +900,109 @@ public static class BattleHud
 
     // ---------- over their heads ----------
 
+    private static List<(string Text, bool Bad)> Tags(Fighter f)
+    {
+        var list = new List<(string, bool)>();
+        if (f.Defending) list.Add(("DEF", false));
+        if (f.Evasive) list.Add(("EVA", false));
+        if (f.Covers || f.Covering != null) list.Add(("GRD", false));
+        foreach (var s in f.On.Keys) list.Add((Arts.Tag(s), Arts.Bad(s) || s == Ail.Berserk));
+        return list;
+    }
+
+    /// <summary>
+    /// What's on somebody, over their head, for the ones FFX shows: dots in a white bubble for Silence, Zs for Sleep, a black cloud
+    /// for Darkness, green bubbles for Poison, a red glow for Berserk, and Doom's number. The others it doesn't show, so nor does
+    /// this; an enemy has their letters under it instead, since they've no row of their own.
+    /// </summary>
+    private static void Ailments(Fight fight)
+    {
+        var t = (float)ImGui.GetTime();
+        foreach (var f in fight.Field)
+        {
+            if (f.Up && Head(f, 1.12f, out var p) && Head(f, 0.55f, out var mid)) Ailing(f, p, mid, t);
+        }
+    }
+
+    public static void Ailing(Fighter f, Vector2 p, Vector2 mid, float t)
+    {
+        if (f.Has(Ail.Regen))
+            for (var i = 0; i < 9; i++)
+            {
+                // small pink sparkles, coming and going around the body
+                var k = (t * 0.45f + i * 0.37f) % 1;
+                var turn = MathF.Floor(t * 0.45f + i * 0.37f);
+                var at = mid + new Vector2(MathF.Sin(i * 2.1f + turn * 1.7f) * 44, MathF.Cos(i * 3.3f + turn * 2.9f) * 66 - k * 26) * u;
+                Star(at, (3.5f + i % 3 * 1.8f) * MathF.Sin(k * MathF.PI) * u, new Vector4(1f, 0.70f, 0.90f, 0.95f * MathF.Sin(k * MathF.PI)));
+            }
+        if (f.Has(Ail.Nul))
+        {
+            // a small light going round them, as FFX's Nul spells have; behind them it's dimmer
+            var (y, x) = MathF.SinCos(t * 2.2f);
+            var at = mid + new Vector2(x * 62, y * 14) * u;
+            var near = 0.75f + 0.25f * y;
+            for (var i = 5; i > 0; i--) DL.AddCircleFilled(at, i * 5f * u, U(new Vector4(0.40f, 0.78f, 1f, 0.24f * near)), 20);
+            DL.AddCircleFilled(at, 5.5f * u, U(new Vector4(0.92f, 0.98f, 1f, 0.95f * near)), 16);
+        }
+        if (f.Has(Ail.Poison))
+        {
+            // a green bloom over the head that swells and goes, with drops coming off it
+            var swell = t * 0.8f % 1;
+            var bloom = MathF.Sin(swell * MathF.PI);
+            for (var i = 0; i < 6; i++)
+            {
+                var (s, k) = MathF.SinCos(i * MathF.PI / 3 + t * 0.7f);
+                DL.AddCircleFilled(p + new Vector2(k, s) * (4 + 6 * swell) * u + new Vector2(0, 12 * u), (3.4f + 2.6f * bloom) * u, U(new Vector4(0.30f, 0.92f, 0.42f, 0.85f * bloom)), 14);
+            }
+            DL.AddCircleFilled(p + new Vector2(0, 12) * u, 3.2f * u, U(new Vector4(0.80f, 1f, 0.80f, 0.9f * bloom)), 12);
+            for (var i = 0; i < 6; i++)
+            {
+                var k = (t * 0.55f + i / 6f) % 1;
+                DL.AddCircleFilled(p + new Vector2(MathF.Sin(i * 2.4f + t) * 22, 26 - k * 52) * u, (2.5f + i % 3 * 1.4f) * u, U(new Vector4(0.45f, 0.95f, 0.35f, 0.75f * MathF.Sin(k * MathF.PI))), 12);
+            }
+        }
+        if (f.Has(Ail.Darkness))
+            for (var i = 0; i < 9; i++)
+            {
+                var a = i * MathF.Tau / 9 + t * 0.6f;
+                DL.AddCircleFilled(p + new Vector2(MathF.Cos(a) * 24, 16 + MathF.Sin(a) * 7) * u, (11 + 2 * MathF.Sin(t * 2 + i)) * u, U(new Vector4(0.02f, 0.02f, 0.05f, 0.42f)), 16);
+            }
+        if (f.Has(Ail.Silence))
+        {
+            // level with the head and to the right of it: a soft-edged white bubble, no tail, with three blurred dots coming one by one
+            var c = p + new Vector2(62, 24) * u;
+            Bubble(3.0f, 0.18f); Bubble(1.6f, 0.45f); Bubble(0, 1);
+            for (var i = 0; i < 3; i++)
+            {
+                var on = Math.Clamp(t * 2.2f % 4.4f - i, 0, 1);
+                for (var r = 4; r >= 1; r--) DL.AddCircleFilled(c + new Vector2((i - 1) * 13f, 0) * u, r * (i == 1 ? 1.3f : 1.1f) * u, U(new Vector4(0.04f, 0.04f, 0.06f, (0.12f + 0.40f * on) * (r == 1 ? 1.6f : 0.75f))), 12);
+            }
+            void Bubble(float more, float a)
+            {
+                // squarer than an oval, rounder than a box
+                Vector2 At(int i)
+                {
+                    var (y, x) = MathF.SinCos(i * MathF.Tau / 40);
+                    return c + new Vector2(MathF.Sign(x) * MathF.Pow(MathF.Abs(x), 0.72f) * (25 + more), MathF.Sign(y) * MathF.Pow(MathF.Abs(y), 0.72f) * (17 + more)) * u;
+                }
+                for (var i = 0; i < 40; i++) DL.AddTriangleFilled(c, At(i), At(i + 1), U(new Vector4(1, 1, 1, a)));
+            }
+        }
+        if (f.Has(Ail.Sleep))
+        {
+            // a big Z and a small one up beside the head, with a trail of dots down to it
+            var sway = new Vector2(0, MathF.Sin(t * 1.8f) * 3);
+            Put(p + (new Vector2(-46, -26) + sway) * u, "Z", 38, new Look { Align = 0.5f, Edge = 1.4f });
+            Put(p + (new Vector2(-22, -6) + sway * 0.6f) * u, "Z", 26, new Look { Align = 0.5f, Edge = 1.4f });
+            for (var i = 0; i < 3; i++) DL.AddCircleFilled(p + (new Vector2(-10 + i * 7, 27 + i * 4) + sway * 0.3f) * u, (2.6f - i * 0.5f) * u, U(new Vector4(1, 1, 1, 0.95f)), 10);
+        }
+        if (f.On.TryGetValue(Ail.Doom, out var left)) Put(p - new Vector2(0, 44) * u, left.ToString(), 40, new Look { Align = 0.5f, Edge = 2.6f, Top = new(1f, 0.76f, 0.76f, 1), Low = new(0.94f, 0.42f, 0.44f, 1) });
+        if (f.Ours) return;
+        var tags = Tags(f);
+        for (var i = 0; i < tags.Count; i++)
+            Put(p + new Vector2((i - (tags.Count - 1) / 2f) * 38, f.Has(Ail.Doom) || f.Has(Ail.Sleep) ? -72 : -44) * u, tags[i].Text, 16, new Look { Align = 0.5f, Edge = 1.6f, Top = tags[i].Bad ? new(1f, 0.72f, 0.62f, 1) : Aqua, Low = tags[i].Bad ? new(0.92f, 0.36f, 0.30f, 1) : new(0.3f, 0.6f, 0.8f, 1) });
+    }
+
     private static bool Head(Fighter f, float part, out Vector2 at)
     {
         at = default;
@@ -910,12 +1016,260 @@ public static class BattleHud
             {
                 // as big as they look from here
                 var tall = Head(n.On, 1, out var top) && Head(n.On, 0, out var foot) ? Math.Clamp(Vector2.Distance(top, foot), 90 * u, 700 * u) : 260 * u;
+                if (n.Ward is { } ward && Head(n.On, 0.5f, out var body)) Warded(body, tall, ward, (float)(DateTime.UtcNow - n.At).TotalSeconds);
                 // blows after the first land in different places
                 hit += new Vector2(MathF.Sin(n.Index * 2.4f) * 0.11f, MathF.Cos(n.Index * 1.7f) * 0.10f - 0.04f) * (n.Index == 0 ? 0 : tall);
                 Strike(hit, tall, n.Kind, n.Overkill, (float)(DateTime.UtcNow - n.At).TotalSeconds, n.At.Millisecond + n.Index * 331, !n.Spell);
             }
         foreach (var n in CombatStage.Pops)
             if (n.Text != "" && Head(n.On, 0.62f, out var p)) Number(p + new Vector2((n.Index - (n.Count - 1) / 2f) * 96, n.Index % 2 * -26) * u, n.Text, n.Kind, n.Overkill, (float)(DateTime.UtcNow - n.At).TotalSeconds);
+    }
+
+    private static void Star(Vector2 c, float r, Vector4 col)
+    {
+        if (r < 0.4f) return;
+        DL.AddCircleFilled(c, r * 0.9f, U(A(col, col.W * 0.28f)), 12);
+        var w = r * 0.20f;
+        DL.AddQuadFilled(c - new Vector2(0, r), c + new Vector2(w, 0), c + new Vector2(0, r), c - new Vector2(w, 0), U(col));
+        DL.AddQuadFilled(c - new Vector2(r, 0), c + new Vector2(0, w), c + new Vector2(r, 0), c - new Vector2(0, w), U(col));
+    }
+
+    /// <summary>What's just come over somebody, seen arriving.</summary>
+    private static void Arriving()
+    {
+        foreach (var m in CombatStage.Marks)
+        {
+            if (!Head(m.On, 0.5f, out var c)) continue;
+            var tall = Head(m.On, 1, out var top) && Head(m.On, 0, out var foot) ? Math.Clamp(Vector2.Distance(top, foot), 90 * u, 700 * u) : 260 * u;
+            Arrive(c, tall, m.What, (float)(DateTime.UtcNow - m.At).TotalSeconds);
+        }
+    }
+
+    /// <summary>
+    /// How each one comes, as FFX has it: Haste is orange rings and a racing clock face, Slow a yellow one winding down, Shell an
+    /// orange cage closing round them, Protect blue hexagons edged in gold, Regen pink light rising, a break a burst in its own
+    /// colour, being provoked a puff of steam. Nothing at all is somebody turned to stone going to pieces.
+    /// </summary>
+    public static void Arrive(Vector2 c, float tall, Ail? what, float t)
+    {
+        var r = tall * 0.56f;
+        float K(float life) => t >= life ? 0 : Math.Min(1, t / 0.15f) * Math.Min(1, (life - t) / 0.35f);
+        switch (what)
+        {
+            case null:
+            {
+                if (t > 1.1f) return;
+                var white = Math.Clamp(1 - t / 0.25f, 0, 1);
+                for (var i = 5; i > 0; i--) DL.AddCircleFilled(c, r * 0.24f * i, U(new Vector4(0.95f, 0.95f, 0.97f, 0.24f * white)), 40);
+                var rng = new Random(4711);
+                float Next() => (float)rng.NextDouble();
+                for (var i = 0; i < 46; i++)
+                {
+                    // from all over the body, thrown a little way and falling to the ground
+                    var from = new Vector2((Next() - 0.5f) * r * 0.8f, (Next() - 0.5f) * tall * 0.9f);
+                    var v = new Vector2(from.X * 2.6f + (Next() - 0.5f) * r, -r * (0.2f + 0.9f * Next()));
+                    var at = c + from + v * t + new Vector2(0, 3.4f * r * t * t);
+                    var ground = c.Y + tall * 0.5f;
+                    if (at.Y > ground) at.Y = ground;
+                    var size = tall * (0.018f + 0.045f * Next());
+                    float turn = Next() * 6 + t * (Next() - 0.5f) * 14, shade = 0.42f + 0.42f * Next(), fade = Math.Clamp((1.1f - t) / 0.4f, 0, 1);
+                    Vector2 P(float a, float s) => at + new Vector2(MathF.Cos(turn + a), MathF.Sin(turn + a)) * size * s;
+                    DL.AddQuadFilled(P(0, 1), P(1.4f, 0.7f), P(2.9f, 1.1f), P(4.6f, 0.8f), U(new Vector4(shade, shade, shade * 1.03f, fade)));
+                    DL.AddTriangleFilled(P(0, 1), P(1.4f, 0.7f), P(2.9f, 1.1f), U(new Vector4(shade * 1.25f, shade * 1.25f, shade * 1.28f, 0.7f * fade)));
+                }
+                return;
+            }
+            case Ail.Haste or Ail.Slow:
+            {
+                var fast = what == Ail.Haste;
+                var k = K(1.35f);
+                if (k <= 0) return;
+                var gold = fast ? new Vector4(1f, 0.58f, 0.16f, 1) : new Vector4(0.98f, 0.92f, 0.22f, 1);
+                var face = r * (fast ? 0.86f + 0.10f * t : 1.0f - 0.14f * t);
+                for (var i = 4; i > 0; i--) DL.AddCircleFilled(c, face * 0.24f * i, U(A(gold, 0.055f * k)), 40);
+                Hoop(c, face, face, 0, gold, k);
+                Hoop(c, face * 0.80f, face * 0.80f, 0, gold, 0.6f * k);
+                for (var i = 0; i < 12; i++)
+                {
+                    var (s, x) = MathF.SinCos(i * MathF.PI / 6 + (fast ? t * 1.6f : -t * 0.25f));
+                    var d = new Vector2(x, s);
+                    DL.AddLine(c + d * face * 0.82f, c + d * face * (i % 3 == 0 ? 0.62f : 0.73f), U(A(gold, 0.9f * k)), (i % 3 == 0 ? 4 : 2.4f) * u);
+                }
+                Hand(fast ? t * 13 : t * (1.5f - t * 0.5f), 0.70f);
+                Hand(fast ? t * 2.2f : t * 0.25f, 0.46f);
+                // a pair of rings lying round them, one each way
+                if (fast) { Hoop(c, r * 1.25f, r * 0.30f, 0.14f, gold, 0.9f * k); Hoop(c, r * 1.12f, r * 0.24f, -0.12f, gold, 0.6f * k); }
+                return;
+                void Hand(float a, float len) => DL.AddLine(c, c + new Vector2(MathF.Sin(a), -MathF.Cos(a)) * face * len, U(A(Vector4.Lerp(gold, White, 0.5f), k)), 4.5f * u);
+            }
+            case Ail.Shell:
+            {
+                var k = K(1.2f);
+                if (k <= 0) return;
+                var hot = new Vector4(1f, 0.42f, 0.16f, 1);
+                // ribs coming down from over the head and up from under the feet, nearly meeting
+                var reach = 1.30f * Math.Min(1, t / 0.45f);
+                for (var i = 0; i < 9; i++)
+                {
+                    var side = MathF.Sin((i - 4) / 4.6f * MathF.PI / 2);
+                    foreach (var end in new[] { -1, 1 })
+                    {
+                        var was = c + new Vector2(0, end * r);
+                        for (var n = 1; n <= 9; n++)
+                        {
+                            var (s, x) = MathF.SinCos(n / 9f * reach);
+                            var at = c + new Vector2(side * s * r * 0.92f, end * x * r);
+                            var a = k * (1 - 0.55f * n / 9f);
+                            DL.AddLine(was, at, U(A(hot, 0.30f * a)), 10 * u);
+                            DL.AddLine(was, at, U(A(Vector4.Lerp(hot, new Vector4(1f, 0.85f, 0.5f, 1), 0.45f), 0.95f * a)), 3.4f * u);
+                            was = at;
+                        }
+                    }
+                }
+                return;
+            }
+            case Ail.Protect:
+            {
+                var k = K(1.2f);
+                if (k <= 0) return;
+                var size = r * 0.27f * (1 + 0.06f * t);
+                float wide = size * MathF.Sqrt(3), high = size * 1.5f;
+                for (var row = -4; row <= 4; row++)
+                    for (var col = -4; col <= 4; col++)
+                    {
+                        var at = new Vector2((col + (row & 1) * 0.5f) * wide, row * high);
+                        var far = at.Length() / r;
+                        if (far > 1.0f) continue;
+                        var a = k * Math.Clamp((t - (1 - far) * 0.2f) / 0.1f, 0, 1);
+                        for (var i = 0; i < 6; i++)
+                        {
+                            Vector2 p = Corner(i), q = Corner(i + 1);
+                            DL.AddTriangleFilled(c + at, p, q, U(new Vector4(0.34f, 0.58f, 0.92f, 0.34f * a)));
+                            DL.AddLine(p, q, U(new Vector4(0.98f, 0.72f, 0.20f, 0.9f * a)), 2.8f * u);
+                        }
+                        Vector2 Corner(int i) { var (s, x) = MathF.SinCos(MathF.PI / 6 + i * MathF.PI / 3); return c + at + new Vector2(x, s) * size * 0.98f; }
+                    }
+                Hoop(c, r * 1.12f, r * 1.12f, 0, new Vector4(0.62f, 0.88f, 1f, 1), 0.8f * k);
+                return;
+            }
+            case Ail.Regen:
+            {
+                var k = K(1.2f);
+                if (k <= 0) return;
+                var pink = new Vector4(1f, 0.72f, 0.90f, 1);
+                var foot = c.Y + tall * 0.5f;
+                for (var i = 0; i < 26; i++)
+                {
+                    var x = c.X + MathF.Sin(i * 2.4f) * r * 0.42f;
+                    var up = (t * (1.1f + i % 5 * 0.16f) + i * 0.13f) % 1;
+                    var len = tall * (0.30f + i % 4 * 0.10f);
+                    var y = foot - up * tall * 1.15f;
+                    var w = (2 + i % 3 * 2.2f) * u;
+                    uint none = U(A(pink, 0)), lit = U(A(Vector4.Lerp(pink, White, 0.4f), 0.60f * k * (1 - up * 0.6f)));
+                    DL.AddRectFilledMultiColor(new Vector2(x - w, y - len), new Vector2(x + w, y), none, none, lit, lit);
+                    DL.AddRectFilledMultiColor(new Vector2(x - w, y), new Vector2(x + w, y + len * 0.35f), lit, lit, none, none);
+                }
+                var ring = Math.Clamp((t - 0.35f) / 0.45f, 0, 1);
+                if (ring is > 0 and < 1) DL.AddCircle(c + new Vector2(0, tall * 0.08f), r * (0.35f + 0.55f * ring), U(A(pink, 0.8f * (1 - ring))), 56, (1 - ring) * 9 * u + 1);
+                return;
+            }
+            case Ail.PowerBreak or Ail.MagicBreak or Ail.ArmorBreak or Ail.MentalBreak:
+            {
+                if (t > 0.75f) return;
+                var x = t / 0.75f;
+                var fade = MathF.Pow(1 - x, 1.4f);
+                var col = what switch { Ail.PowerBreak => new Vector4(1f, 0.48f, 0.18f, 1), Ail.MagicBreak => new Vector4(0.70f, 0.38f, 1f, 1), Ail.MentalBreak => new Vector4(0.36f, 0.95f, 0.86f, 1), _ => new Vector4(0.36f, 0.62f, 1f, 1) };
+                var grown = r * (0.45f + 0.75f * MathF.Pow(x, 0.45f));
+                for (var i = 5; i > 0; i--) DL.AddCircleFilled(c, grown * 0.2f * i, U(A(Vector4.Lerp(col, White, 0.55f), 0.13f * fade)), 48);
+                DL.AddCircle(c, grown, U(A(col, 0.45f * fade)), 64, r * 0.16f);
+                DL.AddCircle(c, grown, U(A(Vector4.Lerp(col, White, 0.6f), 0.9f * fade)), 64, r * 0.035f);
+                for (var i = 0; i < 14; i++)
+                {
+                    var (s, k) = MathF.SinCos(i * 0.4488f + i % 3 * 0.2f);
+                    var d = new Vector2(k, s);
+                    DL.AddLine(c + d * grown * 0.75f, c + d * grown * (1.05f + i % 3 * 0.12f), U(A(Vector4.Lerp(col, White, 0.5f), 0.8f * fade)), 2.6f * u);
+                }
+                return;
+            }
+            case Ail.Provoke:
+            {
+                // steam off the top of the head
+                var from = c - new Vector2(0, tall * 0.46f);
+                for (var i = 0; i < 16; i++)
+                {
+                    var age = t - i * 0.075f;
+                    if (age is <= 0 or >= 1.0f) continue;
+                    var at = from + new Vector2(MathF.Sin(i * 2.7f) * r * (0.10f + 0.30f * age), -age * r * 0.85f);
+                    for (var n = 3; n > 0; n--) DL.AddCircleFilled(at, r * (0.05f + 0.16f * age) * n / 2.4f, U(new Vector4(0.96f, 0.96f, 0.98f, 0.17f * MathF.Sin(age * MathF.PI))), 18);
+                }
+                return;
+            }
+        }
+    }
+
+    /// <summary>A glowing ring, round or lying down.</summary>
+    private static void Hoop(Vector2 c, float wide, float high, float lean, Vector4 col, float a)
+    {
+        var (s, k) = MathF.SinCos(lean);
+        Vector2 At(int i) { var (y, x) = MathF.SinCos(i * MathF.Tau / 56); return c + new Vector2(x * wide * k - y * high * s, x * wide * s + y * high * k); }
+        for (var i = 0; i < 56; i++)
+        {
+            Vector2 p = At(i), q = At(i + 1);
+            DL.AddLine(p, q, U(A(col, 0.28f * a)), 9 * u);
+            DL.AddLine(p, q, U(A(Vector4.Lerp(col, White, 0.45f), 0.9f * a)), 2.6f * u);
+        }
+    }
+
+    /// <summary>
+    /// What was protecting them, seen as the blow meets it, as in FFX: Protect is blue hexagons over the body, Shell a bubble of
+    /// gold rings, a barrier a pale sphere.
+    /// </summary>
+    public static void Warded(Vector2 c, float tall, Ail by, float t)
+    {
+        const float life = 0.7f;
+        if (t >= life) return;
+        var fade = MathF.Pow(1 - t / life, 1.3f);
+        var r = tall * 0.56f;
+        if (by == Ail.Protect)
+        {
+            var s = r * 0.235f;
+            float wide = s * MathF.Sqrt(3), high = s * 1.5f;
+            for (var row = -5; row <= 5; row++)
+                for (var col = -5; col <= 5; col++)
+                {
+                    var at = new Vector2((col + (row & 1) * 0.5f) * wide, row * high);
+                    var far = MathF.Sqrt(at.X * at.X * 1.9f + at.Y * at.Y) / r;
+                    if (far > 1.02f) continue;
+                    // it spreads from the middle, a little unevenly
+                    var lit = Math.Clamp((t - far * 0.10f) / 0.05f, 0, 1) * (0.75f + 0.25f * MathF.Sin(row * 2.3f + col * 4.1f + t * 9));
+                    var a = fade * lit * (1.05f - far * 0.45f);
+                    Hex(c + at, s * 0.95f, 0.62f * a, true);
+                    Hex(c + at, s * 0.95f, 0.95f * a, false);
+                }
+            return;
+        }
+        var gold = by == Ail.Shell;
+        var tone = gold ? new Vector4(1f, 0.74f, 0.20f, 1) : new Vector4(0.72f, 0.92f, 1f, 1);
+        var grow = 0.82f + 0.18f * Math.Min(1, t / 0.12f);
+        for (var i = 6; i >= 1; i--) DL.AddCircleFilled(c, r * grow * 0.15f * i, U(A(Vector4.Lerp(tone, White, 0.25f), (gold ? 0.10f : 0.06f) * fade)), 48);
+        for (var i = 0; i < (gold ? 3 : 1); i++)
+        {
+            var at = r * grow * (0.94f - i * 0.10f);
+            DL.AddCircle(c, at, U(A(tone, (0.30f - i * 0.05f) * fade)), 64, r * 0.085f);
+            DL.AddCircle(c, at, U(A(Vector4.Lerp(tone, White, 0.55f), (0.85f - i * 0.22f) * fade)), 64, r * 0.028f);
+        }
+        DL.AddCircle(c, r * grow * 1.10f, U(A(Vector4.Lerp(tone, White, 0.6f), 0.35f * fade)), 64, 2 * u);
+
+        void Hex(Vector2 at, float size, float a, bool full)
+        {
+            for (var i = 0; i < 6; i++)
+            {
+                Vector2 p = Corner(i), q = Corner(i + 1);
+                if (full) DL.AddTriangleFilled(at, p, q, U(new Vector4(0.10f, 0.52f, 1f, a)));
+                else DL.AddLine(p, q, U(new Vector4(0.55f, 0.88f, 1f, a)), 2.2f * u);
+            }
+            Vector2 Corner(int i) { var (y, x) = MathF.SinCos(MathF.PI / 6 + i * MathF.PI / 3); return at + new Vector2(x, y) * size; }
+        }
     }
 
     /// <summary>

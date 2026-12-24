@@ -15,9 +15,8 @@ public static class JobMoves
     private static (uint Job, int Level) from;
     private static List<JobMove> list = [];
 
-    // jobs whose spells are white magic, and bringing someone back isn't a heal
+    // jobs whose spells are white magic
     private static readonly HashSet<uint> Healers = [6, 24, 28, 33, 40];
-    private static readonly HashSet<uint> Raises = [125, 173, 3603, 7523, 24287, 18317];
 
     public static List<JobMove> Mine()
     {
@@ -34,7 +33,7 @@ public static class JobMoves
             {
                 if (!a.IsPlayerAction || a.IsPvP || a.ClassJobLevel == 0 || a.ClassJobLevel > key.Item2 || a.AnimationEnd.RowId is 0 or > 60000) continue;
                 if (a.ClassJob.RowId != key.Item1 && a.ClassJob.RowId != parent && !(a.IsRoleAction && Shares(a, me.ClassJob.Value.Abbreviation.ExtractText()))) continue;
-                if (a.ActionCategory.RowId is not (2 or 3 or 4) || Raises.Contains(a.RowId) || !Learned(a.UnlockLink.RowId)) continue;
+                if (a.ActionCategory.RowId is not (2 or 3 or 4) || !Learned(a.UnlockLink.RowId)) continue;
                 var name = a.Name.ExtractText();
                 if (name == "" || list.Any(x => x.Name == name)) continue;
                 list.Add(Read(a.RowId, name, a.ActionCategory.RowId, a.ClassJobLevel, a.CanTargetHostile, a.CanTargetSelf, a.CanTargetParty, a.Range, a.EffectRange, a.Recast100ms, Healers.Contains(key.Item1), says.TryGetRow(a.RowId, out var w) ? w.Description.ExtractText() : "", Wide(a)));
@@ -84,10 +83,24 @@ public static class JobMoves
         var cost = kind == MoveKind.Skill && level <= 1 ? 0 : category switch { 3 => weight == 2 ? 8 : 3, 2 => weight == 2 ? 10 : 5, _ => weight != 1 ? 8 : 5 };
         if (evades) cost = 3;
         // the kind ones have to say they're for the party: some only mark out the ground you stand on
-        var all = Whole.Contains(id) || wide && (strikes || says.Contains("party", StringComparison.OrdinalIgnoreCase))
+        var all = Arts.For(id) is { } listed ? listed.All : Whole.Contains(id) || wide && (strikes || says.Contains("party", StringComparison.OrdinalIgnoreCase))
             // songs, faeries and summons aren't marked as reaching everyone, but say they do
             || !Alone.Contains(id) && (strikes ? AllFoes : AllFriends).IsMatch(says.ToLowerInvariant());
         if (all && cost > 0) cost += strikes ? 2 : 4;
+        var off = !known;           // it used to be left out until you ticked it
+        // what's written down for it comes first; the description is for anything newer than that
+        if (Arts.For(id) is { } fx)
+        {
+            strikes = fx.Kind == 'a';
+            heals = fx.Kind is 'h' or 'r';
+            evades = fx.Has("rfx");
+            boosts = evades || fx.Kind == 's' && fx.Parts.Any(p => p.Code is "hst" or "chr" or "foc" or "lck" or "aim" or "bsk" or "odg" or "mpr");
+            if (!strikes) weight = fx.Kind switch { 'h' => recast >= 300 ? 2 : 1, 's' => 0, _ => 1 };
+            if (fx.Kind != 'a' && category == 2) kind = fx.Kind == 'e' ? MoveKind.Black : MoveKind.White;
+            cost = fx.Kind switch { 'a' or 'h' => cost, 'r' => 12, 'e' => 5, _ => evades || fx.Has("odg") ? 3 : fx.Has("stn") || fx.Has("mpr") || fx.Has("grd") || fx.Has("shk") ? 0 : all ? 9 : 5 };
+            return new JobMove(id, name, kind, level, cost, true, new MoveSetup { Heals = heals, Shields = evades || fx.Kind == 's' && !boosts, Boosts = boosts, Weight = weight, FromAfar = range > 5 || !strikes || category == 2 || Sent.Contains(id), Use = true, Ver = 4 },
+                evades || fx.Kind is 's' or 'h' && !party && !all, all, off || does != Does(says));
+        }
         return new JobMove(id, name, kind, level, cost, known, new MoveSetup
         {
             Heals = heals,
@@ -95,9 +108,9 @@ public static class JobMoves
             Boosts = boosts,
             Weight = weight,
             FromAfar = range > 5 || !strikes || category == 2 || Sent.Contains(id),
-            Use = known,
-            Ver = 3,
-        }, evades || !strikes && !party && !all, all, does != Does(says));
+            Use = true,
+            Ver = 4,
+        }, evades || !strikes && !party && !all, all, off || does != Does(says));
     }
 
     private static readonly (char What, System.Text.RegularExpressions.Regex Says)[] Words =

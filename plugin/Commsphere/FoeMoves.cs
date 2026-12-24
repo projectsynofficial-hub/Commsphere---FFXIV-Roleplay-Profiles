@@ -7,8 +7,9 @@ namespace Commsphere;
 
 /// <summary>
 /// What monsters and NPCs can really do. The game never says which creature has which move, so it comes from three places, the
-/// surest first: what this one's been seen using near you, what's known about it (Data/foes.txt), and what others of its kind
-/// do. People go by the weapon they're holding. With none of those, it only has its attack.
+/// surest first: what this one's been seen using near you, what's known about it (Data/foes.txt), and what others that look just
+/// like it do. The rest of its kind come last, and only for what isn't down to being a different sort: the sprites are all one
+/// body, but a water sprite has no business casting Thunder. People go by the weapon they're holding. With none of those, it only has its attack.
 /// </summary>
 public static unsafe class FoeMoves
 {
@@ -16,6 +17,39 @@ public static unsafe class FoeMoves
     private static readonly Dictionary<uint, uint[]> known = [];           // by BNpcBase
     private static readonly Dictionary<(int Type, int Model), uint[]> kin = [];
     private static readonly HashSet<(int Type, int Model)> flies = [];
+    private static readonly Dictionary<int, uint[]> looks = [];            // by ModelChara: one colour of a kind
+    private static readonly Dictionary<int, byte> elements = [];           // the looks that have an element of their own
+
+    private static readonly (byte Element, System.Text.RegularExpressions.Regex Says)[] Words =
+    [
+        (1, new(@"\b(fire|flame|burn|wildfire|kindl|magma|lava|ember|blaz|pyr|cinder|scorch|infern|molten)")), (2, new(@"\b(ice\b|iceb|icec|icy|frost|glaci|snow|froz|freez|rime|hail|blizzard|cold|chill)")),
+        (3, new(@"\b(wind|storm|gale|aero|zephyr|tornado|gust|whirl)")), (4, new(@"\b(earth|stone|rock|sand|mud|clay|soil|terra|quake|boulder)")),
+        (5, new(@"\b(lightning|thunder|volt|levin|electr|spark|bolt|shock)")), (6, new(@"\b(water|seawater|aqua|tide|tidal|wave|sea\b|rain|bog|marsh|river|brin|flood|geyser)")),
+    ];
+
+    /// <summary>The element a name speaks of, 1 fire to 6 water as the game counts them; 0 for none.</summary>
+    public static byte ElementOf(string name) => Words.FirstOrDefault(w => w.Says.IsMatch(name.ToLowerInvariant())).Element;
+
+    // the plain spell of each, for a sprite or an elemental that nothing else is known about
+    private static readonly uint[] Spells = [0, 966, 967, 969, 970, 968, 971];
+
+    /// <summary>Whether something another sort of its kind does could be its own: anything with no element, or its own one.</summary>
+    public static bool Fits(byte aspect, string action, byte mine)
+    {
+        if (aspect is >= 1 and <= 6) return aspect == mine;
+        return mine == 0 || ElementOf(action) is var says && (says == 0 || says == mine);
+    }
+
+    private static bool Fits(uint action, byte mine) =>
+        Plugin.Dm.GetExcelSheet<ActionRow>(Dalamud.Game.ClientLanguage.English).TryGetRow(action, out var a) && Fits(a.Aspect, a.Name.ExtractText(), mine);
+
+    /// <summary>Its movement is made for another body altogether, so it isn't this one's.</summary>
+    private static bool Foreign(uint action, int type, int model)
+    {
+        if (!Plugin.Dm.GetExcelSheet<ActionRow>().TryGetRow(action, out var a) || !Plugin.Dm.GetExcelSheet<Lumina.Excel.Sheets.ActionTimeline>().TryGetRow((uint)a.AnimationEnd.RowId, out var t)) return false;
+        var m = System.Text.RegularExpressions.Regex.Match(t.Key.ExtractText(), @"^mon_sp/([md])(\d+)/");
+        return m.Success && (m.Groups[1].Value == "m" ? 3 : 2, int.Parse(m.Groups[2].Value)) != (type, model);
+    }
     private static bool loaded;
 
     /// <summary>A kind that's never on its feet: sprites, bombs, bats and the like.</summary>
@@ -44,12 +78,23 @@ public static unsafe class FoeMoves
             }
             if (name != 0 && seen.TryGetValue(name, out var had)) Add(had.Keys, "what it's been seen doing");
             var npc = o.ObjectKind == Dalamud.Game.ClientState.Objects.Enums.ObjectKind.BattleNpc;
-            if (npc && known.TryGetValue(kindId, out var own)) Add(own, "what's known about it");
+            var lookId = body->ModelContainer.ModelCharaId;
+            var hasModel = Plugin.Dm.GetExcelSheet<Lumina.Excel.Sheets.ModelChara>().TryGetRow((uint)Math.Max(0, lookId), out var model);
+            var called = Plugin.Dm.GetExcelSheet<Lumina.Excel.Sheets.BNpcName>(Dalamud.Game.ClientLanguage.English).TryGetRow(name, out var row) ? row.Singular.ExtractText() : "";
+            var element = ElementOf(called) is > 0 and var said ? said : elements.GetValueOrDefault(lookId);
+            if (npc && known.TryGetValue(kindId, out var own)) Add(own.Where(id => !hasModel || !Foreign(id, model.Type, model.Model)), "what's known about it");
+            if (npc && list.Count < 3 && looks.TryGetValue(lookId, out var same)) Add(same.Where(id => element == 0 || Fits(id, element)), "others that look like it");
             if (list.Count < 3)
             {
-                if (Plugin.Dm.GetExcelSheet<Lumina.Excel.Sheets.ModelChara>().TryGetRow((uint)Math.Max(0, body->ModelContainer.ModelCharaId), out var model) && kin.TryGetValue((model.Type, model.Model), out var like)) Add(like, "its kind");
+                if (hasModel && kin.TryGetValue((model.Type, model.Model), out var like)) 
+                {
+                    // a kind that only ever has the one element, like bombs, has it whatever they're called
+                    var mine = element != 0 ? element : like.Select(id => Plugin.Dm.GetExcelSheet<ActionRow>().TryGetRow(id, out var a) ? a.Aspect : (byte)0).Where(x => x is >= 1 and <= 6).Distinct().ToList() is [var only] ? only : (byte)0;
+                    Add(like.Where(id => Fits(id, mine)), "its kind");
+                }
                 else if (list.Count == 1) Add(Armed(body), "its weapon");
             }
+            if (npc && list.Count == 1 && element != 0 && System.Text.RegularExpressions.Regex.IsMatch(called.ToLowerInvariant(), @"\b(sprite|elemental)\b")) Add([Spells[element]], "its element");
             // the biggest is kept for when its gauge is full
             if (list.Count >= 4 && list.Where(m => !m.Friendly && m.Kind != MoveKind.Attack).OrderByDescending(m => m.Weight).ThenByDescending(m => m.Area).FirstOrDefault() is { } grand)
             {
@@ -115,9 +160,11 @@ public static unsafe class FoeMoves
         {
             // 4813:1,2,3 is a creature, m25:1,2,3 all of a kind and d1015:1,2,3 the same for the ones that wear things
             if (line.StartsWith("fly:")) { foreach (var x in line[4..].Split(',')) flies.Add((x[0] == 'm' ? 3 : 2, int.Parse(x[1..]))); continue; }
+            if (line.StartsWith("el:")) { foreach (var x in line[3..].Split(',')) if (x.IndexOf('=') is > 0 and var eq) elements[int.Parse(x[..eq])] = byte.Parse(x[(eq + 1)..]); continue; }
             if (line.Length == 0 || line[0] == '#' || line.IndexOf(':') is not (> 0 and var at)) continue;
             var ids = line[(at + 1)..].Split(',').Select(uint.Parse).ToArray();
             if (char.IsDigit(line[0])) known[uint.Parse(line[..at])] = ids;
+            else if (line[0] == 'v') looks[int.Parse(line[1..at])] = ids;
             else kin[(line[0] == 'm' ? 3 : 2, int.Parse(line[1..at]))] = ids;
         }
     }

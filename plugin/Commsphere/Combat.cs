@@ -99,6 +99,10 @@ public sealed record Move(string Name, MoveKind Kind)
     /// <summary>The menu it's kept under and the mark beside it. Only for show: what it does goes by its kind.</summary>
     public MoveKind Shown { get => shown ?? Kind; init => shown = value; }
     private readonly MoveKind? shown;
+    /// <summary>What the action behind it does, whatever it's been named or made to look like. Items and plain attacks have nothing.</summary>
+    public Fx? Fx => Kind is MoveKind.Item or MoveKind.Attack or MoveKind.Defend or MoveKind.Switch ? null : Arts.For(Base) ?? (Friendly ? null : Arts.Named(Base));
+    /// <summary>It only leaves something on an enemy, without hurting them.</summary>
+    public bool Afflicts => Fx is { Kind: 'e' };
     /// <summary>Harder to hit until their next turn. It goes between players as both of the others at once, which nothing else is.</summary>
     public bool Evades => Shields && Boosts;
     /// <summary>For your own side: healing, protecting, powering up.</summary>
@@ -132,9 +136,22 @@ public sealed record Move(string Name, MoveKind Kind)
         {
             var soon = Rank < 3 ? " Your next turn comes sooner." : Rank > 3 ? " Your next turn comes later." : "";
             var size = Weight switch { 0 => "light", 2 => "heavy", _ => "medium" };
+            if (Fx is { } fx)
+            {
+                var who = Area ? Friendly ? "all allies" : "all enemies" : Friendly ? SelfOnly ? "you" : "an ally" : "an enemy";
+                var also = Arts.Say(fx);
+                var od = Kind == MoveKind.Overdrive ? "Overdrive. " : "";
+                var does = Evades ? "Reflex: much harder to hit until your next turn. Spells still land."
+                    : Wakes > 0 ? $"Revives an ally with {Wakes}% of their HP."
+                    : Heals ? $"Restores {(Kind == MoveKind.Overdrive ? "a great deal of" : Weight switch { 0 => "a little", 2 => "a lot of", _ => "some" })} HP to {who}." + (also != "" ? $" {Up(also)}." : "")
+                    : Friendly || Afflicts ? $"{Up(also)}{(SelfOnly || fx.Has("grd") || fx.Has("avl") ? "" : ", on " + who)}."
+                    : $"{(Kind == MoveKind.Overdrive ? "Very heavy" : Up(size))} damage to {who}." + (also != "" ? $" {Up(also)}." : "") + (Spell || Kind == MoveKind.Overdrive ? " It can't be dodged." : "");
+                return od + does + soon;
+                static string Up(string s) => s == "" ? s : char.ToUpperInvariant(s[0]) + s[1..];
+            }
             if (Area)
             {
-                var all = Evades ? "All allies dodge far better until their next turns." : Shields ? "Halves damage to all allies until their next turns." : Boosts ? "All allies' next attacks hit half as hard again."
+                var all = Evades ? "All allies dodge far better until their next turns." : Shields ? "Protect and Shell on all allies." : Boosts ? "Cheer on all allies."
                     : Heals ? $"Restores {(Kind == MoveKind.Overdrive ? "a lot of" : Weight == 2 ? "some" : "a little")} HP to all allies."
                     : Kind == MoveKind.Overdrive ? "Heavy damage to all enemies. It can't be dodged." : $"{(Weight switch { 0 => "Slight", 2 => "Medium", _ => "Light" })} damage to all enemies.{(Spell ? " It can't be dodged." : "")}";
                 return (Kind == MoveKind.Overdrive ? "Overdrive. " : "") + all + soon;
@@ -143,18 +160,18 @@ public sealed record Move(string Name, MoveKind Kind)
             {
                 MoveKind.Attack => "Medium damage to an enemy.",
                 MoveKind.Switch => "Swap places with someone who's waiting. They take your turn.",
-                MoveKind.Defend => "Halves damage to you until your next turn." + soon,
+                MoveKind.Defend => "Halves physical damage to you until your next turn." + soon,
                 MoveKind.Overdrive when Evades => $"Overdrive. Makes {(SelfOnly ? "you" : "an ally")} much harder to hit until {(SelfOnly ? "your" : "their")} next turn. Spells still land.",
-                MoveKind.Overdrive when Shields => $"Overdrive. Halves damage to {(SelfOnly ? "you" : "an ally")} until {(SelfOnly ? "your" : "their")} next turn.",
-                MoveKind.Overdrive when Boosts => $"Overdrive. {(SelfOnly ? "Your" : "An ally's")} next attack hits half as hard again.",
+                MoveKind.Overdrive when Shields => $"Overdrive. Protect and Shell on {(SelfOnly ? "you" : "an ally")}.",
+                MoveKind.Overdrive when Boosts => $"Overdrive. Cheer on {(SelfOnly ? "you" : "an ally")}.",
                 MoveKind.Overdrive when Heals => $"Overdrive. Restores a great deal of HP to {(SelfOnly ? "you" : "an ally")}.",
                 MoveKind.Overdrive => "Overdrive. Very heavy damage to an enemy. It can't be dodged." + soon,
                 MoveKind.Item when Hurts > 0 => $"{Hurts} damage to an enemy." + soon,
                 MoveKind.Item when Wakes > 0 => $"Revives an ally with {Wakes}% of their HP." + soon,
                 MoveKind.Item => $"Restores {(Hp > 0 ? Hp + " HP" : "")}{(Hp > 0 && Mp > 0 ? " and " : "")}{(Mp > 0 ? Mp + " MP" : "")}." + soon,
                 _ when Evades => $"Makes {(SelfOnly ? "you" : "an ally")} much harder to hit until {(SelfOnly ? "your" : "their")} next turn. Spells still land." + soon,
-                _ when Shields => $"Halves damage to {(SelfOnly ? "you" : "an ally")} until {(SelfOnly ? "your" : "their")} next turn." + soon,
-                _ when Boosts => $"{(SelfOnly ? "Your" : "An ally's")} next attack hits half as hard again." + soon,
+                _ when Shields => $"Protect and Shell on {(SelfOnly ? "you" : "an ally")}." + soon,
+                _ when Boosts => $"Cheer on {(SelfOnly ? "you" : "an ally")}." + soon,
                 _ when Heals => $"Restores {(Weight switch { 0 => "a little", 2 => "a lot of", _ => "some" })} HP to {(SelfOnly ? "you" : "an ally")}." + soon,
                 _ => $"{char.ToUpperInvariant(size[0])}{size[1..]} damage to an enemy.{(Spell ? " It can't be dodged." : "")}" + soon,
             };
@@ -176,7 +193,7 @@ public sealed record Move(string Name, MoveKind Kind)
         return new(Named(j.Name, set), od ? MoveKind.Overdrive : j.Kind)
         {
             Cost = od ? 0 : j.Cost, Weight = j.Default.Weight, Heals = j.Default.Heals, Shields = j.Default.Shields, Boosts = j.Default.Boosts, SelfOnly = j.SelfOnly, Area = j.Area,
-            FromAfar = j.Default.FromAfar, Shown = Under(set, j.Kind), Hits = set.Hits, Action = set.Action != 0 ? set.Action : j.Id, Effects = set.Effects, Base = j.Id,
+            Wakes = Arts.For(j.Id) is { Kind: 'r' } ? 25 : 0, FromAfar = j.Default.FromAfar, Shown = Under(set, j.Kind), Hits = set.Hits, Action = set.Action != 0 ? set.Action : j.Id, Effects = set.Effects, Base = j.Id,
         };
     }
 }
@@ -221,22 +238,76 @@ public sealed class Fighter
     /// <summary>What Evasive adds to their roll: between equals about three swings in five miss outright.</summary>
     public const int Nimble = 12;
     /// <summary>Their turn's come round: what held until then is over.</summary>
-    public void Fresh() { Defending = false; Evasive = false; }
-    public bool Boosted;          // their next attack hits half as hard again
+    public void Fresh()
+    {
+        Defending = Evasive = Covers = false;
+        Covering = null;
+        Loud = 0;
+        On.Remove(Ail.Unhurt);
+        On.Remove(Ail.Holdfast);
+    }
+
+    public uint Job;              // their class, which decides how quick and how heavy they are
+    /// <summary>What's on them, and for how many more of their own turns.</summary>
+    public readonly SortedDictionary<Ail, int> On = [];
+    public bool Has(Ail s) => On.ContainsKey(s);
+    public Fighter? Provoker;     // who they can't help going for
+    public Fighter? Covering;     // who they're taking physical hits for
+    public bool Covers;           // that, for everyone on their side
+    public int Loud;              // how much they've drawn attention since their last turn: 1 healed, 2 made a point of it
+    public bool Spent;            // it cost them everything they had
+    private readonly Dictionary<Ail, int> worn = [];
+
+    private static bool Tires(Ail s) => s is Ail.Sleep or Ail.Threaten or Ail.Silence or Ail.Slow;
+
+    /// <summary>What a boss can't be given, as in FFX.</summary>
+    public bool Proof(string code) => Boss && code is ("slp" or "pet" or "die" or "doo" or "dem");
+
+    /// <summary>The chance of something taking, less each time it has: 90, 45, 23...</summary>
+    public int Odds(Part p) => Proof(p.Code) ? 0 : Arts.Of(p.Code) is { } s && Tires(s) ? p.Chance >> worn.GetValueOrDefault(s) : p.Chance;
+
+    public void Put(Ail s, int turns)
+    {
+        // stopped, nothing makes them quicker or slower; and being stopped or provoked takes over from what they were caught up in
+        if (Has(Ail.Threaten) && s is Ail.Haste or Ail.Slow) return;
+        if (s == Ail.Threaten) { foreach (var x in (Ail[])[Ail.Berserk, Ail.Provoke, Ail.Haste, Ail.Slow]) On.Remove(x); Provoker = null; }
+        if (s == Ail.Provoke) On.Remove(Ail.Berserk);
+        if (s == Ail.Haste) On.Remove(Ail.Slow);
+        if (s == Ail.Slow) On.Remove(Ail.Haste);
+        if (Tires(s)) worn[s] = Math.Min(5, worn.GetValueOrDefault(s) + 1);
+        On[s] = turns;
+    }
+
+    /// <summary>Down: nothing stays on them but a stance.</summary>
+    public void Fall()
+    {
+        var stance = Has(Ail.Stance);
+        On.Clear();
+        if (stance) On[Ail.Stance] = 99;
+        Provoker = Covering = null;
+        Covers = Defending = Evasive = Spent = false;
+        Loud = 0;
+    }
+
+    /// <summary>Asleep or stopped: their turn goes by.</summary>
+    public bool Helpless => Has(Ail.Sleep) || Has(Ail.Threaten);
     public float Clock;           // lower goes sooner
     public int Turns;
 
-    public int MaxHp => (int)MathF.Round((180 + 36 * Points[0]) * HpTimes);
+    public int MaxHp => (int)MathF.Round((180 + 36 * Points[0]) * HpTimes * Arts.Build(Job).Hp);
     public int MaxMp => 20 + 6 * Points[2];
     public bool Up => Hp > 0;
     public bool Low => Up && Hp * 4 <= MaxHp;
     /// <summary>One tick of waiting: 13 at agility 1 down to 8.5 at 10, so quick people come up sooner.</summary>
-    public float Tick => 13.5f - 0.5f * Points[4];
+    public float Tick => (13.5f - 0.5f * Points[4]) * Arts.Build(Job).Wait * (Has(Ail.Haste) ? 0.5f : Has(Ail.Slow) ? 2 : 1);
 
     public void Ready() { Hp = MaxHp; Mp = MaxMp; Clock = Tick * 3; }
 }
 
 public enum Outcome { Hit, Graze, Miss, Critical, Heal, Defend }
+
+/// <summary>Something that happened between turns: poison, a wound closing, a turn slept through.</summary>
+public sealed record Tick(Fighter Who, Ail What, int Amount, bool Down);
 
 /// <summary>One finished move.</summary>
 public sealed record Blow(int Number, Fighter By, Fighter To, Move Move, Outcome Outcome, int Amount, int RollA, int RollB, bool Overkill, bool Down, string Post, int Gain = 0)
@@ -250,7 +321,7 @@ public sealed record Blow(int Number, Fighter By, Fighter To, Move Move, Outcome
     public string Result => Outcome switch
     {
         Outcome.Miss => "Miss",
-        Outcome.Defend => Move.Evades ? "Evasive" : Move.Boosts ? "Powered up" : Move.Shields ? "Protected" : "Defending",
+        Outcome.Defend => Move.Kind == MoveKind.Defend ? "Defending" : Move.Evades ? "Reflex" : Move.Fx is { } fx ? fx.Has("grd") || fx.Has("sen") ? "Guarding" : Arts.Say(fx) is { Length: > 0 } s ? char.ToUpperInvariant(s[0]) + s[1..] : "Done" : Move.Boosts ? "Cheer" : "Protect, Shell",
         Outcome.Heal => Move.Wakes > 0 ? "Revived" : Amount > 0 && Gain > 0 ? $"{Amount} HP, {Gain} MP" : Gain > 0 ? $"{Gain} MP back" : $"Healed {Amount}",
         Outcome.Graze => $"Grazed, {Amount}",
         Outcome.Critical => $"Critical, {Amount}",
@@ -261,7 +332,7 @@ public sealed record Blow(int Number, Fighter By, Fighter To, Move Move, Outcome
 public sealed class Fight(Func<int, int>? roll = null)
 {
     /// <summary>Goes up whenever a change here would make the same battle come out differently. Only the same ones can play together.</summary>
-    public const int Rules = 4;
+    public const int Rules = 5;
 
     /// <summary>How many players a side has on the field at once, as in FFX. The others wait and are switched in.</summary>
     public const int Front = 3;
@@ -271,7 +342,8 @@ public sealed class Fight(Func<int, int>? roll = null)
     /// several of them, so a pack is about as long a fight as one on its own. A boss is a boss whoever it's with.
     /// </summary>
     public static float FoeHp(int players, int foes, bool boss) =>
-        (1 + 0.6f * (Math.Clamp(players, 1, Front) - 1)) * (boss || foes <= 1 ? 1 : Math.Max(0.28f, 1.4f / foes));
+        (1 + 0.6f * (Math.Clamp(players, 1, Front) - 1)) * (boss || foes <= 1 ? 1 : Math.Max(0.28f, 1.4f / foes))
+        * (players < 2 ? 1 : boss ? 1.7f : 1.35f);      // a party that heals, guards and breaks between them gets far more out of each turn
 
     private readonly Func<int, int> roll = roll ?? (n => Random.Shared.Next(1, n + 1));   // 1 to n
     public readonly List<Fighter> All = [];
@@ -296,8 +368,56 @@ public sealed class Fight(Func<int, int>? roll = null)
         foreach (var f in All) f.Ready();
         if (Shared) foreach (var side in new[] { true, false }) foreach (var f in All.Where(f => f.Ours == side && f.Player).Skip(Front)) f.Benched = true;
         foreach (var side in new[] { true, false }) { var n = 0; foreach (var f in Side(side)) f.Place = n++; }
-        Now = Pick(All, last, row);
-        if (Now != null) Now.Fresh();
+        Up();
+    }
+
+    /// <summary>What happened between the last move and this turn.</summary>
+    public readonly List<Tick> Ticks = [];
+
+    /// <summary>Whoever's next. Anyone who can't do anything has their turn go by.</summary>
+    private void Up()
+    {
+        for (var i = 0; i < 60; i++)
+        {
+            Now = Over ? null : Pick(All, last, row);
+            if (Now is not { } f) return;
+            f.Fresh();                       // what held until their turn is over
+            if (!f.Helpless) return;
+            Ticks.Add(new Tick(f, f.Has(Ail.Sleep) ? Ail.Sleep : Ail.Threaten, 0, false));
+            f.Clock += f.Tick * 3;
+            row = f == last ? row + 1 : 1;
+            last = f;
+            Wear(f);
+        }
+    }
+
+    /// <summary>The end of somebody's turn: poison bites, regen closes, a count comes down, and what's run out goes.</summary>
+    private void Wear(Fighter f)
+    {
+        if (f.Up && f.Has(Ail.Poison)) Hurt(f, Ail.Poison, Math.Max(1, f.MaxHp / (f.Boss ? 25 : 12)));
+        if (f.Up && f.Has(Ail.Regen) && f.Hp < f.MaxHp)
+        {
+            var n = Math.Min(f.MaxHp - f.Hp, Math.Max(1, f.MaxHp / 12));
+            f.Hp += n;
+            Ticks.Add(new Tick(f, Ail.Regen, n, false));
+        }
+        foreach (var s in f.On.Keys.ToList())
+        {
+            if (s is Ail.Nul or Ail.AutoLife or Ail.Stance or Ail.Unhurt or Ail.Holdfast) continue;      // these end some other way
+            if (--f.On[s] > 0) continue;
+            f.On.Remove(s);
+            if (s == Ail.Provoke) f.Provoker = null;
+            if (s == Ail.Doom) { Hurt(f, Ail.Doom, f.Hp); if (!f.Up) return; }
+        }
+    }
+
+    private void Hurt(Fighter f, Ail by, int n)
+    {
+        f.Hp = Math.Max(0, f.Hp - n);
+        var down = f.Hp == 0;
+        if (down && f.On.Remove(Ail.AutoLife)) { f.Hp = Math.Max(1, f.MaxHp / 4); down = false; }
+        if (down) { f.Fall(); f.Overdrive = 0; }
+        Ticks.Add(new Tick(f, by, n, down));
     }
 
     /// <summary>
@@ -343,9 +463,15 @@ public sealed class Fight(Func<int, int>? roll = null)
 
     /// <summary>Who it can be used on: the other side, or for anything kind, your own with yourself first.</summary>
     public IEnumerable<Fighter> Targets(Fighter by, Move m) =>
-        m.Kind == MoveKind.Switch ? Bench(by.Ours) : m.Kind == MoveKind.Defend || m.SelfOnly && m.Friendly ? [by] : m.Wakes > 0 ? Field.Where(f => !f.Gone && !f.Up && f.Ours == by.Ours) : Field.Where(f => f.Up && f.Ours == (m.Friendly ? by.Ours : !by.Ours)).OrderByDescending(f => f == by);
+        m.Kind == MoveKind.Switch ? Bench(by.Ours) : m.Kind == MoveKind.Defend || m.SelfOnly && m.Friendly ? [by] : !m.Friendly && !m.Area && m.Kind != MoveKind.Item && by.Has(Ail.Provoke) && by.Provoker is { Up: true, Benched: false } him ? [him] : m.Wakes > 0 ? Field.Where(f => !f.Gone && !f.Up && f.Ours == by.Ours) : Field.Where(f => f.Up && f.Ours == (m.Friendly ? by.Ours : !by.Ours)).OrderByDescending(f => f == by);
 
-    public bool Can(Fighter f, Move m) => m.Kind == MoveKind.Switch ? Bench(f.Ours).Any() : m.Kind == MoveKind.Item ? f.Bag.GetValueOrDefault(m.Name) > 0 && Targets(f, m).Any() : m.Kind == MoveKind.Overdrive ? f.Overdrive >= 1 : f.Mp >= m.Cost;
+    /// <summary>Somebody who'll take a physical hit meant for them: Guard and Sentinel, as in FFX. Spells and blows for everyone go past.</summary>
+    private Fighter Shielded(Move m, Fighter to) => m.Friendly || m.Afflicts || m.Area || m.Spell || m.Kind == MoveKind.Item ? to
+        : Field.FirstOrDefault(f => f.Up && f != to && f.Ours == to.Ours && !f.Helpless && f.Covering == to) ?? Field.FirstOrDefault(f => f.Up && f != to && f.Ours == to.Ours && !f.Helpless && f.Covers && !to.Covers) ?? to;
+
+    public bool Can(Fighter f, Move m) => !(f.Has(Ail.Silence) && m.Spell) && !(f.Has(Ail.Berserk) && m.Kind != MoveKind.Attack) && Able(f, m);
+
+    private bool Able(Fighter f, Move m) => m.Kind == MoveKind.Switch ? Bench(f.Ours).Any() : m.Kind == MoveKind.Item ? f.Bag.GetValueOrDefault(m.Name) > 0 && Targets(f, m).Any() : m.Kind == MoveKind.Overdrive ? f.Overdrive >= 1 : f.Mp >= m.Cost && (m.Wakes == 0 || Targets(f, m).Any());
 
     /// <summary>
     /// Rolls the move and pays for it; nothing lands until <see cref="Land"/>, so the numbers change as the blow connects.
@@ -357,6 +483,8 @@ public sealed class Fight(Func<int, int>? roll = null)
         var by = Now ?? throw new InvalidOperationException("nobody's turn");
         by.Mp = Math.Max(0, by.Mp - m.Cost);        // once, however many it's for
         if (m.Kind == MoveKind.Overdrive) by.Overdrive = 0;
+        Ticks.Clear();
+        to = Shielded(m, to);
         var others = m.Area ? Targets(by, m).Where(f => f != to).ToList() : [];
         var first = One(by, m, to, post);
         return others.Count == 0 ? first : first with { Also = others.Select(f => One(by, m, f, "") with { Part = true }).ToList() };
@@ -372,26 +500,55 @@ public sealed class Fight(Func<int, int>? roll = null)
             var back = m.Wakes > 0 ? Math.Max(1, to.MaxHp * m.Wakes / 100) : Math.Min(m.Hp, to.MaxHp - to.Hp);
             return new Blow(n, by, to, m, Outcome.Heal, back, 0, 0, false, false, post, Math.Min(m.Mp, to.MaxMp - to.Mp));
         }
+        if (m.Wakes > 0) return new Blow(n, by, to, m, Outcome.Heal, Math.Max(1, to.MaxHp * m.Wakes / 100), 0, 0, false, false, post);
+        if (m.Afflicts)
+        {
+            int x = roll(20), y = roll(20);
+            var took = m.Fx!.Parts.Select((p, i) => (p, Lands: Lands(p, i, to, x, y))).Where(t => t.Lands).Select(t => t.p.Code).ToList();
+            if (took.Count == 0) return new Blow(n, by, to, m, Outcome.Miss, 0, x, y, false, false, post);
+            // these don't leave anything behind: it's over
+            if (took.Contains("pet") || took.Contains("die")) return new Blow(n, by, to, m, Outcome.Hit, to.Hp, x, y, false, !to.Has(Ail.AutoLife), post);
+            return new Blow(n, by, to, m, Outcome.Defend, 0, x, y, false, false, post);
+        }
         if (m.Shields || m.Boosts) return new Blow(n, by, to, m, Outcome.Defend, 0, 0, 0, false, false, post);
         if (m.Kind == MoveKind.Defend) return new Blow(n, by, by, m, Outcome.Defend, 0, 0, 0, false, false, post);
 
-        var might = by.Points[m.Spell || m.Heals ? 2 : 1];
-        double power = m.Power * (1 + 0.1 * (might - 5)) * (0.9 + roll(21) * 0.01 - 0.01);
+        var magic = m.Spell || m.Heals;
+        var might = by.Points[magic ? 2 : 1];
+        double power = m.Power * (1 + 0.1 * (might - 5)) * (0.9 + roll(21) * 0.01 - 0.01) * Arts.Build(by.Job).Hit;
+        if (by.Has(Ail.Cheer)) power *= 1.2;
+        if (by.Has(Ail.Focus) && magic) power *= 1.3;
+        if (by.Has(magic ? Ail.MagicBreak : Ail.PowerBreak) && !m.Heals) power *= 0.7;
         if (m.Heals) return new Blow(n, by, to, m, Outcome.Heal, Math.Min(to.MaxHp - to.Hp, (int)Math.Round(power)), 0, 0, false, false, post);
 
         int a = roll(20), b = roll(20);
         var sure = m.Spell || m.Kind == MoveKind.Overdrive;
-        var margin = a + by.Points[5] + 6 - (b + to.Points[5] + (to.Evasive ? Fighter.Nimble : 0));
-        var how = a == 20 ? Outcome.Critical : sure || margin >= 0 ? Outcome.Hit : margin >= -3 ? Outcome.Graze : Outcome.Miss;
+        var margin = a + by.Points[5] + 6 - (b + to.Points[5] + (to.Evasive ? Fighter.Nimble : 0)) + (by.Has(Ail.Aim) ? 5 : 0);
+        // a share of what they have left, whoever throws it
+        if (m.Fx?.Parts.FirstOrDefault(p => p.Code == "dem") is { } share && !to.Proof("dem"))
+        {
+            if (!Lands(share, 0, to, a, b)) return new Blow(n, by, to, m, Outcome.Miss, 0, a, b, false, false, post);
+            return new Blow(n, by, to, m, Outcome.Hit, to.Has(Ail.Unhurt) ? 0 : Math.Max(1, to.Hp * share.Turns / 100 - (to.Has(Ail.Nul) ? to.MaxHp / 4 : 0)), a, b, false, false, post);
+        }
+        // asleep, there's no dodging; in the dark, one swing in ten finds them
+        if (to.Has(Ail.Sleep)) sure = true;
+        if (by.Has(Ail.Darkness) && !m.Spell && m.Kind != MoveKind.Overdrive) { sure = false; margin = a >= 19 ? 0 : -9; }
+        var how = a >= (by.Has(Ail.Luck) ? 16 : 20) && margin > -9 ? Outcome.Critical : sure || margin >= 0 ? Outcome.Hit : margin >= -3 ? Outcome.Graze : Outcome.Miss;
         if (how == Outcome.Miss) return new Blow(n, by, to, m, how, 0, a, b, false, false, post);
         power *= 1 - 0.05 * (to.Points[3] - 5);
-        if (by.Boosted) power *= 1.5;
+        if (by.Has(Ail.Berserk)) power *= 1.5;
+        if (to.Has(Ail.Sleep)) power *= 1.5;
+        if (to.Has(m.Spell ? Ail.MentalBreak : Ail.ArmorBreak)) power *= 1.3;
+        if (to.Has(m.Spell ? Ail.Shell : Ail.Protect)) power *= 0.5;
         if (how == Outcome.Critical) power *= 2;
         if (how == Outcome.Graze) power *= 0.5;
-        if (to.Defending) power *= 0.5;
+        if ((to.Defending || to.Covers) && !m.Spell) power *= 0.5;      // only what's physical, as in FFX
         var dmg = Math.Max(1, (int)Math.Round(power));
+        if (to.Has(Ail.Nul)) dmg = Math.Max(0, dmg - to.MaxHp / 4);
+        if (to.Has(Ail.Unhurt)) dmg = 0;
+        if (to.Has(Ail.Holdfast)) dmg = Math.Min(dmg, to.Hp - 1);
         // Overkill: the last blow takes at least a quarter of their full HP more than they had left
-        return new Blow(n, by, to, m, how, dmg, a, b, dmg - to.Hp >= to.MaxHp / 4, dmg >= to.Hp, post);
+        return new Blow(n, by, to, m, how, dmg, a, b, dmg - to.Hp >= to.MaxHp / 4, dmg >= to.Hp && !to.Has(Ail.AutoLife), post);
     }
 
     /// <summary>A move somebody else rolled: paid for here, and landed as they rolled it.</summary>
@@ -399,6 +556,7 @@ public sealed class Fight(Func<int, int>? roll = null)
     {
         var by = Now ?? throw new InvalidOperationException("nobody's turn");
         var m = d.Move;
+        Ticks.Clear();
         by.Mp = Math.Max(0, by.Mp - m.Cost);
         if (m.Kind == MoveKind.Overdrive) by.Overdrive = 0;
         return new Blow(Log.Count + 1, by, to, m, (Outcome)Math.Clamp(d.O, 0, (int)Outcome.Defend), Math.Max(0, d.D), d.Ra, d.Rb, d.Ok != 0, d.Dn != 0, "", Math.Max(0, d.G))
@@ -411,8 +569,10 @@ public sealed class Fight(Func<int, int>? roll = null)
     public bool Leave(Fighter f)
     {
         f.Hp = 0; f.Overdrive = 0; f.Gone = true;
+        f.Fall();
+        Ticks.Clear();
         if (Over) { Now = null; return true; }
-        if (Now == f) { Now = Pick(All, last, row); if (Now != null) Now.Fresh(); }
+        if (Now == f) { Up(); if (Over) { Now = null; return true; } }
         return false;
     }
 
@@ -436,21 +596,103 @@ public sealed class Fight(Func<int, int>? roll = null)
     public void Land(Blow b)
     {
         if (!b.Part) Log.Add(b);
-        if (b.Outcome is (Outcome.Hit or Outcome.Graze or Outcome.Miss or Outcome.Critical) && b.Move.Kind != MoveKind.Item) b.By.Boosted = false;
+        var fx = b.Move.Fx;
+        // what it does for whoever used it: once, however many it was for
+        if (!b.Part && fx != null) foreach (var p in fx.Parts.Where(p => p.Self)) Mine(b, p);
+        if (!b.Part && (b.Outcome == Outcome.Heal && b.Move.Kind != MoveKind.Item)) b.By.Loud = Math.Max(b.By.Loud, 1);
         switch (b.Outcome)
         {
-            case Outcome.Defend: if (b.Move.Evades) (b.To.Evasive, b.To.Dash) = (true, b.Move.Action); else if (b.Move.Boosts) b.To.Boosted = true; else b.To.Defending = true; break;
+            case Outcome.Defend: if (b.Move.Evades) (b.To.Evasive, b.To.Dash) = (true, b.Move.Action);
+                else if (b.Move.Kind == MoveKind.Defend) b.To.Defending = true;
+                else if (fx != null) Leaves(b, fx);
+                else if (b.Move.Boosts) Give(b, Ail.Cheer, 3);
+                else { Give(b, Ail.Protect, 3); Give(b, Ail.Shell, 3); }
+                break;
             case Outcome.Heal:
                 // back on their feet, and ready about when someone who'd just attacked would be
                 if (!b.To.Up) b.To.Clock = Math.Max(b.To.Clock, b.By.Clock + b.To.Tick * 3);
-                b.To.Hp = Math.Min(b.To.MaxHp, b.To.Hp + b.Amount); b.To.Mp = Math.Min(b.To.MaxMp, b.To.Mp + b.Gain); break;
+                b.To.Hp = Math.Min(b.To.MaxHp, b.To.Hp + b.Amount); b.To.Mp = Math.Min(b.To.MaxMp, b.To.Mp + b.Gain);
+                if (fx != null) Leaves(b, fx);
+                break;
             case Outcome.Miss: break;
             default:
+                var physical = !b.Move.Spell && b.Move.Kind != MoveKind.Item;
                 b.To.Hp = Math.Max(0, b.To.Hp - b.Amount);
+                b.To.On.Remove(Ail.Nul);
+                if (physical) b.To.On.Remove(Ail.Sleep);          // a knock wakes them, a spell doesn't
+                if (!b.To.Up && b.To.On.Remove(Ail.AutoLife)) b.To.Hp = Math.Max(1, b.To.MaxHp / 4);
+                if (!b.To.Up) b.To.Fall();
+                else if (fx != null && !b.Move.Afflicts) Leaves(b, fx);
+                if (physical && b.To.Up && b.To.Has(Ail.Counter) && !b.To.Helpless && b.By.Hp > 1)
+                {
+                    var back = Math.Min(b.By.Hp - 1, Math.Max(1, b.Amount / 4));
+                    b.By.Hp -= back;
+                    Ticks.Add(new Tick(b.By, Ail.Counter, back, false));
+                }
+                if (physical && b.To.Up && b.To.Has(Ail.Spikes) && b.By.Up && Lands(Cold, 0, b.By, b.RollA, b.RollB)) b.By.Put(Ail.Slow, 3);
+                if (fx?.Has("drn") == true) Close(b.By, b.Amount / 2);
                 b.To.Overdrive = b.To.Up ? Math.Min(1, b.To.Overdrive + 0.9f * b.Amount / b.To.MaxHp) : 0;
                 if (b.Move.Kind != MoveKind.Overdrive && !b.Part) b.By.Overdrive = Math.Min(1, b.By.Overdrive + 0.05f);
                 break;
         }
+    }
+
+    /// <summary>
+    /// Whether it takes, from the dice that were already rolled, so everyone comes to the same answer without being told. On your
+    /// own side it always does.
+    /// </summary>
+    private static readonly Part Cold = new("slw", 2, 80, false);
+    private static bool Lands(Part p, int i, Fighter to, int a, int b) => (a * 7 + b * 3 + i * 7) % 20 * 5 < to.Odds(p);
+
+    private void Leaves(Blow b, Fx fx)
+    {
+        var i = -1;
+        foreach (var p in fx.Parts)
+        {
+            i++;
+            if (p.Self || !b.Move.Friendly && !Lands(p, i, b.To, b.RollA, b.RollB)) continue;
+            if (Arts.Of(p.Code) is { } s)
+            {
+                if (s == Ail.Stance) { if (!b.To.On.Remove(s)) b.To.On[s] = 99; continue; }       // the same again switches it off
+                if (s == Ail.Provoke) b.To.Provoker = b.By;
+                Give(b, s, p.Turns > 0 ? p.Turns : 3);
+                continue;
+            }
+            switch (p.Code)
+            {
+                case "dly": if (!b.To.Has(Ail.Tough) && !b.To.Has(Ail.Threaten)) b.To.Clock += b.To.Tick * 1.5f; break;
+                case "dsp": foreach (var x in b.To.On.Keys.Where(x => !Arts.Bad(x) && x != Ail.Stance).ToList()) b.To.On.Remove(x); b.To.Evasive = b.To.Defending = false; break;
+                case "esu": foreach (var x in b.To.On.Keys.Where(x => x is Ail.Slow or Ail.Berserk or >= Ail.Silence and <= Ail.Poison).ToList()) b.To.On.Remove(x); break;
+                case "shk": b.To.Loud = 2; b.By.Loud = 0; break;
+                case "grd": if (b.To != b.By) b.By.Covering = b.To; break;
+                case "avl": if (b.To != b.By) b.To.Covering = b.By; break;
+                case "sen": b.By.Covers = true; break;
+                case "mpr": b.To.Mp = Math.Min(b.To.MaxMp, b.To.Mp + b.To.MaxMp / 3); break;
+                case "odg": b.To.Overdrive = Math.Min(1, b.To.Overdrive + 0.25f); break;
+            }
+        }
+    }
+
+    // on yourself, this turn's own end doesn't count
+    private void Give(Blow b, Ail s, int turns) => b.To.Put(s, turns + (b.To == b.By ? 1 : 0));
+
+    private void Close(Fighter f, int n)
+    {
+        n = Math.Min(n, f.MaxHp - f.Hp);
+        if (n <= 0 || !f.Up) return;
+        f.Hp += n;
+        Ticks.Add(new Tick(f, Ail.Regen, n, false));
+    }
+
+    private void Mine(Blow b, Part p)
+    {
+        var f = b.By;
+        if (p.Code == "kos") { f.Spent = true; return; }
+        if (p.Code == "att") { f.Loud = 2; return; }
+        if (b.Every.All(x => x.Outcome == Outcome.Miss)) return;
+        if (Arts.Of(p.Code) is { } s) { f.Put(s, 4); return; }
+        if (p.Code == "mpr") f.Mp = Math.Min(f.MaxMp, f.Mp + Math.Max(4, f.MaxMp / 8));
+        if (p.Code == "hel") foreach (var x in Side(f.Ours).Where(x => x.Up).ToList()) Close(x, x.MaxHp / 16);
     }
 
     /// <summary>The whole of it at once.</summary>
@@ -465,9 +707,10 @@ public sealed class Fight(Func<int, int>? roll = null)
             f.Clock += f.Tick * used.Rank;
             row = f == last ? row + 1 : 1;
             last = f;
+            if (f.Spent) { f.Spent = false; Hurt(f, Ail.Doom, f.Hp); }
+            Wear(f);
         }
-        Now = Over ? null : Pick(All, last, row);
-        if (Now != null) Now.Fresh();   // Defend holds until your next turn
+        Up();
     }
 
     /// <summary>What happened to or around someone since they last went, and how their own last move went.</summary>
@@ -490,7 +733,15 @@ public sealed class Fight(Func<int, int>? roll = null)
         if (hits.Count > 2 && roll(2) == 1) hits.RemoveAll(m => m.Kind != MoveKind.Attack);
         var pick = hits.Count == 0 ? Move.Attack : hits[roll(hits.Count) - 1];
         return (pick, Someone(pick));
-        Fighter Someone(Move m) { var t = Targets(f, m).ToList(); return t[roll(t.Count) - 1]; }
+        // whoever's drawn its attention is likelier: a tank in stance most of all, then somebody who's made a point of it, then a healer
+        Fighter Someone(Move m)
+        {
+            var t = Targets(f, m).ToList();
+            int Pull(Fighter x) => m.Friendly ? 1 : x.Has(Ail.Stance) ? 8 : x.Loud == 2 ? 4 : x.Loud == 1 ? 3 : 2;
+            var n = roll(t.Sum(Pull));
+            foreach (var x in t) if ((n -= Pull(x)) <= 0) return x;
+            return t[^1];
+        }
     }
 
     // ---------- posts ----------

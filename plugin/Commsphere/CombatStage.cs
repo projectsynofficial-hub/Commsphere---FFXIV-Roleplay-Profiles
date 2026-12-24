@@ -43,8 +43,14 @@ public static unsafe class CombatStage
     public static double FiresIn => fireAt == DateTime.MaxValue ? -1 : Math.Max(0, (fireAt - DateTime.UtcNow).TotalSeconds);
 
     // what's on screen right now
-    public sealed record Pop(Fighter On, string Text, Outcome Kind, bool Overkill, DateTime At, bool Spell, int Index = 0, int Count = 1);
+    public sealed record Pop(Fighter On, string Text, Outcome Kind, bool Overkill, DateTime At, bool Spell, int Index = 0, int Count = 1, Ail? Ward = null);
+    /// <summary>What meets the blow, so it can be seen doing it. A barrier or being unhurt comes before the rest.</summary>
+    private static Ail? Ward(Blow b) => b.Outcome is not (Outcome.Hit or Outcome.Graze or Outcome.Critical) || b.Move.Kind == MoveKind.Item ? null
+        : b.To.Has(Ail.Unhurt) || b.To.Has(Ail.Nul) ? Ail.Nul : b.To.Has(b.Move.Spell ? Ail.Shell : Ail.Protect) ? b.Move.Spell ? Ail.Shell : Ail.Protect : null;
     public static readonly List<Pop> Pops = [];
+    /// <summary>Something that's just come over somebody, or what became of them, for the moment it can be seen arriving.</summary>
+    public sealed record Mark(Fighter On, Ail? What, DateTime At);
+    public static readonly List<Mark> Marks = [];
     public static DateTime Flash = DateTime.MinValue;
     public static Blow? Acting { get; private set; }
 
@@ -119,7 +125,7 @@ public static unsafe class CombatStage
         Fight.Begin();
         layout = Number(Spectate.Id);
         zone = Plugin.Cs.TerritoryType;
-        Pops.Clear(); actors.Clear(); Pins.Clear(); beats.Clear();
+        Pops.Clear(); Marks.Clear(); actors.Clear(); Pins.Clear(); beats.Clear();
         Acting = null; Calling = null;
         Unpick();
         camSaved = false;
@@ -188,7 +194,7 @@ public static unsafe class CombatStage
         {
             Watching = false;
             Now = Phase.None;
-            beats.Clear(); Pops.Clear();
+            beats.Clear(); Pops.Clear(); Marks.Clear();
             Acting = null;
             foreach (var a in actors.Values) a.Restore();
             actors.Clear(); Pins.Clear();
@@ -407,7 +413,7 @@ public static unsafe class CombatStage
             if (emote) Pose(Won); else Play(Won);
         }
 
-        public void Play(ushort timeline) { if (timeline != 0) Ch->Timeline.TimelineSequencer.PlayTimeline(timeline); }
+        public void Play(ushort timeline) { if (timeline == 0) return; Even(); Ch->Timeline.TimelineSequencer.PlayTimeline(timeline); }
 
         // the request that goes with an action's animation, kept for good so the game may look at it whenever it likes
         private static readonly byte* request = (byte*)System.Runtime.InteropServices.NativeMemory.AllocZeroed(0x80);
@@ -419,6 +425,7 @@ public static unsafe class CombatStage
         public void Play(ushort timeline, Actor on, bool moves = true)
         {
             if (timeline == 0) return;
+            Even();
             var s = &Ch->Timeline.TimelineSequencer;
             var blank = (byte*)s + 0x10;
             // an ordinary speed and an empty target, where they've always been; anything else and it's played the plain way
@@ -471,6 +478,48 @@ public static unsafe class CombatStage
             faded = true;
             Ch->Alpha = Math.Max(0, 1 - k);
             if (k >= 1 && Go->DrawObject != null && Go->DrawObject->IsVisible) Go->DrawObject->IsVisible = false;
+        }
+
+        /// <summary>Gone there and then, with no falling down first.</summary>
+        public void Shatter()
+        {
+            if (!Npc) return;
+            Pose(Fallen);
+            downAt = DateTime.UtcNow.AddSeconds(-10);
+        }
+
+        private bool tinted;
+        private float pace = 1;
+
+        /// <summary>Washes a colour over them, 1 being as they are. The game squares what it's given.</summary>
+        public void Colour(Vector3 by)
+        {
+            var plain = by == Vector3.One;
+            if (plain && !tinted) return;
+            var body = Body;
+            if (body == null) return;
+            tinted = !plain;
+            body->Tint.X = MathF.Sqrt(by.X);
+            body->Tint.Y = MathF.Sqrt(by.Y);
+            body->Tint.Z = MathF.Sqrt(by.Z);
+        }
+
+        /// <summary>How fast they move while they're only standing there. What they do is timed, so that's left alone.</summary>
+        public void Pace(float to)
+        {
+            var s = &Ch->Timeline.TimelineSequencer;
+            var now = s->GetSlotTimeline(0);
+            if (Holding != 0 || after != 0 || now == 0 || now != still && now != oldBase && now is not (Idle or BattleIdle)) to = 1;
+            if (to == 1 && pace == 1) return;
+            if (Math.Abs(s->GetSlotSpeed(0) - to) > 0.001f) s->SetSlotSpeed(0, to);
+            pace = to;
+        }
+
+        private void Even()
+        {
+            if (pace == 1) return;
+            pace = 1;
+            Ch->Timeline.TimelineSequencer.SetSlotSpeed(0, 1);
         }
 
         private void Appear()
@@ -840,6 +889,8 @@ public static unsafe class CombatStage
             if (Find(id) is not { } o || o.Address != Address) return;
             try
             {
+                Even();
+                Colour(Vector3.One);
                 Station = Vector3.Zero;
                 pin = null; still = 0;
                 if (shifted) Move(Vector3.Zero);
@@ -1031,7 +1082,7 @@ public static unsafe class CombatStage
         if (me == null || it == null) { On(0.4, () => { foreach (var x in b.Every) Connect(x, null, 0); }); On(1.4, EndMove); return; }
         var m = b.Move;
 
-        if (b.Outcome == Outcome.Defend && !m.Friendly)
+        if (m.Kind == MoveKind.Defend)
         {
             On(0.15, () => { me.Play(Guard); Connect(b, me, 0); });
             On(1.1, EndMove);
@@ -1412,11 +1463,33 @@ public static unsafe class CombatStage
         }
     }
 
+    private static void Show() { foreach (var a in actors.Values) Show(a); }
+
+    /// <summary>
+    /// What's on somebody that shows in the way they look and stand, as in FFX: quicker or slower on their feet, stock still, red with
+    /// rage. Provoked or threatened they flush red or go dark as it takes, and then look themselves again.
+    /// </summary>
+    private static void Show(Actor a)
+    {
+        var f = actors.FirstOrDefault(x => x.Value == a).Key;
+        if (f == null) return;
+        a.Pace(!f.Up ? 1 : f.Has(Ail.Threaten) ? 0 : f.Has(Ail.Haste) ? 1.7f : f.Has(Ail.Slow) ? 0.45f : 1);
+        var tone = f.Up && f.Has(Ail.Berserk) ? new Vector3(1.5f, 0.42f, 0.38f) : Vector3.One;
+        foreach (var m in Marks)
+        {
+            if (m.On != f || m.What is not (Ail.Provoke or Ail.Threaten)) continue;
+            var t = (float)(DateTime.UtcNow - m.At).TotalSeconds;
+            var k = Math.Clamp(t / 0.3f, 0, 1) * Math.Clamp((2.2f - t) / 0.7f, 0, 1);
+            tone = Vector3.Lerp(tone, m.What == Ail.Provoke ? new Vector3(1.7f, 0.30f, 0.24f) : new Vector3(0.26f, 0.17f, 0.32f), k);
+        }
+        a.Colour(tone);
+    }
+
     /// <summary>One blow of several, before the last.</summary>
     private static void Touch(Blow b, Actor it, ushort hit, int amount, int index, int count)
     {
         if (Fight == null) return;
-        Pops.Add(new Pop(b.To, amount > 0 ? amount.ToString() : "", b.Outcome, false, DateTime.UtcNow, b.Move.Spell, index, count));
+        Pops.Add(new Pop(b.To, amount > 0 ? amount.ToString() : "", b.Outcome, false, DateTime.UtcNow, b.Move.Spell, index, count, Ward(b)));
         if (Loudest(b)) Sfx.PlayBuiltIn(b.Outcome == Outcome.Critical ? "critical" : "hit", (b.Outcome == Outcome.Graze ? 0.5f : 0.85f) * Loud);
         it.Play(hit);
         if (it.Holding == 0) it.Play(b.To.Defending ? Guard : Flinch);
@@ -1427,9 +1500,14 @@ public static unsafe class CombatStage
         if (Fight == null) return;
         var low = b.To.Low;
         var out_ = !b.To.Up;
+        var ward = Ward(b);
+        var wore = Fight.Field.ToDictionary(f => f, f => f.On.Keys.ToHashSet());
         Fight.Land(b);
+        foreach (var (f, before) in wore) foreach (var s in f.On.Keys) if (!before.Contains(s)) Marks.Add(new Mark(f, s, DateTime.UtcNow));
+        // turned to stone, an enemy goes to pieces where it stands
+        if (b.Down && !b.To.Ours && b.Move.Fx?.Has("pet") == true && b.Outcome == Outcome.Hit) { Marks.Add(new Mark(b.To, null, DateTime.UtcNow)); it?.Shatter(); }
         var text = b.Outcome switch { Outcome.Miss => "MISS", Outcome.Defend => "", Outcome.Heal when b.Amount == 0 && b.Gain > 0 => b.Gain.ToString(), _ => (part >= 0 ? part : b.Amount).ToString() };
-        if (text != "") Pops.Add(new Pop(b.To, text, b.Outcome, b.Overkill, DateTime.UtcNow, b.Move.Spell, index, count));
+        if (text != "") Pops.Add(new Pop(b.To, text, b.Outcome, b.Overkill, DateTime.UtcNow, b.Move.Spell, index, count, ward));
         if (b.Outcome is Outcome.Hit or Outcome.Graze or Outcome.Critical && Loudest(b)) Sfx.PlayBuiltIn(b.Outcome == Outcome.Critical || b.Overkill || b.Move.Kind == MoveKind.Overdrive ? "critical" : "hit", (b.Outcome == Outcome.Graze ? 0.55f : 1) * Loud);
         if (!b.Part) Tell(b);
         if (it == null) return;
@@ -1530,7 +1608,7 @@ public static unsafe class CombatStage
                 Outcome.Miss => "miss",
                 _ => $"{x.Amount}{(x.Outcome == Outcome.Critical ? " critical" : x.Outcome == Outcome.Graze ? " graze" : "")}{(x.Overkill ? ", Overkill!" : "")}{(x.Down ? ", knocked out" : "")}",
             };
-            var what = b.Outcome != Outcome.Defend ? "" : b.Move.Evades ? " (much harder to hit until their next turn)" : b.Move.Boosts ? " (next attack hits half as hard again)" : " (damage halved until their next turn)";
+            var what = b.Outcome != Outcome.Defend ? "" : b.Move.Evades ? " (much harder to hit until their next turn)" : $" ({b.Result})";
             if (!Watching) Plugin.Chat.Print(Disguise.Of($"[Commsphere] {b.By.Name} uses {b.Move.Name}{what}: {string.Join("; ", b.Every.Select(x => One(x).Trim()))}."));
             return;
         }
@@ -1538,8 +1616,8 @@ public static unsafe class CombatStage
         var line = b.Outcome switch
         {
             Outcome.Defend when b.Move.Evades => $"{b.By.Name} uses {b.Move.Name}{(b.To == b.By ? "" : " on " + b.To.Name)}: much harder to hit until their next turn.",
-            Outcome.Defend when b.Move.Boosts => $"{b.By.Name} uses {b.Move.Name} on {(b.To == b.By ? "themself" : b.To.Name)}: their next attack hits half as hard again.",
-            Outcome.Defend => b.Move.Shields ? $"{b.By.Name} uses {b.Move.Name} on {(b.To == b.By ? "themself" : b.To.Name)}: damage halved until their next turn." : $"{b.By.Name} defends.",
+            Outcome.Defend when b.Move.Kind == MoveKind.Defend => $"{b.By.Name} defends.",
+            Outcome.Defend => $"{b.By.Name} uses {b.Move.Name}{(b.To == b.By ? "" : " on " + b.To.Name)}: {b.Result}{(b.Move.Fx?.Has("scn") == true ? $", {b.To.Hp}/{b.To.MaxHp} HP and {b.To.Mp}/{b.To.MaxMp} MP" : "")}.",
             Outcome.Heal => $"{b.By.Name} uses {b.Move.Name} on {(b.To == b.By ? "themself" : b.To.Name)}: {(b.Move.Wakes > 0 ? "back on their feet" : b.Gain > 0 && b.Amount > 0 ? $"{b.Amount} HP and {b.Gain} MP back" : b.Gain > 0 ? $"{b.Gain} MP back" : $"{b.Amount} HP back")}.",
             Outcome.Miss => $"{b.By.Name} tries {b.Move.Name} on {b.To.Name}: miss{rolls}.",
             _ => $"{b.By.Name} tries {b.Move.Name} on {b.To.Name}: {(b.Outcome == Outcome.Critical ? "critical, " : b.Outcome == Outcome.Graze ? "a graze, " : "")}{b.Amount} damage{rolls}.{(b.Overkill ? " Overkill!" : "")}{(b.Down ? $" {b.To.Name} is knocked out." : "")}",
@@ -1556,10 +1634,27 @@ public static unsafe class CombatStage
     private static void EndMove()
     {
         if (Fight == null || Acting is not { } b) return;
-        Acting = null;
         Fight.Next(b.Move);
-        if (Fight.Over) { Finish(); return; }
-        NextTurn();
+        var ticks = Fight.Ticks.ToList();
+        var wait = 0.0;
+        foreach (var t in ticks)
+        {
+            var it = Of(t.Who);
+            var heals = t.What == Ail.Regen;
+            if (t.Amount > 0) Pops.Add(new Pop(t.Who, t.Amount.ToString(), heals ? Outcome.Heal : Outcome.Hit, false, DateTime.UtcNow, true));
+            else Pops.Add(new Pop(t.Who, t.What == Ail.Sleep ? "ASLEEP" : "STOPPED", Outcome.Miss, false, DateTime.UtcNow, false));
+            wait = Math.Max(wait, t.Down ? 1.6 : heals ? 0.2 : 0.8);
+            if (t.Down) it?.Pose(Fallen, Fall);
+            else if (!heals && t.Amount > 0 && it?.Holding == 0) it.Play(Flinch);
+            if (!Watching && !heals) Plugin.Chat.Print(Disguise.Of("[Commsphere] " + (t.Amount == 0 ? $"{t.Who.Name} {(t.What == Ail.Sleep ? "is asleep" : "can't move")}." : $"{t.Who.Name} takes {t.Amount} from {(t.What == Ail.Counter ? "the counterattack" : t.What == Ail.Doom ? "it all" : "poison")}{(t.Down ? " and is knocked out" : "")}.")));
+        }
+        void Go()
+        {
+            if (Fight == null) return;
+            Acting = null;
+            if (Fight.Over) Finish(); else NextTurn();
+        }
+        if (wait == 0) Go(); else On(Clock + wait, Go);
     }
 
     // ---------- three at a time ----------
@@ -1856,7 +1951,8 @@ public static unsafe class CombatStage
         Play();
         if (Fight == null) return;
         foreach (var a in actors.Values) { a.Check(); a.Hold(); a.Lead(); a.Stand(); a.Vanish(); }
-        Pops.RemoveAll(p => (DateTime.UtcNow - p.At).TotalSeconds > 1.6);
+        Show();
+        Pops.RemoveAll(p => (DateTime.UtcNow - p.At).TotalSeconds > 1.6); Marks.RemoveAll(m => (DateTime.UtcNow - m.At).TotalSeconds > 2.4);
         if (!opened) { opened = true; LineUp(); }
         Weapons();
         if (Now == Phase.Glass && Age > 0.7) To(Phase.Theirs);
@@ -1898,8 +1994,9 @@ public static unsafe class CombatStage
                 a.Lead();
                 a.Stand();
                 a.Vanish();
+                Show(a);
             }
-            Pops.RemoveAll(p => (DateTime.UtcNow - p.At).TotalSeconds > 1.6);
+            Pops.RemoveAll(p => (DateTime.UtcNow - p.At).TotalSeconds > 1.6); Marks.RemoveAll(m => (DateTime.UtcNow - m.At).TotalSeconds > 2.4);
             CameraTick();
             Posing();
             if (DateTime.UtcNow >= musicAt) { musicAt = DateTime.MaxValue; BattleMusic.Battle(); }
