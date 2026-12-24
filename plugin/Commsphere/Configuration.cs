@@ -23,6 +23,7 @@ public class Configuration : IPluginConfiguration
     public int TargetCardX { get; set; } = 900;
     public int TargetCardY { get; set; } = 80;
     public bool TargetCardLocked { get; set; }
+    public float TargetCardScale { get; set; } = 1f;
 
     // Names over heads and the hover card
     public bool PlateNames { get; set; } = true;

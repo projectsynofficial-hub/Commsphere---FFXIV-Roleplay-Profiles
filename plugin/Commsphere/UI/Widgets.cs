@@ -123,22 +123,26 @@ public sealed class Options
     {
         Row(label, help, label);
         ImGui.SetNextItemWidth(ValueW);
-        if (hint != null) ImGui.InputTextWithHint($"##{label}", hint, ref value, max);
-        else ImGui.InputText($"##{label}", ref value, max);
+        if (hint != null) ImGui.InputTextWithHint(Id(label), hint, ref value, max);
+        else ImGui.InputText(Id(label), ref value, max);
         End();
     }
 
     public void Choice(string label, ref int value, string[] options, string help)
     {
         Row(label, help, label);
-        Dropdown($"##{label}", label, ref value, options, ValueW);
+        Dropdown(Id(label), label, ref value, options, ValueW);
         End();
     }
+
+    // several sections have a "Show" of their own: without the heading in it, only the first of them would hear a click
+    private string section = "";
+    private string Id(string label) => $"##{section}/{label}";
 
     public void Toggle(string label, ref bool value, string help)
     {
         Row(label, help, label);
-        ImGui.Checkbox($"##{label}", ref value);
+        ImGui.Checkbox(Id(label), ref value);
         ImGui.SameLine();
         ImGui.TextColored(value ? Green : Soft, value ? "On" : "Off");
         End();
@@ -148,7 +152,7 @@ public sealed class Options
     {
         Row(label, help, label);
         ImGui.SetNextItemWidth(Math.Min(ValueW, 180 * S));
-        if (ImGui.InputInt($"##{label}", ref value, 10, 50))
+        if (ImGui.InputInt(Id(label), ref value, 10, 50))
             value = Math.Clamp(value, min, max);
         End();
     }
@@ -161,7 +165,7 @@ public sealed class Options
     {
         Row(label, help, label);
         ImGui.SetNextItemWidth(Math.Min(ValueW, 260 * S));
-        ImGui.SliderFloat($"##{label}", ref value, min, max, format);
+        ImGui.SliderFloat(Id(label), ref value, min, max, format);
         var released = ImGui.IsItemDeactivatedAfterEdit();
         SliderHeld = ImGui.IsItemActive();
         End();
@@ -279,6 +283,7 @@ public sealed class Options
 
     public void Heading(string text)
     {
+        section = text;
         Y += 6 * S;
         using (Use(Menu))
             Text(new Vector2(Math.Max(Left + 8 * S, LabelRight - 260 * S), Y), text, Aqua);

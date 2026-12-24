@@ -453,6 +453,17 @@ public static class Blitz
         return new Vector4(((v >> 16) & 0xFF) / 255f, ((v >> 8) & 0xFF) / 255f, (v & 0xFF) / 255f, 1f);
     }
 
+    /// <summary>The same colour, lightened until it can be read on the dark cards.</summary>
+    public static Vector4 Legible(Vector4 c)
+    {
+        var light = 0.299f * c.X + 0.587f * c.Y + 0.114f * c.Z;
+        if (light >= 0.42f) return c;
+        // brighter first, so it stays the colour it is; then towards white for whatever that couldn't do
+        var top = Math.Max(c.X, Math.Max(c.Y, c.Z));
+        if (top > 0.02f) { var k = Math.Min(1 / top, 0.42f / Math.Max(light, 0.01f)); c = c with { X = c.X * k, Y = c.Y * k, Z = c.Z * k }; light *= k; }
+        return light >= 0.42f ? c : Vector4.Lerp(c, new Vector4(1, 1, 1, c.W), (0.42f - light) / (1 - light));
+    }
+
     public static string ToHex(Vector3 c) =>
         $"{(int)Math.Round(c.X * 255):X2}{(int)Math.Round(c.Y * 255):X2}{(int)Math.Round(c.Z * 255):X2}";
 

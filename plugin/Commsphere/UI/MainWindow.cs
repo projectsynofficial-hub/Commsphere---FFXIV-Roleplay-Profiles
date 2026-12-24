@@ -720,7 +720,7 @@ public sealed partial class MainWindow : Window
                 Cfg.FollowRpTag ? $"Follows your game status (now: {RpTag.StatusName}). Role-playing = In Character." : "Not tied to your game status (Settings > Menus & Chat).", Soft, lx + lw);
         }
 
-        // the panel: Now Playing on the left, the target card preview beside it (or under it in a narrow window)
+        // the panel: Currently on the left, the target card preview beside it (or under it in a narrow window)
         var x = pMin.X + 30 * S;
         var full = pMax.X - x - 30 * S;
         var cardW = TargetStrip.Width;
@@ -1705,7 +1705,7 @@ public sealed partial class MainWindow : Window
                 o.Toggle("Show", ref a, "Show a strip when you target someone on Commsphere.");
                 o.Toggle("Only if In Character", ref b, "Only show it when they're broadcasting (in character).");
                 o.Toggle("Stats", ref s1, "Show AGE, HGT and JOB on the card.");
-                o.Toggle("Now Playing box", ref s2, "Show their Now Playing and OOC note under the strip.");
+                o.Toggle("Currently", ref s2, "Show what they're up to and their OOC note.");
                 o.Toggle("At a Glance", ref s3, "Show their At a Glance icons. Hover one to read it.");
                 o.Heading("Names Over Heads");
                 bool pn = Cfg.PlateNames, pt = Cfg.PlateTitles, ps = Cfg.PlateSelf, pi = Cfg.PlateOnlyIc;
@@ -1722,13 +1722,16 @@ public sealed partial class MainWindow : Window
                 { Cfg.PlateNames = pn; Cfg.PlateTitles = pt; Cfg.PlateSelf = ps; Cfg.PlateOnlyIc = pi; save = true; NamePlates.Bump(); }
                 o.Heading("Hover Card");
                 bool hc = Cfg.HoverCard, hi = Cfg.HoverOnlyIc;
-                o.Toggle("Show", ref hc, "A small card beside your cursor when you hover over a Commsphere player: name, title, Now Playing and OOC note.");
+                o.Toggle("Show", ref hc, "A small card beside your cursor when you hover over a Commsphere player: name, title, Currently and OOC note.");
                 o.Toggle("Only if In Character", ref hi, "Only for players who are In Character.");
                 if (hc != Cfg.HoverCard || hi != Cfg.HoverOnlyIc) { Cfg.HoverCard = hc; Cfg.HoverOnlyIc = hi; save = true; }
                 o.Heading("Target Card Position");
                 var tl = Cfg.TargetCardLocked;
                 o.Toggle("Lock position", ref tl, "Stop the card moving when you drag it. Clicking it still opens their profile.");
                 if (tl != Cfg.TargetCardLocked) { Cfg.TargetCardLocked = tl; save = true; }
+                var tcs = Cfg.TargetCardScale;
+                if (o.Slider("Size", ref tcs, 0.6f, 2f, "%.2f", "Or point at the card and drag its corner. Double-click the corner for the usual size.")) save = true;
+                Cfg.TargetCardScale = tcs;
                 o.Int("X", ref x, 0, 8000, "Left edge of the strip, in pixels.");
                 o.Int("Y", ref y, 0, 8000, "Top edge of the strip, in pixels.");
                 if (a != Cfg.ShowTargetCard || b != Cfg.TargetCardOnlyBroadcasting || s1 != Cfg.TargetShowStats || s2 != Cfg.TargetShowNowPlaying || s3 != Cfg.TargetShowGlances || x != Cfg.TargetCardX || y != Cfg.TargetCardY)

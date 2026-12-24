@@ -12,6 +12,15 @@ public class DuelNpc
     public int Side { get; set; }
     public bool Boss { get; set; }
     public int[] Points { get; set; } = [];
+
+    /// <summary>Them in the battle, the same for everyone.</summary>
+    public Fighter Fighter(int players, int foes)
+    {
+        var f = new Fighter { Name = Name, Ours = Side == 0, Boss = Boss, ObjectId = ulong.TryParse(Id, System.Globalization.NumberStyles.HexNumber, null, out var id) ? id : 0 };
+        if (Points.Length == 6) f.Points = [.. Points];
+        if (Side != 0) f.HpTimes = Fight.FoeHp(players, foes, Boss);
+        return f;
+    }
 }
 
 public class DuelNear { public List<string> Ids { get; set; } = []; }
@@ -175,24 +184,19 @@ public static class Spectate
         foreach (var p in s.People.Where(p => p.State is not ("out" or "asked")))
         {
             var o = Duel.Here(p.Name, p.World);
-            var f = new Fighter { Name = p.Display, Ours = p.Side == 0, ObjectId = o?.GameObjectId ?? 0 };
+            var f = new Fighter { Name = p.Display, Ours = p.Side == 0, ObjectId = o?.GameObjectId ?? 0, Player = true };
             if (p.Points.Length == 6) f.Points = [.. p.Points];
             order.Add(f);
             people[p.Id] = f;
         }
-        foreach (var n in s.Npcs)
-        {
-            var f = new Fighter { Name = n.Name, Ours = n.Side == 0, Boss = n.Boss, ObjectId = ulong.TryParse(n.Id, System.Globalization.NumberStyles.HexNumber, null, out var id) ? id : 0 };
-            if (n.Points.Length == 6) f.Points = [.. n.Points];
-            order.Add(f);
-        }
+        foreach (var n in s.Npcs) order.Add(n.Fighter(people.Count, s.Npcs.Count(x => x.Side != 0)));
         // nobody to see on one side: it's too far off, so look again later
         bool Seen(bool side) => order.Any(f => f.Ours == side && Plugin.Ot.Any(o => o.GameObjectId == f.ObjectId));
         if (!Seen(true) || !Seen(false)) { Forget(); seen.Remove(s.Id); return; }
         watched = s;
         applied = 0;
         quiet = DateTime.UtcNow;
-        if (!CombatStage.Watch([.. order], s.Npcs.Count == 0)) { Forget(); return; }
+        if (!CombatStage.Watch([.. order], s.Npcs.Count == 0 || s.Party)) { Forget(); return; }
         // whatever happened before you got here has happened
         Take(s);
         while (moves.TryDequeue(out var m)) if (!CombatStage.CatchUp(By(m), m)) { CombatStage.Stop(); return; }

@@ -32,10 +32,16 @@ function cleanMove(v: unknown): string {
   const n = (k: string, hi: number) => int(m[k], 0, hi);
   const b = (k: string) => (m[k] === true ? 1 : 0);
   return JSON.stringify({
-    b: n("b", 31), t: n("t", 31), k: n("k", 7), m: String(m.m ?? "").replace(/[\u0000-\u001f]/g, " ").trim().slice(0, 40), c: n("c", 999), w: n("w", 2), h: b("h"), f: b("f"), s: b("s"), bo: b("bo"), x: n("x", 8), a: n("a", 2000000), v: n("v", 2000000), bs: n("bs", 200000),
+    b: n("b", 31), t: n("t", 31), k: n("k", 8), m: String(m.m ?? "").replace(/[\u0000-\u001f]/g, " ").trim().slice(0, 40), c: n("c", 999), w: n("w", 2), h: b("h"), f: b("f"), s: b("s"), bo: b("bo"), x: n("x", 8), a: n("a", 2000000), v: n("v", 2000000), bs: n("bs", 200000),
     o: n("o", 5), d: n("d", 999), g: n("g", 999), ra: n("ra", 20), rb: n("rb", 20), ok: b("ok"), dn: b("dn"), hp: n("hp", 999), mp: n("mp", 999), wk: n("wk", 100), hu: n("hu", 999),
   });
 }
+
+/** The NPCs in a battle, as everyone there needs to find and play them. */
+const cleanNpcs = (v: unknown) => (Array.isArray(v) ? v : []).slice(0, 11).map((x: Obj) => ({
+  id: /^[0-9A-Fa-f]{1,16}$/.test(String(x.id)) ? String(x.id) : "0", name: String(x.name ?? "").replace(/[\u0000-\u001f]/g, " ").trim().slice(0, 40), side: x.side === 0 ? 0 : 1, boss: x.boss === true,
+  points: Array.isArray(x.points) && x.points.length === 6 ? x.points.map((p: unknown) => int(p, 1, 30)) : [5, 5, 5, 5, 5, 5],
+}));
 
 /** Where it is: world, zone, ward and plot. */
 const cleanPlace = (v: unknown) => { const s = String(v ?? "").slice(0, 60); return /^[A-Za-z]{3,20}\|\d{1,6}\|\d{1,3}\|\d{1,3}$/.test(s) ? s : ""; };
@@ -71,6 +77,26 @@ async function company(env: Env, prefs: Obj | null, leader: unknown, asker: unkn
      WHERE ch.name_key IN (${near.map(() => "?").join(",")}) AND ch.id <> ?
        AND NOT EXISTS (SELECT 1 FROM battle_blocks bb JOIN characters a ON a.account_id = ? AND a.name_key = bb.name_key WHERE bb.account_id = ch.account_id)`).bind(...near, leader, asker).all<Obj>();
   return { ready: r.results.filter((c) => isOn(c.seen)), size, near: near.length };
+}
+
+/** Each of my party, and whether they could join me in a battle: if not, what would have to change. */
+async function mates(env: Env, account: string, me: Obj, list: unknown): Promise<{ id: number; name: string; world: string; display: string; ready: boolean; why: string }[]> {
+  const asked = (Array.isArray(list) ? list : []).slice(0, 7).map((o: Obj) => ({ name: String(o.name ?? "").slice(0, 32), world: String(o.world ?? "").slice(0, 20), near: o.near === true }));
+  if (!asked.length) return [];
+  const keys = asked.map((a) => nameKey(a.name, a.world));
+  const rows = (await env.DB.prepare(
+    `SELECT ch.id, ch.account_id, ch.name_key, ch.name, ch.seen, p.on_, p.invites, json_extract(p.party, '$.v') AS v, json_extract(cd.data_c, '$.first') AS first, json_extract(cd.data_c, '$.last') AS last,
+       EXISTS (SELECT 1 FROM battle_blocks bb JOIN characters a ON a.account_id = ?1 AND a.name_key = bb.name_key WHERE bb.account_id = ch.account_id) AS blocked,
+       EXISTS (SELECT 1 FROM battle_people bp JOIN battles x ON x.id = bp.battle_id WHERE bp.character_id = ch.id AND bp.state IN ('asked','in') AND ((x.status = 'open' AND x.created > ?2) OR (x.status = 'on' AND bp.seen > ?3))) AS busy
+     FROM characters ch JOIN accounts acc ON acc.id = ch.account_id AND acc.banned = 0 LEFT JOIN battle_prefs p ON p.character_id = ch.id
+     LEFT JOIN cards cd ON cd.id = ch.active_card AND cd.hidden = 0
+     WHERE ch.name_key IN (${keys.map((_, i) => `?${i + 4}`).join(",")})`).bind(account, now() - ANSWER_MS, now() - GONE_MS, ...keys).all<Obj>()).results;
+  return asked.map((a, i) => {
+    const c = rows.find((r) => r.name_key === keys[i]);
+    const why = !c || c.id === me.id ? "Isn't on Commsphere" : !isOn(c.seen) ? "Isn't online on Commsphere" : !a.near ? "Too far away" : !c.on_ ? "Has battles turned off in Settings"
+      : c.blocked || c.invites === "nobody" ? "Isn't taking battle requests" : Number(c.v ?? 0) < 2 ? "Needs to update Commsphere" : c.busy ? "Already in a battle" : "";
+    return { id: Number(c?.id ?? 0), name: a.name, world: a.world, display: c ? shownName(c) : a.name, ready: why === "", why };
+  });
 }
 
 const people = async (env: Env, id: string) =>
@@ -136,6 +162,7 @@ async function state(env: Env, id: string, me: number, after: number, watch = fa
       return { id: p.character_id, name: p.name, world: p.world, display: shownName(p), face: p.face ?? "", side: p.side, state: p.state, lead: p.character_id === b!.from_char || p.character_id === b!.to_char, you: p.character_id === me, points: s.p ?? [], rules: s.r ?? 0 };
     }),
     npcs: JSON.parse(b.npcs || "[]"),
+    party: b.npcs !== "" && b.mine > 1,      // a party against NPCs, rather than one person's being shown
     moves: moves.map((m) => ({ n: m.n, by: m.character_id, ...JSON.parse(String(m.data)) })),
   };
 }
@@ -153,7 +180,7 @@ export async function battleRoutes(req: Request, env: Env, m: string, path: stri
     // only people who are on Commsphere are kept by name; the rest are just a number
     let known = new Set<string>();
     if (party.length) known = new Set((await env.DB.prepare(`SELECT name_key FROM characters WHERE name_key IN (${party.map(() => "?").join(",")})`).bind(...party.map((p) => p.k)).all<{ name_key: string }>()).results.map((r) => r.name_key));
-    const kept = JSON.stringify({ size: party.length + 1, list: party.filter((p) => known.has(p.k)) });
+    const kept = JSON.stringify({ v: int(b.v, 0, 99), size: party.length + 1, list: party.filter((p) => known.has(p.k)) });
     const blocked = [...new Set((Array.isArray(b.blocked) ? b.blocked : []).slice(0, 200).map((x) => String(x).trim().toLowerCase().slice(0, 54)).filter((x) => /^[^@]+@[^@]+$/.test(x)))];
     const had = (await env.DB.prepare("SELECT name_key FROM battle_blocks WHERE account_id = ?").bind(account).all<{ name_key: string }>()).results.map((r) => r.name_key);
     const work = [env.DB.prepare("INSERT INTO battle_prefs (character_id, on_, invites, party, updated) VALUES (?,?,?,?,?) ON CONFLICT(character_id) DO UPDATE SET on_ = excluded.on_, invites = excluded.invites, party = excluded.party, updated = excluded.updated")
@@ -182,11 +209,38 @@ export async function battleRoutes(req: Request, env: Env, m: string, path: stri
     return json({ can: true, why: "", party: theirs.ready.map(out), size: theirs.size, near: theirs.near, ours: mineP.ready.map(out) });
   }
 
+  // my party, and who of them could come
+  if (m === "POST" && path === "/battles/party") {
+    const account = await auth(req, env);
+    throttle(`battleparty:${account}`, 20, 60_000);
+    const b = await body<Obj>(req);
+    const me = await ownCharacter(env, account, int(b.characterId, 0, 1e12));
+    return json({ mates: (await mates(env, account, me, b.party)).map(({ id: _, ...x }) => x) });
+  }
+
   if (m === "POST" && path === "/battles") {
     const account = await auth(req, env);
     await limit(env, `battle:${account}`, 40, HOUR, "That's a lot of battle requests. Try again later.");
     const b = await body<Obj>(req);
     const me = await ownCharacter(env, account, int(b.characterId, 0, 1e12));
+    // me and my party against NPCs. Everyone says for themselves whether they're in; whoever does fights beside me
+    if (Array.isArray(b.npcs)) {
+      const npcs = cleanNpcs(b.npcs);
+      if (!npcs.some((n) => n.side === 1)) throw new HttpError(400, "There's nobody to fight.");
+      const mine = await env.DB.prepare("SELECT 1 AS x FROM battle_people p JOIN battles x ON x.id = p.battle_id WHERE p.character_id = ? AND p.state IN ('asked','in') AND ((x.status = 'open' AND x.created > ?) OR (x.status = 'on' AND p.seen > ? AND x.mine > 1)) LIMIT 1")
+        .bind(me.id, now() - ANSWER_MS, now() - GONE_MS).first();
+      if (mine) throw new HttpError(409, "You're already in a battle, or being asked to one.");
+      const come = (await mates(env, account, me, b.party)).filter((x) => x.ready);
+      if (!come.length) throw new HttpError(409, "Nobody in your party can join right now.");
+      const id = "B-" + randomToken(9).replace(/[-_]/g, "x");
+      await env.DB.batch([
+        env.DB.prepare("INSERT INTO battles (id, status, from_char, to_char, mine, theirs, created, started, place, open, npcs) VALUES (?, 'open', ?,?,?,1,?,0,?,?,?)")
+          .bind(id, me.id, me.id, 1 + come.length, now(), cleanPlace(b.place), b.open === true && cleanPlace(b.place) !== "" ? 1 : 0, JSON.stringify(npcs)),
+        env.DB.prepare("INSERT INTO battle_people (battle_id, character_id, side, spot, state, sheet, seen) VALUES (?,?,0,0,'in',?,?)").bind(id, me.id, cleanSheet(b.sheet), now()),
+        ...come.map((c, i) => env.DB.prepare("INSERT INTO battle_people (battle_id, character_id, side, spot, state, sheet, seen) VALUES (?,?,0,?,'asked','',?)").bind(id, c.id, 1 + i, now())),
+      ]);
+      return json(await state(env, id, Number(me.id), 0));
+    }
     const key = nameKey(String(b.name ?? ""), String(b.world ?? ""));
     const t = await env.DB.prepare("SELECT ch.* FROM characters ch JOIN accounts acc ON acc.id = ch.account_id AND acc.banned = 0 WHERE ch.name_key = ?").bind(key).first<Obj>();
     if (!t || t.account_id === account) throw new HttpError(404, "They aren't on Commsphere.");
@@ -218,10 +272,7 @@ export async function battleRoutes(req: Request, env: Env, m: string, path: stri
     await limit(env, `battleshow:${account}`, 60, HOUR);
     const b = await body<Obj>(req);
     const me = await ownCharacter(env, account, int(b.characterId, 0, 1e12));
-    const npcs = (Array.isArray(b.npcs) ? b.npcs : []).slice(0, 11).map((x: Obj) => ({
-      id: /^[0-9A-Fa-f]{1,16}$/.test(String(x.id)) ? String(x.id) : "0", name: String(x.name ?? "").replace(/[\u0000-\u001f]/g, " ").trim().slice(0, 40), side: x.side === 0 ? 0 : 1, boss: x.boss === true,
-      points: Array.isArray(x.points) && x.points.length === 6 ? x.points.map((p: unknown) => int(p, 1, 30)) : [5, 5, 5, 5, 5, 5],
-    }));
+    const npcs = cleanNpcs(b.npcs);
     if (!npcs.length || !cleanPlace(b.place)) throw new HttpError(400, "Nothing to show.");
     const id = "B-" + randomToken(9).replace(/[-_]/g, "x");
     await env.DB.batch([
@@ -239,7 +290,7 @@ export async function battleRoutes(req: Request, env: Env, m: string, path: stri
     const r = await env.DB.prepare(
       `SELECT x.id FROM battles x WHERE x.status = 'on' AND x.open = 1 AND x.place = ?1 AND x.created > ?2
          AND EXISTS (SELECT 1 FROM battle_people p WHERE p.battle_id = x.id AND p.state = 'in' AND p.seen > ?3)
-         AND NOT EXISTS (SELECT 1 FROM battle_people p WHERE p.battle_id = x.id AND p.character_id = ?4) ORDER BY x.created DESC LIMIT 5`)
+         AND NOT EXISTS (SELECT 1 FROM battle_people p WHERE p.battle_id = x.id AND p.character_id = ?4 AND p.state <> 'out') ORDER BY x.created DESC LIMIT 5`)
       .bind(cleanPlace(url.searchParams.get("place")), now() - 4 * HOUR, now() - GONE_MS, me.id).all<{ id: string }>();
     return json({ ids: r.results.map((x) => x.id) });
   }
@@ -249,12 +300,12 @@ export async function battleRoutes(req: Request, env: Env, m: string, path: stri
     const account = await auth(req, env);
     throttle(`battlewait:${account}`, 40, 60_000);
     const me = await ownCharacter(env, account, int(url.searchParams.get("characterId"), 0, 1e12));
-    const r = await env.DB.prepare("SELECT x.id FROM battle_people p JOIN battles x ON x.id = p.battle_id WHERE p.character_id = ? AND p.state = 'asked' AND x.status = 'open' AND x.created > ? ORDER BY x.created DESC LIMIT 1")
-      .bind(me.id, now() - ANSWER_MS).first<{ id: string }>();
+    const r = await env.DB.prepare("SELECT x.id FROM battle_people p JOIN battles x ON x.id = p.battle_id WHERE p.character_id = ? AND p.state = 'asked' AND x.status = 'open' AND x.created > ? AND (x.npcs = '' OR ? >= 2) ORDER BY x.created DESC LIMIT 1")
+      .bind(me.id, now() - ANSWER_MS, int(url.searchParams.get("v"), 0, 99)).first<{ id: string }>();
     return json(r ? await state(env, r.id, Number(me.id), 0) : { id: "" });
   }
 
-  const at = path.match(/^\/battles\/(B-[A-Za-z0-9]+)(?:\/(answer|moves|leave))?$/);
+  const at = path.match(/^\/battles\/(B-[A-Za-z0-9]+)(?:\/(answer|moves|leave|start))?$/);
   if (!at) return null;
   const [, id, what] = at;
   const account = await auth(req, env);
@@ -269,6 +320,12 @@ export async function battleRoutes(req: Request, env: Env, m: string, path: stri
   if (what === "answer") {
     await env.DB.prepare("UPDATE battle_people SET state = ?, sheet = ?, seen = ? WHERE battle_id = ? AND character_id = ? AND state = 'asked' AND EXISTS (SELECT 1 FROM battles WHERE id = ? AND status = 'open')")
       .bind(b.yes === true ? "in" : "out", b.yes === true ? cleanSheet(b.sheet) : "", now(), id, me.id, id).run();
+    return json(await state(env, id, Number(me.id), 0));
+  }
+  // whoever asked their party can go without the ones still deciding
+  if (what === "start") {
+    const go = await env.DB.prepare("UPDATE battles SET status = 'on', started = ? WHERE id = ? AND from_char = ? AND status = 'open' AND npcs <> ''").bind(now(), id, me.id).run();
+    if (go.meta.changes) await env.DB.prepare("UPDATE battle_people SET state = 'out' WHERE battle_id = ? AND state = 'asked'").bind(id).run();
     return json(await state(env, id, Number(me.id), 0));
   }
   if (what === "moves") {

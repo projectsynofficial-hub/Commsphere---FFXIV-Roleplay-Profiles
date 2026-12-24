@@ -62,6 +62,7 @@ public sealed class CombatConfig
     public bool Glass { get; set; } = true;
     public bool ClearScreen { get; set; } = true;  // hotbars, map and the rest step aside
     public bool Music { get; set; } = true;
+    public bool WithParty { get; set; } = true;   // against NPCs, your party's asked along
     public bool TheirsAuto { get; set; } = true;  // the other side picks its own moves
     public bool FullOverdrive { get; set; }       // for testing: you start with it full, except against other players
     public bool HideName { get; set; }            // for recording: your names are drawn as something else, on your screen only
@@ -82,7 +83,7 @@ public sealed class CombatConfig
     public Dictionary<string, FightSheet> Sheets { get; set; } = [];
 }
 
-public enum MoveKind { Attack, Skill, Special, White, Black, Item, Defend, Overdrive }
+public enum MoveKind { Attack, Skill, Special, White, Black, Item, Defend, Overdrive, Switch }
 
 public sealed record Move(string Name, MoveKind Kind)
 {
@@ -118,6 +119,7 @@ public sealed record Move(string Name, MoveKind Kind)
 
     public static readonly Move Attack = new("Attack", MoveKind.Attack);
     public static readonly Move Defend = new("Defend", MoveKind.Defend);
+    public static readonly Move Switch = new("Switch", MoveKind.Switch);
 
     /// <summary>What it does, in the battle's own words. Always the same whatever it's been named or made to look like.</summary>
     public string Does
@@ -129,6 +131,7 @@ public sealed record Move(string Name, MoveKind Kind)
             return Kind switch
             {
                 MoveKind.Attack => "Medium damage to an enemy.",
+                MoveKind.Switch => "Swap places with someone who's waiting. They take your turn.",
                 MoveKind.Defend => "Halves damage to you until your next turn." + soon,
                 MoveKind.Overdrive when Shields => $"Overdrive. Halves damage to {(SelfOnly ? "you" : "an ally")} until {(SelfOnly ? "your" : "their")} next turn.",
                 MoveKind.Overdrive when Boosts => $"Overdrive. {(SelfOnly ? "Your" : "An ally's")} next attack hits half as hard again.",
@@ -183,6 +186,10 @@ public sealed class Fighter
 
     private static readonly HashSet<string> Titles = ["the", "a", "an", "dr", "mr", "mrs", "ms", "miss", "sir", "ser", "dame", "lady", "lord", "king", "queen", "prince", "princess", "captain", "commander", "father", "mother", "brother", "sister", "master", "mistress", "professor", "old", "young", "big", "little"];
     public bool Me;
+    public bool Player;           // somebody's playing them, here or elsewhere
+    public bool Benched;          // waiting to be switched in
+    public bool Gone;             // fled or dropped out
+    public float HpTimes = 1;     // a whole party's enemies can take more
     public ulong ObjectId;
     public float[]? Frame;           // your own framing of it, if you set one
     public string Picture = "";    // their profile picture, for the turn order
@@ -198,7 +205,7 @@ public sealed class Fighter
     public float Clock;           // lower goes sooner
     public int Turns;
 
-    public int MaxHp => 180 + 36 * Points[0];
+    public int MaxHp => (int)MathF.Round((180 + 36 * Points[0]) * HpTimes);
     public int MaxMp => 20 + 6 * Points[2];
     public bool Up => Hp > 0;
     public bool Low => Up && Hp * 4 <= MaxHp;
@@ -227,7 +234,17 @@ public sealed record Blow(int Number, Fighter By, Fighter To, Move Move, Outcome
 public sealed class Fight(Func<int, int>? roll = null)
 {
     /// <summary>Goes up whenever a change here would make the same battle come out differently. Only the same ones can play together.</summary>
-    public const int Rules = 1;
+    public const int Rules = 2;
+
+    /// <summary>How many players a side has on the field at once, as in FFX. The others wait and are switched in.</summary>
+    public const int Front = 3;
+
+    /// <summary>
+    /// How much more or less HP an NPC on the other side has: more against several players, and less for each when there are
+    /// several of them, so a pack is about as long a fight as one on its own. A boss is a boss whoever it's with.
+    /// </summary>
+    public static float FoeHp(int players, int foes, bool boss) =>
+        (1 + 0.6f * (Math.Clamp(players, 1, Front) - 1)) * (boss || foes <= 1 ? 1 : Math.Max(0.28f, 1.4f / foes));
 
     private readonly Func<int, int> roll = roll ?? (n => Random.Shared.Next(1, n + 1));   // 1 to n
     public readonly List<Fighter> All = [];
@@ -238,13 +255,19 @@ public sealed class Fight(Func<int, int>? roll = null)
     /// <summary>Everyone has their own copy of this fight, so nothing may depend on which side is yours.</summary>
     public bool Shared;
 
-    public IEnumerable<Fighter> Side(bool ours) => All.Where(f => f.Ours == ours);
+    /// <summary>Everyone who isn't waiting.</summary>
+    public IEnumerable<Fighter> Field => All.Where(f => !f.Benched);
+    public IEnumerable<Fighter> Side(bool ours) => Field.Where(f => f.Ours == ours);
+    /// <summary>Those waiting who could come in.</summary>
+    public IEnumerable<Fighter> Bench(bool ours) => All.Where(f => f.Benched && f.Up && !f.Gone && f.Ours == ours);
+    // as in FFX, it's lost when everyone on the field is down, whoever's still waiting
     public bool Over => !Side(true).Any(f => f.Up) || !Side(false).Any(f => f.Up);
     public bool Won => Side(true).Any(f => f.Up) && !Side(false).Any(f => f.Up);
 
     public void Begin()
     {
         foreach (var f in All) f.Ready();
+        if (Shared) foreach (var side in new[] { true, false }) foreach (var f in All.Where(f => f.Ours == side && f.Player).Skip(Front)) f.Benched = true;
         Now = Pick(All, last, row);
         if (Now != null) Now.Defending = false;
     }
@@ -256,7 +279,7 @@ public sealed class Fight(Func<int, int>? roll = null)
     /// </summary>
     private Fighter? Pick(IEnumerable<Fighter> all, Fighter? prev, int row)
     {
-        var up = all.Where(f => f.Up).ToList();
+        var up = all.Where(f => f.Up && !f.Benched).ToList();
         if (row >= 2 && up.Count > 1) up.Remove(prev!);
         return up.OrderBy(f => f.Clock).ThenBy(f => f == prev).ThenByDescending(f => !Shared && f.Ours).ThenBy(All.IndexOf).FirstOrDefault();
     }
@@ -292,9 +315,9 @@ public sealed class Fight(Func<int, int>? roll = null)
 
     /// <summary>Who it can be used on: the other side, or for anything kind, your own with yourself first.</summary>
     public IEnumerable<Fighter> Targets(Fighter by, Move m) =>
-        m.Kind == MoveKind.Defend || m.SelfOnly && m.Friendly ? [by] : m.Wakes > 0 ? All.Where(f => !f.Up && f.Ours == by.Ours) : All.Where(f => f.Up && f.Ours == (m.Friendly ? by.Ours : !by.Ours)).OrderByDescending(f => f == by);
+        m.Kind == MoveKind.Switch ? Bench(by.Ours) : m.Kind == MoveKind.Defend || m.SelfOnly && m.Friendly ? [by] : m.Wakes > 0 ? Field.Where(f => !f.Gone && !f.Up && f.Ours == by.Ours) : Field.Where(f => f.Up && f.Ours == (m.Friendly ? by.Ours : !by.Ours)).OrderByDescending(f => f == by);
 
-    public bool Can(Fighter f, Move m) => m.Kind == MoveKind.Item ? f.Bag.GetValueOrDefault(m.Name) > 0 && Targets(f, m).Any() : m.Kind == MoveKind.Overdrive ? f.Overdrive >= 1 : f.Mp >= m.Cost;
+    public bool Can(Fighter f, Move m) => m.Kind == MoveKind.Switch ? Bench(f.Ours).Any() : m.Kind == MoveKind.Item ? f.Bag.GetValueOrDefault(m.Name) > 0 && Targets(f, m).Any() : m.Kind == MoveKind.Overdrive ? f.Overdrive >= 1 : f.Mp >= m.Cost;
 
     /// <summary>
     /// Rolls the move and pays for it; nothing lands until <see cref="Land"/>, so the numbers change as the blow connects.
@@ -349,10 +372,25 @@ public sealed class Fight(Func<int, int>? roll = null)
     /// <summary>Somebody's gone. If it was their turn it's the next one's. True if that ends it.</summary>
     public bool Leave(Fighter f)
     {
-        f.Hp = 0; f.Overdrive = 0;
+        f.Hp = 0; f.Overdrive = 0; f.Gone = true;
         if (Over) { Now = null; return true; }
-        if (Now == f) { last = f; Now = Pick(All, last, row); if (Now != null) Now.Defending = false; }
+        if (Now == f) { Now = Pick(All, last, row); if (Now != null) Now.Defending = false; }
         return false;
+    }
+
+    /// <summary>
+    /// FFX's Switch: the one whose turn it is steps back, and somebody who's waiting takes the turn instead, there and then. It
+    /// costs nothing. Whoever's down gets no turn, so they can't be switched out, and nobody fills the place of someone who's left.
+    /// </summary>
+    public bool Switch(Fighter who)
+    {
+        if (Now is not { } f || !who.Benched || !who.Up || who.Gone || who.Ours != f.Ours) return false;
+        who.Benched = false;
+        who.Defending = false;
+        who.Clock = f.Clock;
+        f.Benched = true;
+        Now = who;
+        return true;
     }
 
     /// <summary>The blow connects.</summary>

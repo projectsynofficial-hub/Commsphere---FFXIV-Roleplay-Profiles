@@ -9,7 +9,7 @@ namespace Commsphere.UI;
 
 /// <summary>
 /// The hover card (TRP3's tooltip): mouse over a Commsphere player and a small card follows the cursor
-/// with their name, title, IC/OOC, race and job, Now Playing and OOC note. It never takes clicks.
+/// with their name, title, IC/OOC, race and job, Currently and OOC note. It never takes clicks.
 /// </summary>
 public sealed class HoverCard : Window
 {
@@ -112,7 +112,7 @@ public sealed class HoverCard : Window
 
         var y = min.Y + 7 * S;
         using (Use(Menu))
-            Text(new Vector2(min.X + pad, y), Fit(card.DisplayName(name), tp.X - 8 * S - min.X - pad), FromHex(c.NameColor, White));
+            Text(new Vector2(min.X + pad, y), Fit(card.DisplayName(name), tp.X - 8 * S - min.X - pad), Legible(FromHex(c.NameColor, White)));
         y += 27 * S;
         using (Use(Small))
         {
@@ -125,7 +125,7 @@ public sealed class HoverCard : Window
         {
             if (playing != "")
             {
-                Text(new Vector2(min.X + pad, y), "NOW PLAYING", Gold);
+                Text(new Vector2(min.X + pad, y), "CURRENTLY", Gold);
                 y = TextWrapped(new Vector2(min.X + pad, y + 16 * S), playing, White, max.X - pad) + 4 * S;
             }
             if (ooc != "")

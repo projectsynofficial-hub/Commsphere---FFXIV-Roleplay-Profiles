@@ -11,7 +11,7 @@ namespace Commsphere.UI;
 /// The target card: a compact Blitzball match-HUD panel for the player you target.
 /// Portrait (their chosen profile picture), name, IC/OOC tag, Race · Job, a stat row in the
 /// Blitzball style (teal label, orange value, even columns), At a Glance icons you hover to read,
-/// and Now Playing when they've set it. Click it to open their profile, drag it to move it.
+/// and Currently when they've set it. Click it to open their profile, drag it to move it.
 /// </summary>
 public sealed class TargetStrip : Window
 {
@@ -22,6 +22,10 @@ public sealed class TargetStrip : Window
     private static bool dragged;
     private static float petLineY = float.MaxValue;   // where the "with" line was last drawn, for clicks
     private const float CardW = 330;
+    private static ulong closed;                      // the one you closed it for: it's back when you target somebody else
+    private static bool sizing;
+    private static Vector2 sizeFrom;
+    private static float sizeWas;
 
     public TargetStrip() : base("##CommsphereTarget",
         ImGuiWindowFlags.NoDecoration | ImGuiWindowFlags.NoBackground | ImGuiWindowFlags.NoSavedSettings |
@@ -39,6 +43,8 @@ public sealed class TargetStrip : Window
         // a player, or someone's chocobo companion (then the card is the chocobo's pet profile)
         chocobo = false;
         var t = Plugin.Tm.Target;
+        if (closed != 0 && t?.GameObjectId != closed) closed = 0;
+        if (closed != 0) return false;
         IPlayerCharacter? target = t as IPlayerCharacter;
         // you targeted a pet: someone's minion or chocobo companion; its card shows, found through its owner
         uint targetMinion = 0;
@@ -99,7 +105,9 @@ public sealed class TargetStrip : Window
         var p = Plugin.Cache.Get(name, world);
         if (p == null)
             return;
-        S = ImGuiHelpers.GlobalScale;
+        var scale = Math.Clamp(Plugin.Config.TargetCardScale, 0.6f, 2f);
+        S = ImGuiHelpers.GlobalScale * scale;
+        ImGui.SetWindowFontScale(scale);
         var key = Configuration.Key(name, world);
         var hidden = MainWindow.IsMatureHidden(key, p.Card);
         var pos = ImGui.GetCursorScreenPos();
@@ -113,11 +121,51 @@ public sealed class TargetStrip : Window
         }
         ImGui.SetCursorScreenPos(pos);
         ImGui.Dummy(size);
+        ImGui.SetWindowFontScale(1);
+    }
+
+    /// <summary>The X in the corner and the grip in the other, there while you're pointing at the card. True if the mouse is busy with one of them.</summary>
+    private static bool Corners(Vector2 min, Vector2 max, bool hover, bool active, bool clicked)
+    {
+        var cfg = Plugin.Config;
+        var mouse = ImGui.GetMousePos();
+        var x = new Vector2(max.X - 14 * S, min.Y + 14 * S);
+        var onX = hover && !sizing && Vector2.Distance(mouse, x) < 11 * S;
+        var onGrip = hover && mouse.X > max.X - 22 * S && mouse.Y > max.Y - 22 * S;
+        if (onGrip && ImGui.IsMouseClicked(ImGuiMouseButton.Left)) { sizing = true; sizeFrom = mouse; sizeWas = cfg.TargetCardScale; }
+        if (onGrip && ImGui.IsMouseDoubleClicked(ImGuiMouseButton.Left)) { sizing = false; cfg.TargetCardScale = 1; cfg.Save(); }
+        var held = sizing;
+        if (sizing)
+        {
+            var wide = Math.Max(120, CardW * ImGuiHelpers.GlobalScale * sizeWas);
+            cfg.TargetCardScale = Math.Clamp(sizeWas * (1 + (mouse.X - sizeFrom.X + mouse.Y - sizeFrom.Y) / wide), 0.6f, 2f);
+            if (!active) { sizing = false; cfg.Save(); }
+        }
+        if (clicked && onX) { closed = Plugin.Tm.Target?.GameObjectId ?? 0; Sfx.Request(Sfx.Kind.Back); }
+        if (hover || held)
+        {
+            var c = U(onX ? Gold : new Vector4(0.8f, 0.95f, 1f, 0.9f));
+            DL.AddCircleFilled(x, 9 * S, U(0.02f, 0.05f, 0.15f, 0.95f), 24);
+            DL.AddCircle(x, 9 * S, U(onX ? Gold : new Vector4(0.45f, 0.9f, 1f, 0.7f)), 24, 1.2f * S);
+            DL.AddLine(x - new Vector2(3.5f * S), x + new Vector2(3.5f * S), c, 1.8f * S);
+            DL.AddLine(x + new Vector2(-3.5f, 3.5f) * S, x + new Vector2(3.5f, -3.5f) * S, c, 1.8f * S);
+            for (var i = 1; i <= 3; i++)
+                DL.AddLine(new Vector2(max.X - 4 * S, max.Y - (4 + i * 5) * S), new Vector2(max.X - (4 + i * 5) * S, max.Y - 4 * S), U(onGrip || held ? Gold : new Vector4(0.55f, 0.88f, 1f, 0.85f)), 1.6f * S);
+            if (onGrip || held) ImGui.SetTooltip("Drag to resize. Double-click for the usual size.");
+            else if (onX) ImGui.SetTooltip("Close. It's back when you target someone else.");
+        }
+        return onX || onGrip || held;
     }
 
     /// <summary>The card as others see you (on the My Status page).</summary>
     public static Vector2 DrawPreview(Vector2 pos, string name, string world, Status status, Card? card) =>
         Draw(pos, name, world, status, card, live: false);
+
+    private static bool OnCorner(Vector2 min, Vector2 max)
+    {
+        var m = ImGui.GetMousePos();
+        return sizing || Vector2.Distance(m, new Vector2(max.X - 14 * S, min.Y + 14 * S)) < 11 * S || m.X > max.X - 22 * S && m.Y > max.Y - 22 * S;
+    }
 
     /// <summary>The card's width, for laying pages out around it.</summary>
     public static float Width => CardW * S;
@@ -136,19 +184,19 @@ public sealed class TargetStrip : Window
         var clicked = ImGui.InvisibleButton($"##petcard{pet.Id}", max - min);
         var hover = ImGui.IsItemHovered();
         var active = ImGui.IsItemActive();
-        if (active && !cfg.TargetCardLocked && ImGui.IsMouseDragging(ImGuiMouseButton.Left))
+        if (active && !sizing && !cfg.TargetCardLocked && ImGui.IsMouseDragging(ImGuiMouseButton.Left))
         {
             var d = ImGui.GetIO().MouseDelta;
             if (d != Vector2.Zero) { dragged = true; cfg.TargetCardX += (int)d.X; cfg.TargetCardY += (int)d.Y; }
         }
-        if (clicked && !dragged) { Sfx.Request(Sfx.Kind.Open); Plugin.Main.ShowPlayer(name, world, Show.Pets, pet.Id); }
+        if (clicked && !dragged && !OnCorner(min, max)) { Sfx.Request(Sfx.Kind.Open); Plugin.Main.ShowPlayer(name, world, Show.Pets, pet.Id); }
         if (!active && dragged) { dragged = false; cfg.Save(); }
 
         DL.AddRectFilledMultiColor(min, max, U(0.03f, 0.13f, 0.34f, 0.92f), U(0.02f, 0.09f, 0.25f, 0.92f), U(0.01f, 0.05f, 0.16f, 0.92f), U(0.02f, 0.08f, 0.22f, 0.92f));
         DL.AddRect(min, max, U(hover ? Gold : new Vector4(0.45f, 0.9f, 1f, 0.55f)), 0, ImDrawFlags.None, 1.2f * S);
         Brackets(min - new Vector2(3 * S), max + new Vector2(3 * S));
         PetView.Draw(min + new Vector2(pad), w - 2 * pad, pet, compact: true);
-        if (hover && ImGui.IsMouseHoveringRect(min, new Vector2(max.X, min.Y + 70 * S)))   // over the name, not the icons
+        if (!Corners(min, max, hover, active, clicked) && hover && ImGui.IsMouseHoveringRect(min, new Vector2(max.X, min.Y + 70 * S)))   // over the name, not the icons
             ImGui.SetTooltip($"Click to open {PetView.DisplayName(pet)}'s profile. Drag to move this card.");
         return max - min;
     }
@@ -169,7 +217,7 @@ public sealed class TargetStrip : Window
             if (c.Age != "") stats.Add(("AGE", c.Age, Orange));
             if (c.Pronouns != "") stats.Add(("PRO", c.Pronouns, Orange));
             if (c.Height != "") stats.Add(("HGT", c.Height, Orange));
-            if (c.Job != "") stats.Add(("JOB", c.Job, c.JobColor == "" ? Orange : FromHex(c.JobColor, Orange)));
+            if (c.Job != "") stats.Add(("JOB", c.Job, c.JobColor == "" ? Orange : Legible(FromHex(c.JobColor, Orange))));
         }
         var prof = card?.Misc.Proficiency ?? 0;
         var playing = cfg.TargetShowNowPlaying ? status.Currently.Trim() : "";
@@ -185,7 +233,21 @@ public sealed class TargetStrip : Window
         // top block: the portrait at its own 3:4 shape down the left; name, details and stats beside it
         var picW = 72 * S;
         var picH = picW / 0.75f;
-        var headH = Math.Max(picH / S + 20, 124);   // room for two stat rows beside it
+        // two to a row, all in the same size of letters; one too long even for the smaller size gets a row to itself
+        var statCol = (w - pad - (pad + picW + 14 * S)) / 2;
+        float StatW((string L, string V, Vector4 Col) s, bool large) { float l; using (Use(Small)) l = Measure(s.L).X; using (Use(large ? Menu : Small)) return l + Measure(Disguise.Of(s.V)).X + (large ? 12 : 6) * S; }
+        var bigStats = stats.All(s => StatW(s, true) <= statCol);
+        var spots = new List<(int Row, int Col, bool Whole)>();
+        int statRow = 0, statAt = 0;
+        foreach (var s in stats)
+        {
+            var whole = !bigStats && StatW(s, false) > statCol;
+            if (whole && statAt == 1) { statRow++; statAt = 0; }
+            spots.Add((statRow, statAt, whole));
+            if (whole || statAt == 1) { statRow++; statAt = 0; } else statAt = 1;
+        }
+        var statRows = statRow + statAt;
+        var headH = Math.Max(picH / S + 20, 68 + 28 * Math.Max(2, statRows));
         var h = headH * S;
         h += rows.Count * 20 * S;
         if (glances.Count > 0) h += 56 * S;   // heading + icons
@@ -199,14 +261,14 @@ public sealed class TargetStrip : Window
         var max = pos + new Vector2(w, h);
 
         // ---- whole card: click opens the profile, drag moves it (live card only) ----
-        var hover = false;
+        bool hover = false, active = false, clicked = false;
         if (live)
         {
             ImGui.SetCursorScreenPos(min);
-            var clicked = ImGui.InvisibleButton("##targetcard", max - min);
+            clicked = ImGui.InvisibleButton("##targetcard", max - min);
             hover = ImGui.IsItemHovered();
-            var active = ImGui.IsItemActive();
-            if (active && !cfg.TargetCardLocked && ImGui.IsMouseDragging(ImGuiMouseButton.Left))
+            active = ImGui.IsItemActive();
+            if (active && !sizing && !cfg.TargetCardLocked && ImGui.IsMouseDragging(ImGuiMouseButton.Left))
             {
                 var d = ImGui.GetIO().MouseDelta;
                 if (d != Vector2.Zero)
@@ -216,7 +278,7 @@ public sealed class TargetStrip : Window
                     cfg.TargetCardY += (int)d.Y;
                 }
             }
-            if (clicked && !dragged)
+            if (clicked && !dragged && !OnCorner(min, max))
             {
                 Sfx.Request(Sfx.Kind.Open);
                 // a click on the "with" line opens their Pets section
@@ -247,7 +309,7 @@ public sealed class TargetStrip : Window
         Vector2 ts;
         using (Use(Small)) ts = Measure(tag);
         var tagCol = on ? Green : Soft;
-        var tp = new Vector2(max.X - pad - ts.X - 12 * S, min.Y + 10 * S);
+        var tp = new Vector2(max.X - pad - ts.X - 12 * S - (hover ? 18 * S : 0), min.Y + 10 * S);     // beside the X while that's there
         DL.AddRectFilled(tp, tp + ts + new Vector2(12, 4) * S, U(tagCol with { W = 0.18f }));
         DL.AddRect(tp, tp + ts + new Vector2(12, 4) * S, U(tagCol), 0, ImDrawFlags.None, 1f * S);
         using (Use(Small)) Text(tp + new Vector2(6, 2) * S, tag, tagCol);
@@ -256,7 +318,7 @@ public sealed class TargetStrip : Window
         var nx = pp.X + picW + 14 * S;
         var nameRight = tp.X - 8 * S;
         using (Use(Menu))
-            Text(new Vector2(nx, min.Y + 12 * S), Fit(card?.DisplayName(name) ?? name, nameRight - nx), FromHex(c?.NameColor, White));
+            Text(new Vector2(nx, min.Y + 12 * S), Fit(card?.DisplayName(name) ?? name, nameRight - nx), Legible(FromHex(c?.NameColor, White)));
         var sub = c == null || c.Race.Trim() == "" ? world : c.Race;   // job has its own stat slot
         using (Use(Small))
             Text(new Vector2(nx + 1 * S, min.Y + 40 * S), Fit(sub, max.X - pad - nx), Teal);
@@ -267,21 +329,21 @@ public sealed class TargetStrip : Window
         {
             var sy = min.Y + 68 * S;
             var colW = (max.X - pad - nx) / 2;
-            var i = 0;
-            foreach (var (l, v, col) in stats.Take(4))
+            var i = statRow * 2 + statAt;
+            for (var n = 0; n < stats.Count; n++)
             {
-                var cx = nx + (i % 2) * colW;
-                var ry = sy + (i / 2) * 28 * S;
+                var (l, v, col) = stats[n];
+                var cx = nx + spots[n].Col * colW;
+                var ry = sy + spots[n].Row * 28 * S;
                 float lw;
                 using (Use(Small)) { lw = Measure(l).X; Text(new Vector2(cx, ry + 6 * S), l, Teal); }
-                using (Use(Menu)) Text(new Vector2(cx + lw + 6 * S, ry), Fit(v, colW - lw - 12 * S), col);
-                i++;
+                using (Use(bigStats ? Menu : Small)) Text(new Vector2(cx + lw + 6 * S, ry + (bigStats ? 0 : 6 * S)), Fit(v, (spots[n].Whole ? colW * 2 : colW) - lw - 6 * S), col);
             }
             // badges (NEWCOMER, AWAY...) fill the next free stat slot
             using (Use(Small))
                 foreach (var (flag, fcol) in Flags(prof, status.Pstatus, status.Lfrp))
                 {
-                    if (i >= 4) break;
+                    if (i >= Math.Max(4, statRows * 2)) break;
                     Text(new Vector2(nx + (i % 2) * colW, sy + (i / 2) * 28 * S + 6 * S), flag, fcol);
                     i++;
                 }
@@ -350,12 +412,12 @@ public sealed class TargetStrip : Window
             y += 38 * S;
         }
 
-        // Now Playing and OOC note
+        // Currently and OOC note
         if (playing != "")
         {
             using (Use(Small))
             {
-                Text(new Vector2(min.X + pad, y + 2 * S), "NOW PLAYING", Gold);
+                Text(new Vector2(min.X + pad, y + 2 * S), "CURRENTLY", Gold);
                 ImGui.SetCursorScreenPos(new Vector2(min.X + pad, y + 18 * S));
                 WrapAt(max.X - pad);
                 UText(White, playing);
@@ -375,6 +437,7 @@ public sealed class TargetStrip : Window
             }
         }
 
+        if (live && Corners(min, max, hover, active, clicked)) return max - min;
         if (hover && !overGlance)   // the icons show their own text
             ImGui.SetTooltip(cfg.TargetCardLocked ? "Click to open their profile." : "Click to open their profile. Drag to move this card.");
         return max - min;
@@ -468,7 +531,7 @@ public sealed class Toolbar : Window
         var bx = pos.X + textX + textW + 16 * S;
         var buttons = new List<(string, string, Action)>
                  {
-                     ("Status", "Open My Status: set what your character is up to (Now Playing) and your OOC note.", () => { Plugin.Main.Page = Page.Broadcast; Plugin.Main.IsOpen = true; }),
+                     ("Status", "Open My Status: set what your character is up to and your OOC note.", () => { Plugin.Main.Page = Page.Broadcast; Plugin.Main.IsOpen = true; }),
                      ("Profile", "Switch which profile this character uses.", () => ImGui.OpenPopup("tb_wear")),
                      ("NPC", "NPC speech: voice an NPC in a scene (also /sphere npc).", () => Plugin.Npc.IsOpen = !Plugin.Npc.IsOpen),
                  };

@@ -43,6 +43,8 @@ public sealed class ChallengeWindow : Window
         // it opens by itself when someone asks you, and goes when the battle's on or it's been called off
         var now = Duel.Now;
         if (now == was) return;
+        if (now == Duel.Stage.Asking && Duel.State?.Party == true) IsOpen = true;
+        if (now == Duel.Stage.None && was == Duel.Stage.Asking && Duel.Note == "") IsOpen = false;
         if (now == Duel.Stage.Asked) { block = false; IsOpen = true; }
         if (now == Duel.Stage.Fighting) IsOpen = false;
         if (now == Duel.Stage.None && was is Duel.Stage.Asked or Duel.Stage.Joined) IsOpen = false;
@@ -149,6 +151,22 @@ public sealed class ChallengeWindow : Window
 
     private static void Sides(DuelState s)
     {
+        if (s.Party)
+        {
+            ImGui.TextColored(Aqua, "Against");
+            foreach (var n in s.Npcs.Where(n => n.Side != 0)) ImGui.TextColored(White, "   " + n.Name + (n.Boss ? "  (boss)" : ""));
+            ImGui.Dummy(new Vector2(1, 4 * S));
+            ImGui.TextColored(Aqua, "Your party");
+            foreach (var p in s.People)
+            {
+                ImGui.TextColored(p.State == "out" ? Soft : White, "   " + Disguise.Of(p.Display));
+                ImGui.SameLine(300 * S);
+                var (word, col) = p.State switch { "in" => ("In", Gold), "out" => ("Sitting out", Orange), _ => ("Deciding", Soft) };
+                ImGui.TextColored(col, word);
+            }
+            if (s.People.Count(p => p.State != "out") > Fight.Front) ImGui.TextColored(Soft, "Three fight at a time. The others wait to be switched in.");
+            return;
+        }
         var you = s.People.FirstOrDefault(p => p.You)?.Side ?? 0;
         foreach (var side in new[] { you, 1 - you })
         {
@@ -174,9 +192,10 @@ public sealed class ChallengeWindow : Window
 
     private void Waiting(DuelState s)
     {
-        Title(Duel.Now == Duel.Stage.Asking ? $"Waiting for {s.People.FirstOrDefault(p => p.Lead && p.Side == 1)?.Display}" : "Getting ready");
+        Title(Duel.Now == Duel.Stage.Asking ? s.Party ? "Waiting for your party" : $"Waiting for {s.People.FirstOrDefault(p => p.Lead && p.Side == 1)?.Display}" : "Getting ready");
         Sides(s);
         Timer();
+        if (s.Party && Duel.Now == Duel.Stage.Asking && s.People.Any(p => !p.You && p.State == "in") && Button("Start now", 150)) { Sfx.Request(Sfx.Kind.Confirm); Duel.StartNow(); }
         if (Button(Duel.Now == Duel.Stage.Asking ? "Call it off" : "Flee", 150, true)) { Sfx.Request(Sfx.Kind.Back); Duel.Leave(); IsOpen = false; }
         EndButtons();
     }
@@ -185,13 +204,14 @@ public sealed class ChallengeWindow : Window
     {
         var who = s.People.FirstOrDefault(p => p.Lead && p.Side == 0);
         var you = s.People.FirstOrDefault(p => p.You);
-        Title(you?.Side == 0 ? $"{who?.Display} wants you in a battle!" : $"{who?.Display} wants to battle!");
-        if (s.People.Count > 2) Sides(s);
+        Title(s.Party ? $"{who?.Display} is starting a battle. Are you in?" : you?.Side == 0 ? $"{who?.Display} wants you in a battle!" : $"{who?.Display} wants to battle!");
+        if (s.Party || s.People.Count > 2) Sides(s);
         else ImGui.TextColored(Soft, who == null ? "" : Disguise.Of($"{who.Name}, {who.World}"));
         Timer();
-        if (Button("Battle", 190)) { Sfx.Request(Sfx.Kind.Confirm); Duel.Answer(true, false); return; }
-        if (Button("Flee", 150, true)) { Sfx.Request(Sfx.Kind.Back); Duel.Answer(false, block); IsOpen = false; return; }
+        if (Button(s.Party ? "I'm in" : "Battle", 190)) { Sfx.Request(Sfx.Kind.Confirm); Duel.Answer(true, false); return; }
+        if (Button(s.Party ? "Sit out" : "Flee", 150, true)) { Sfx.Request(Sfx.Kind.Back); Duel.Answer(false, block); IsOpen = false; return; }
         EndButtons();
+        if (s.Party) return;
         ImGui.Checkbox($"Block further battle requests from {who?.Name}", ref block);
         if (block) ImGui.TextColored(Soft, "Goes with Flee. You can unblock them in Settings, Battles.");
     }

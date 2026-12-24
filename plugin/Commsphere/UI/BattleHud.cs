@@ -76,6 +76,7 @@ public static class BattleHud
             });
             if (phase == CombatStage.Phase.Pick) Commands(fight);
             else if (phase == CombatStage.Phase.Write) Writing();
+            if (CombatStage.Calling is { } called) Called(fight, called);
             if (phase is CombatStage.Phase.Pick or CombatStage.Phase.Write) Since(fight);
             if (results) Results(fight, phase == CombatStage.Phase.Won);
         }
@@ -270,7 +271,7 @@ public static class BattleHud
             text = CombatStage.Heard ? CombatStage.FiresIn > 5 ? "More to come." : CombatStage.PickedTarget?.Short ?? "" : "Write what you try to do, then send it.";
         else if (phase == CombatStage.Phase.Pick && aiming != null) text = pointedAt?.Short ?? "Choose a target.";
         else if (phase == CombatStage.Phase.Pick && pointed is { } m) text = About(m);
-        else text = phase == CombatStage.Phase.Pick && groupHelp != "" ? groupHelp : $"{fight.Now?.Short}'s turn.";
+        else text = phase == CombatStage.Phase.Pick && groupHelp != "" ? groupHelp : CombatStage.Calling is { } call ? call.Me ? $"{fight.Now?.Short} wants to switch with you." : $"Waiting for {call.Short} to answer." : $"{fight.Now?.Short}'s turn.";
         if (text == "") return;
         var a = o + new Vector2(148 * u, 97 * u);
         var c = o + new Vector2(screen.X - 230 * u, 147 * u);
@@ -394,6 +395,8 @@ public static class BattleHud
     {
         var list = fight.Side(true).ToList();
         // three rows sit where the game puts them; more grow upwards from the same foot
+        var bench = fight.Bench(true).ToList();
+        if (bench.Count > 0) Put(R(1256, 838f - Math.Max(0, list.Count - 3) * 52.5f - 30), "Waiting: " + string.Join(", ", bench.Select(f => f.Short)), 20, new Look { Fit = 520 * u, Edge = 1.6f, Top = new(0.80f, 0.82f, 0.90f, 1), Low = new(0.62f, 0.64f, 0.76f, 1) });
         var y = 838f - Math.Max(0, list.Count - 3) * 52.5f;
         foreach (var f in list)
         {
@@ -517,7 +520,7 @@ public static class BattleHud
         {
             foot = m.Name; tab = "BACK";
             back = () => { aiming = null; scroll = 0; };
-            foreach (var t in fight.Targets(f, m)) lines.Add(new Line(t.Short, "", true, () => { var mv = aiming!; aiming = null; CombatStage.Pick(mv, t); }, m, t));
+            foreach (var t in fight.Targets(f, m)) lines.Add(new Line(m.Kind == MoveKind.Switch ? $"{t.Short}  {t.Hp} HP" : t.Short, "", true, () => { var mv = aiming!; aiming = null; CombatStage.Pick(mv, t); }, m, t));
         }
         else if (group != "")
         {
@@ -531,6 +534,7 @@ public static class BattleHud
             lines.Add(MoveLine(fight, f, f.Moves.FirstOrDefault(x => x.Kind == MoveKind.Attack) ?? Move.Attack));
             foreach (var g in f.Moves.OrderBy(x => x.Shown).Select(GroupOf).Where(g => g != "").Distinct()) lines.Add(new Line(g, "", true, () => { group = g; scroll = 0; }, Help: g switch { "White Magic" => "Cast white magic spells.", "Black Magic" => "Cast black magic spells.", "Special" => "Use special abilities.", "Item" => "Use an item.", _ => "Use skills." }));
             lines.Add(MoveLine(fight, f, Move.Defend));
+            if (f.Me && fight.Can(f, Move.Switch)) lines.Add(MoveLine(fight, f, Move.Switch));
             lines.Add(new Line("Flee", "", true, CombatStage.Flee, Help: "Escape from battle."));
         }
         var ods = back == null && f.Overdrive >= 1 ? f.Moves.Where(x => x.Kind == MoveKind.Overdrive).ToList() : [];
@@ -746,6 +750,31 @@ public static class BattleHud
             Footer(w, m.Name, "BACK", CombatStage.Change);
             if (ImGui.IsWindowHovered() && ImGui.IsMouseClicked(ImGuiMouseButton.Right)) CombatStage.Change();
             if (go) { Sfx.Request(Sfx.Kind.Confirm); CombatStage.Go(); }
+        });
+    }
+
+    /// <summary>Somebody's been asked to switch in. If it's you, it's up to you; if you asked, you can take it back.</summary>
+    private static void Called(Fight fight, Fighter who)
+    {
+        var mine = who.Me;
+        if (!mine && !CombatStage.CanUncall) return;
+        var size = MenuSize * u;
+        Area("##battlemenu", MenuSpot(size), size, () =>
+        {
+            var w = ImGui.GetWindowPos();
+            var rows = mine ? new (string Label, Action Do)[] { ("Switch In", () => CombatStage.AnswerCall(true)), ("Stay Back", () => CombatStage.AnswerCall(false)) } : [("Never Mind", CombatStage.Uncall)];
+            for (var i = 0; i < rows.Length; i++)
+            {
+                var y = 42 + (3 - rows.Length + i) * 52.5f;
+                Vector2 a = w + new Vector2(48, y) * u, b = w + new Vector2(478, y + 46) * u;
+                var (click, hov) = Hit($"##bmcall{i}", a, b - a);
+                Bar(a, b, (0, None), (0.12f, new Vector4(0.24f, 0.28f, 0.62f, 0.7f)), (0.5f, new Vector4(0.29f, 0.25f, 0.70f, hov ? 0.85f : 0.68f)), (1, hov ? new Vector4(0.42f, 0.18f, 0.72f, 0.86f) : new Vector4(0.31f, 0.29f, 0.56f, 0.70f)));
+                Bar(a, b with { Y = a.Y + Math.Max(1, 1.5f * u) }, (0, None), (0.12f, new Vector4(0.62f, 0.72f, 0.82f, 0.75f)), (1, new Vector4(0.62f, 0.66f, 0.80f, 0.7f)));
+                Put(new Vector2((a.X + b.X) / 2 + 14 * u, a.Y + 7 * u), rows[i].Label, 30, new Look { Align = 0.5f });
+                if (hov) Hand(w + new Vector2(70, y + 23) * u);
+                if (click) { Sfx.Request(i == 0 && mine ? Sfx.Kind.Confirm : Sfx.Kind.Back); rows[i].Do(); }
+            }
+            Footer(w, mine ? $"Switch with {fight.Now?.Short}" : $"Calling {who.Short}", "", null);
         });
     }
 
@@ -987,9 +1016,10 @@ public static class BattleHud
 
     private static void Results(Fight fight, bool won)
     {
-        var list = fight.Side(true).ToList();
+        var list = fight.All.Where(f => f.Ours).ToList();     // everyone who was in it, waiting or not
+        var rowH = Math.Min(90, 640f / Math.Max(1, list.Count));
         var x0 = (screen.X - 1530 * u) / 2;
-        var top = won ? 280 : 560;
+        var top = won ? 280 : Math.Min(560, 920 - list.Count * rowH);
         Area("##battleresults", o, screen, () =>
         {
             Vector2 P(float x, float y) => o + new Vector2(x0 + x * u, y * u);
@@ -1007,10 +1037,10 @@ public static class BattleHud
                 // each row slides in from the left, one after another
                 var t = Math.Clamp((Since() - (won ? 3.3f : 3.0f) - i * 0.1f) / 0.25f, 0, 1);
                 var dx = -(1 - t) * (1 - t) * 1700;
-                var y = top + i * 90f;
+                var y = top + i * rowH;
                 Row(f, dx, y);
             }
-            var done = won ? new Vector2(o.X + screen.X - 500 * u, o.Y + 950 * u) : new Vector2(o.X + screen.X / 2, o.Y + (top + list.Count * 90 + 60) * u);
+            var done = won ? new Vector2(o.X + screen.X - 500 * u, o.Y + 950 * u) : new Vector2(o.X + screen.X / 2, o.Y + Math.Min(990, top + list.Count * rowH + 60) * u);
             var (click, hov) = Hit("##bdone", done - new Vector2(260, 26) * u, new Vector2(520, 52) * u);
             Plate(done, 340 * u, "Finish", 0, hov);
             if (click) { Sfx.Request(Sfx.Kind.Confirm); CombatStage.Stop(); }

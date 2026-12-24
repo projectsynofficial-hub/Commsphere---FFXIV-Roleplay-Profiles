@@ -92,7 +92,7 @@ public static unsafe class CombatStage
         Fight.Begin();
         zone = Plugin.Cs.TerritoryType;
         Pops.Clear(); actors.Clear(); Pins.Clear(); beats.Clear();
-        Acting = null;
+        Acting = null; Calling = null;
         Unpick();
         camSaved = false;
         opened = false;
@@ -105,7 +105,9 @@ public static unsafe class CombatStage
     {
         if (Fight == null || by == null) return false;
         if (d.Left != 0) return !Fight.Leave(by);
+        if (d.Move.Kind == MoveKind.Switch) { if (d.O == (int)Say.Yes) Fight.Switch(by); return true; }
         if (Fight.Now != by || Spectate.Target(d) is not { } to) return false;
+
         var b = Fight.Receive(d, to);
         Fight.Land(b);
         Fight.Next(b.Move);
@@ -115,7 +117,7 @@ public static unsafe class CombatStage
     /// <summary>Everyone as they are by now: down, winded or standing.</summary>
     public static void Poses()
     {
-        foreach (var f in Fight?.All ?? [])
+        foreach (var f in Fight?.Field ?? [])
             if (Of(f) is { } a) { if (!f.Up) a.Pose(Fallen, Fall); else if (f.Low) a.Pose(Winded, WindedStart); }
     }
 
@@ -132,7 +134,7 @@ public static unsafe class CombatStage
         Pops.Clear();
         actors.Clear(); Pins.Clear();
         beats.Clear();
-        Acting = null;
+        Acting = null; Calling = null;
         Unpick();
         CameraSave();
         opened = false;
@@ -187,6 +189,14 @@ public static unsafe class CombatStage
     public static void Pick(Move m, Fighter to)
     {
         if (Now != Phase.Pick || Fight?.Now is not { } f || !Fight.Can(f, m)) return;
+        if (m.Kind == MoveKind.Switch)
+        {
+            Unpick();
+            Calling = to;
+            To(Phase.Theirs);
+            Duel.Speak(f, to, Say.Ask);
+            return;
+        }
         Picked = m;
         PickedTarget = to;
         posts.Clear();
@@ -201,6 +211,7 @@ public static unsafe class CombatStage
     public static void Flee()
     {
         if (Fight?.Now is not { } who || Now is not (Phase.Pick or Phase.Write)) return;
+        if (Online) who = Fight.All.First(f => f.Me);         // it may be an NPC's turn you're playing
         Unpick();
         Acting = new Blow(0, who, who, new Move("Flee", MoveKind.Special), Outcome.Defend, 0, 0, 0, false, false, "");
         To(Phase.Act);
@@ -1228,11 +1239,89 @@ public static unsafe class CombatStage
         NextTurn();
     }
 
+    // ---------- three at a time ----------
+
+    /// <summary>Calling someone in, their answer, or thinking better of it.</summary>
+    public enum Say { Ask, Yes, No, Never }
+
+    /// <summary>Who's been asked to switch in and hasn't answered. The turn waits for them.</summary>
+    public static Fighter? Calling { get; private set; }
+
+    /// <summary>It's you who's being called in.</summary>
+    public static bool Called => Calling?.Me == true;
+
+    /// <summary>You asked, and can still take it back.</summary>
+    public static bool CanUncall => Calling != null && Fight?.Now?.Me == true;
+
+    public static void AnswerCall(bool yes)
+    {
+        if (Fight?.Now is { } from && Calling is { Me: true } me) Duel.Speak(me, from, yes ? Say.Yes : Say.No);
+    }
+
+    public static void Uncall()
+    {
+        if (CanUncall) Duel.Speak(Fight!.Now!, Calling!, Say.Never);
+    }
+
+    /// <summary>
+    /// Any of those, once the server has it in order. Nothing's done before then, not even for whoever said it: taking it back and
+    /// saying yes can cross, and everyone has to agree which came first.
+    /// </summary>
+    private static void Said(Fighter by, Fighter? to, Say what)
+    {
+        if (Fight?.Now is not { } turn || to == null) return;
+        switch (what)
+        {
+            case Say.Ask when by == turn && to.Benched && to.Up && !to.Gone:
+                Calling = to;
+                if (Now != Phase.Theirs) { Unpick(); To(Phase.Theirs); }
+                if (to.Me) Sfx.Request(Sfx.Kind.Open);
+                break;
+            case Say.Ask when by == turn:                   // they'd just gone
+                NextTurn();
+                break;
+            case Say.Yes when by == Calling:
+                Trade(by);
+                break;
+            case Say.No when by == Calling:
+                if (!Watching) Plugin.Chat.Print(Disguise.Of($"[Commsphere] {by.Name} stays back."));
+                NextTurn();
+                break;
+            case Say.Never when by == turn && Calling != null:
+                NextTurn();
+                break;
+        }
+    }
+
+    /// <summary>The one whose turn it is steps back, and the one they called takes the turn.</summary>
+    private static void Trade(Fighter come)
+    {
+        if (Fight?.Now is not { } go || !Fight.Switch(come)) return;
+        Calling = null;
+        Unpick();
+        Acting = null;
+        To(Phase.Act);
+        beats.Clear();
+        beatStart = DateTime.UtcNow;
+        Sfx.Request(Sfx.Kind.Confirm);
+        if (!Watching) Plugin.Chat.Print(Disguise.Of($"[Commsphere] {come.Name} switches in for {go.Name}."));
+        // you're never moved. Anyone else takes the empty place, unless it's where you're standing
+        Vector3? place = !go.Me && Of(go) is { } g ? g.Home : null;
+        if (!go.Me && Of(go) is { } old) { old.Restore(); actors.Remove(go); }
+        if (Of(come) is { } a)
+        {
+            if (!come.Me && place is { } p) { a.Station = p - a.Real; a.Move(Vector3.Zero); }
+            Ready(come);
+        }
+        On(0.9, NextTurn);
+    }
+
     private static void NextTurn()
     {
         Unpick();
+        Calling = null;
         if (Watching) { To(Phase.Theirs); return; }
-        To(Online ? Fight!.Now!.Me ? Phase.Pick : Phase.Theirs : Fight!.Now!.Ours || !Cfg.TheirsAuto ? Phase.Pick : Phase.Theirs);
+        To(Online && !Duel.Runs(Fight!.Now) ? Fight!.Now!.Me ? Phase.Pick : Phase.Theirs : Fight!.Now!.Ours || !Cfg.TheirsAuto ? Phase.Pick : Phase.Theirs);
         CameraField();
         if (Now == Phase.Pick) Sfx.Request(Sfx.Kind.Open);
     }
@@ -1241,6 +1330,7 @@ public static unsafe class CombatStage
     private static void Heed(Fighter by, DuelMove d)
     {
         if (d.Left != 0) { Went(by); return; }
+        if (d.Move.Kind == MoveKind.Switch) { Said(by, Watching ? Spectate.Target(d) : Duel.Target(d), (Say)d.O); return; }
         if (Fight!.Now != by || (Watching ? Spectate.Target(d) : Duel.Target(d)) is not { } to)
         {
             if (Watching) { Stop(); return; }
@@ -1257,10 +1347,12 @@ public static unsafe class CombatStage
     {
         if (f.Me) { Plugin.Chat.Print("[Commsphere] You dropped out of the battle."); Stop(); return; }
         if (!Watching) Plugin.Chat.Print(Disguise.Of($"[Commsphere] {f.Name} fled."));
-        var theirs = Fight!.Now == f;
+        var theirs = Fight!.Now == f || Calling == f;
+        if (theirs) Calling = null;
         var aimed = PickedTarget == f;
         if (Fight.Leave(f)) { Finish(); return; }
-        if (theirs || aimed) NextTurn();
+        // and if they were playing the NPCs, somebody else is now
+        if (theirs || aimed || Now == Phase.Theirs && Duel.Runs(Fight.Now)) NextTurn();
     }
 
     private static void Finish()
@@ -1391,7 +1483,7 @@ public static unsafe class CombatStage
             if (Now != Phase.Glass || Age > 0.6) Weapons();
             if (Now != Phase.Glass || Age > 0.6) BattleScreen.Tick();     // after the shatter has its picture of the screen
 
-            if (Online && Now is (Phase.Pick or Phase.Write) && Duel.Gone() is { } gone) Went(gone);
+            if (Online && (Now is Phase.Pick or Phase.Write || Now == Phase.Theirs && Duel.Runs(Fight.Now)) && Duel.Gone() is { } gone) Went(gone);
             if (Fight == null) return;
 
             switch (Now)
@@ -1403,13 +1495,13 @@ public static unsafe class CombatStage
                     if (Online) Duel.Sent(blow); else Spectate.Sent(blow);
                     Perform(blow);
                     break;
-                case Phase.Theirs when Online:
+                case Phase.Theirs when Online && !Duel.Runs(Fight.Now):
                     if (Duel.Next() is { } said) Heed(said.By, said.Move);
                     break;
                 case Phase.Theirs when Age > 1.1:
                     var (mv, tgt) = Fight.Choose();
                     var theirs = Fight.Roll(mv, tgt);
-                    Spectate.Sent(theirs);
+                    if (Online) Duel.Sent(theirs); else Spectate.Sent(theirs);
                     Perform(theirs);
                     break;
             }
@@ -1439,8 +1531,8 @@ public static unsafe class CombatStage
     private static void LineUp()
     {
         // from outside, the line's drawn from whoever's battle it is
-        if ((Fight?.All.FirstOrDefault(f => f.Me) ?? Fight?.All.FirstOrDefault(f => f.Ours && Of(f) != null)) is not { } mine || Of(mine) is not { } me) return;
-        var all = Fight!.All.Where(f => f != mine && Of(f) != null).Select(f => (f.Ours, A: Of(f)!)).ToList();
+        if ((Fight?.Field.FirstOrDefault(f => f.Me) ?? Fight?.Field.FirstOrDefault(f => f.Ours && Of(f) != null)) is not { } mine || Of(mine) is not { } me) return;
+        var all = Fight!.Field.Where(f => f != mine && Of(f) != null).Select(f => (f.Ours, A: Of(f)!)).ToList();
         var foes = all.Where(x => !x.Ours).Select(x => x.A).ToList();
         if (foes.Count == 0) return;
         var d = foes.Select(a => a.Real).Aggregate((x, y) => x + y) / foes.Count - me.Real;
@@ -1458,7 +1550,7 @@ public static unsafe class CombatStage
             Row(ours, _ => -0.8f, 1);
         // the game's own characters stay put; other players are left to stand and move as they like
         foreach (var (_, a) in all) if (a.Npc) a.Pin();
-        foreach (var f in Fight.All) Ready(f);
+        foreach (var f in Fight.Field) Ready(f);
 
         static bool Crowded(List<Actor> who) => who.Any(a => who.Any(b => a != b && Flat(a.Real, b.Real) < (a.Wide + b.Wide) * 0.8f + 0.5f));
 
@@ -1514,7 +1606,7 @@ public static unsafe class CombatStage
     {
         if (DateTime.UtcNow < nextDraw || Fight == null || Now is not (Phase.Glass or Phase.Pick or Phase.Write or Phase.Theirs)) return;
         nextDraw = DateTime.UtcNow.AddSeconds(2.5);
-        foreach (var f in Fight.All)
+        foreach (var f in Fight.Field)
         {
             if (Of(f) is not { } a || a.Holding != 0) continue;
             if (!f.Me) a.Arm(true);
@@ -1593,7 +1685,7 @@ public static unsafe class CombatStage
     private static float Line(Vector3 from, Vector3 to) => MathF.Atan2(to.X - from.X, to.Z - from.Z);
     private static float Flat(Vector3 a, Vector3 b) => new Vector2(a.X - b.X, a.Z - b.Z).Length();
 
-    private static List<Figure> Bodies() => Fight == null ? [] : Fight.All.Select((f, i) => (f, i)).Where(x => x.f.Up && Of(x.f) != null).Select(x => ToBody(x.i, Of(x.f)!)).ToList();
+    private static List<Figure> Bodies() => Fight == null ? [] : Fight.All.Select((f, i) => (f, i)).Where(x => x.f.Up && !x.f.Benched && Of(x.f) != null).Select(x => ToBody(x.i, Of(x.f)!)).ToList();
     private static Figure ToBody(int i, Actor a) => new(i, a.Home + a.Shift + a.Away, a.Tall, a.Wide);
 
     private static float? Solid(Vector3 from, Vector3 way, float dist)
@@ -1826,13 +1918,13 @@ public static unsafe class CombatStage
         var line = Line(ours, theirs);
         var spread = Flat(ours, theirs);
         var tall = 2f;
-        foreach (var f in Fight!.All)
+        foreach (var f in Fight!.Field)
             if (Of(f) is { } a) { tall = Math.Max(tall, a.Tall); spread = Math.Max(spread, Flat(a.Home, (ours + theirs) / 2) * 1.7f); }
         var mid = Vector3.Lerp(ours, theirs, 0.5f - near) + new Vector3(0, Math.Max(1.1f, tall * 0.45f), 0);
         return new Shot(name, () => mid, line + round, v, 4.2f + spread * 0.75f + tall * 0.7f + push, 0, 0, push > 0 ? -push / 2.2f : 0);
     }
 
-    private static Actor[] Everyone() => Fight!.All.Where(f => f.Up).Select(Of).Where(a => a != null).Select(a => a!).ToArray();
+    private static Actor[] Everyone() => Fight!.Field.Where(f => f.Up).Select(Of).Where(a => a != null).Select(a => a!).ToArray();
 
     private static Vector3 Middle(bool side)
     {

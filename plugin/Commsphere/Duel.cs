@@ -53,7 +53,7 @@ public class DuelMove
     public int Wk { get; set; }
     public int Hu { get; set; }
 
-    public Move Move => new(M, (MoveKind)Math.Clamp(K, 0, (int)MoveKind.Overdrive)) { Cost = C, Weight = Math.Clamp(W, 0, 2), Heals = H != 0, FromAfar = F != 0, Shields = S != 0, Boosts = Bo != 0, Hits = X, Action = A, Effects = V, Base = Bs, Hp = Hp, Mp = Mp, Wakes = Wk, Hurts = Hu };
+    public Move Move => new(M, (MoveKind)Math.Clamp(K, 0, (int)MoveKind.Switch)) { Cost = C, Weight = Math.Clamp(W, 0, 2), Heals = H != 0, FromAfar = F != 0, Shields = S != 0, Boosts = Bo != 0, Hits = X, Action = A, Effects = V, Base = Bs, Hp = Hp, Mp = Mp, Wakes = Wk, Hurts = Hu };
 
     public static object From(Blow b, int target, int by = 0) => new
     {
@@ -72,7 +72,20 @@ public class DuelState
     public List<DuelPerson> People { get; set; } = [];
     public List<DuelMove> Moves { get; set; } = [];
     public List<DuelNpc> Npcs { get; set; } = [];
+    public bool Party { get; set; }                // a party against NPCs
 }
+
+/// <summary>Someone in your party, and whether they could come.</summary>
+public class DuelMate
+{
+    public string Name { get; set; } = "";
+    public string World { get; set; } = "";
+    public string Display { get; set; } = "";
+    public bool Ready { get; set; }
+    public string Why { get; set; } = "";
+}
+
+public class DuelMates { public List<DuelMate> Mates { get; set; } = []; }
 
 /// <summary>Someone you might ask: whether they'd take it, and who's with them.</summary>
 public class DuelLook
@@ -90,7 +103,10 @@ public sealed partial class Api
     public Task<JsonElement> BattlePrefs(object what) => Send<JsonElement>(HttpMethod.Put, "/battles/me", what);
     public Task<DuelLook> BattleLook(long me, string name, string world) => Send<DuelLook>(HttpMethod.Get, $"/battles/look?characterId={me}&name={Uri.EscapeDataString(name)}&world={Uri.EscapeDataString(world)}");
     public Task<DuelState> BattleAsk(long me, string name, string world, int mine, int theirs, object sheet) => Send<DuelState>(HttpMethod.Post, "/battles", new { characterId = me, name, world, mine, theirs, sheet, place = Spectate.Place(), open = Plugin.Config.Combat.Share });
-    public Task<DuelState> BattleWaiting(long me) => Send<DuelState>(HttpMethod.Get, $"/battles/waiting?characterId={me}");
+    public Task<DuelState> BattleWaiting(long me) => Send<DuelState>(HttpMethod.Get, $"/battles/waiting?characterId={me}&v={Duel.Speaks}");
+    public Task<DuelMates> BattleParty(long me, object party) => Send<DuelMates>(HttpMethod.Post, "/battles/party", new { characterId = me, party });
+    public Task<DuelState> BattleTogether(long me, object party, object npcs, object sheet) => Send<DuelState>(HttpMethod.Post, "/battles", new { characterId = me, party, npcs, sheet, place = Spectate.Place(), open = Plugin.Config.Combat.Share });
+    public Task<DuelState> BattleStart(string id, long me) => Send<DuelState>(HttpMethod.Post, $"/battles/{id}/start", new { characterId = me });
     public Task<DuelState> Battle(string id, long me, int after) => Send<DuelState>(HttpMethod.Get, $"/battles/{id}?characterId={me}&after={after}");
     public Task<DuelState> BattleAnswer(string id, long me, bool yes, object? sheet) => Send<DuelState>(HttpMethod.Post, $"/battles/{id}/answer", new { characterId = me, yes, sheet });
     public Task<JsonElement> BattleMove(string id, long me, int n, object move) => Send<JsonElement>(HttpMethod.Post, $"/battles/{id}/moves", new { characterId = me, n, move });
@@ -107,6 +123,8 @@ public static class Duel
 
     public static Stage Now { get; private set; }
     public static DuelState? State { get; private set; }
+    /// <summary>What this version can take part in: 2 has parties against NPCs. The server doesn't ask anyone who hasn't got it.</summary>
+    public const int Speaks = 2;
     public static string Note = "";                       // why the last one didn't happen
     public static double Left => Math.Max(0, (until - DateTime.UtcNow).TotalSeconds);
     public static bool Fighting => Now == Stage.Fighting;
@@ -117,7 +135,7 @@ public static class Duel
     private static string prefsSent = "";
     private static long prefsFor;
     private static int applied;                            // the last numbered move we know of
-    private static object? unsent;
+    private static readonly Queue<object> unsent = [];
     private static volatile bool busy, telling;
     private static int fails;
     private static readonly Queue<DuelMove> moves = [];
@@ -138,6 +156,33 @@ public static class Duel
         if (Now != Stage.None) return;
         Note = "";
         Go(() => Plugin.Api.BattleAsk(Me, name, world, mine, theirs, UI.BattleSetupWindow.Sheet()), s => { Take(s, Stage.Asking); }, e => Note = e);
+    }
+
+    /// <summary>Everyone in your party, as the server needs to know them.</summary>
+    private static List<object> Mates() => UI.MainWindow.Together().Skip(1).Select(m => (object)new { name = m.Name, world = m.World, near = Here(m.Name, m.World) != null }).ToList();
+
+    public static void LookParty(Action<List<DuelMate>> then, Action<string> failed)
+    {
+        if (!Ready || Mates() is not { Count: > 0 } mates) { then([]); return; }
+        Go(() => Plugin.Api.BattleParty(Me, mates), r => then(r.Mates), failed);
+    }
+
+    /// <summary>You and your party against NPCs: everyone who could come is asked.</summary>
+    public static void AskParty(List<Fighter> npcs)
+    {
+        if (Now != Stage.None) return;
+        Note = "";
+        var sent = npcs.Select(f => new { id = f.ObjectId.ToString("X"), name = f.Name, side = f.Ours ? 0 : 1, boss = f.Boss, points = f.Points }).ToList();
+        // looking at them is how the others' plugins know to check for a battle
+        if (npcs.FirstOrDefault(f => !f.Ours) is { } first && Plugin.Ot.FirstOrDefault(o => o.GameObjectId == first.ObjectId) is { } it) Plugin.Tm.Target = it;
+        Go(() => Plugin.Api.BattleTogether(Me, Mates(), sent, UI.BattleSetupWindow.Sheet()), s => Take(s, Stage.Asking), e => { Note = e; Plugin.Chat.Print("[Commsphere] " + e); });
+    }
+
+    /// <summary>Enough people have said yes: go without the ones still deciding.</summary>
+    public static void StartNow()
+    {
+        if (Now != Stage.Asking || State is not { Party: true } s || busy) return;
+        Go(() => Plugin.Api.BattleStart(s.Id, Me), r => { if (State?.Id == r.Id) Take(r, Now); });
     }
 
     public static void Answer(bool yes, bool block)
@@ -165,7 +210,7 @@ public static class Duel
 
     private static void Clear()
     {
-        Now = Stage.None; State = null; unsent = null; applied = 0; fails = 0;
+        Now = Stage.None; State = null; unsent.Clear(); applied = 0; fails = 0;
         moves.Clear(); order.Clear();
     }
 
@@ -215,7 +260,7 @@ public static class Duel
         nextPrefs = DateTime.UtcNow.AddSeconds(15);
         telling = true;
         var me = Me;
-        var what = new { characterId = me, on = Cfg.On, invites = Cfg.Requests switch { 1 => "bonds", 2 => "nobody", _ => "anyone" }, blocked = Cfg.Blocked.Concat(Plugin.Config.Ignored).Distinct().ToList(), party };
+        var what = new { characterId = me, on = Cfg.On, invites = Cfg.Requests switch { 1 => "bonds", 2 => "nobody", _ => "anyone" }, v = Speaks, blocked = Cfg.Blocked.Concat(Plugin.Config.Ignored).Distinct().ToList(), party };
         Task.Run(async () =>
         {
             try { await Plugin.Api.BattlePrefs(what); prefsSent = key; prefsFor = me; }
@@ -263,6 +308,8 @@ public static class Duel
         var t = DateTime.UtcNow;
         if (Now == Stage.None)
         {
+            // your party's looking at something that isn't a player: that could be them asking you along
+            if (t >= nextGlance) { nextGlance = t.AddSeconds(5); if (PartyLooking()) hinted = true; }
             if (busy || t < nextLook || CombatStage.Busy || Cfg.Requests == 2 || Plugin.Cond[ConditionFlag.InCombat] || Plugin.Cond[ConditionFlag.BoundByDuty]) return;
             nextLook = t.AddSeconds(3);
             if (!Watched() && !hinted) return;
@@ -270,21 +317,38 @@ public static class Duel
             Go(() => Plugin.Api.BattleWaiting(Me), s =>
             {
                 if (s.Id == "" || Now != Stage.None || turnedDown.Contains(s.Id)) return;
+                // only your own party can ask you along
+                if (s.Party && s.People.FirstOrDefault(p => p.Lead) is var who && !UI.MainWindow.Together().Any(m => m.Name == who?.Name && m.World == who.World)) { turnedDown.Add(s.Id); return; }
                 Take(s, Stage.Asked);
                 Sfx.Request(Sfx.Kind.Open);
             });
             return;
         }
         if (busy || t < nextPoll || State is not { } st) return;
-        if (unsent is { } mv)
+        if (unsent.TryPeek(out var mv))
         {
             nextPoll = t.AddSeconds(0.5);
             var n = applied + 1;
-            Go(() => Plugin.Api.BattleMove(st.Id, Me, n, mv), _ => { unsent = null; applied = Math.Max(applied, n); fails = 0; }, _ => Poll(st));   // someone left just before: catch up, then send it again
+            Go(() => Plugin.Api.BattleMove(st.Id, Me, n, mv), _ =>
+            {
+                if (unsent.TryPeek(out var x) && x == mv) unsent.Dequeue();
+                applied = Math.Max(applied, n); fails = 0;
+                if (mv is Word w) moves.Enqueue(new DuelMove { N = n, By = Me, B = w.B, T = w.T, K = w.K, M = w.M, O = w.O });
+            }, _ => Poll(st));   // someone left just before: catch up, then send it again
             return;
         }
-        nextPoll = t.AddSeconds(Now == Stage.Fighting ? CombatStage.Fight?.Now?.Me == true ? 5 : 1.5 : 1.5);
+        nextPoll = t.AddSeconds(Now == Stage.Fighting ? CombatStage.Fight?.Now?.Me == true && CombatStage.Calling == null ? 5 : 1.5 : 1.5);
         Poll(st);
+    }
+
+    private static DateTime nextGlance;
+
+    private static bool PartyLooking()
+    {
+        if (Plugin.Ot.LocalPlayer is not { } me) return false;
+        foreach (var m in UI.MainWindow.Together().Skip(1))
+            if (m.Obj is { } p && p.GameObjectId != me.GameObjectId && p.TargetObjectId is not (0 or 0xE0000000) && p.TargetObject is not IPlayerCharacter) return true;
+        return false;
     }
 
     private static bool hinted;
@@ -316,8 +380,10 @@ public static class Duel
         foreach (var m in s.Moves.Where(m => m.N > applied).OrderBy(m => m.N))
         {
             applied = m.N;
-            if (m.By == Me && m.Left == 0) unsent = null;      // it did get there
-            if (m.By != Me || m.Left != 0) moves.Enqueue(m);
+            if (m.By == Me && m.Left == 0) unsent.TryDequeue(out _);      // it did get there
+            // somebody else's word came first: whatever we were about to say about switching no longer fits
+            if (m.K == (int)MoveKind.Switch && m.By != Me && unsent.TryPeek(out var x) && x is Word) unsent.Dequeue();
+            if (m.By != Me || m.Left != 0 || m.K == (int)MoveKind.Switch) moves.Enqueue(m);
         }
     }
 
@@ -338,17 +404,27 @@ public static class Duel
         }
         order.Clear();
         ids.Clear();
+        var players = s.People.Count(p => p.State is not ("out" or "asked"));
         foreach (var p in s.People.Where(p => p.State is not ("out" or "asked")))     // in the same order for everyone
         {
             var o = p.You ? Plugin.Ot.LocalPlayer : Here(p.Name, p.World);
             var f = p.You ? UI.BattleSetupWindow.Mine() : new Fighter { Name = p.Display, ObjectId = o?.GameObjectId ?? 0, Picture = o == null ? "" : UI.BattleSetupWindow.PictureOf(o.GameObjectId) };
             f.Ours = p.Side == me.Side;
+            f.Player = true;
             if (p.Points.Length == 6) f.Points = [.. p.Points];
             order.Add(f);
             ids[f] = p.Id;
         }
+        foreach (var n in s.Npcs)
+        {
+            var f = n.Fighter(players, s.Npcs.Count(x => x.Side != 0));
+            f.Moves.AddRange([Move.Attack, new Move("Heavy Blow", MoveKind.Skill) { Weight = 2, Cost = 6 }, new Move("Overdrive", MoveKind.Overdrive)]);
+            f.Picture = UI.BattleSetupWindow.PictureOf(f.ObjectId);
+            order.Add(f);
+        }
         applied = 0;
         moves.Clear();
+        if (s.Party && players == 1) Plugin.Chat.Print("[Commsphere] Nobody's joining, so it's just you.");
         Now = Stage.Fighting;
         if (!CombatStage.Start(order, true)) Leave();
     }
@@ -356,13 +432,28 @@ public static class Duel
     private static readonly Dictionary<Fighter, long> ids = [];
 
     /// <summary>Your move, already rolled: off to the others.</summary>
-    public static void Sent(Blow b) { unsent = DuelMove.From(b, order.IndexOf(b.To)); nextPoll = DateTime.MinValue; }
+    public static void Sent(Blow b) { unsent.Enqueue(DuelMove.From(b, order.IndexOf(b.To), order.IndexOf(b.By))); nextPoll = DateTime.MinValue; }
+
+    /// <summary>Something about switching. It's acted on when the server has it in order, here as everywhere else.</summary>
+    public static void Speak(Fighter by, Fighter to, CombatStage.Say what)
+    {
+        if (unsent.Any(x => x is Word)) return;
+        unsent.Enqueue(new Word(order.IndexOf(by), order.IndexOf(to), (int)what));
+        nextPoll = DateTime.MinValue;
+    }
+
+    /// <summary>Kept apart from a move, which has already happened here by the time it's sent.</summary>
+    private sealed record Word(int B, int T, int O) { public int K => (int)MoveKind.Switch; public string M => "Switch"; }
+
+    /// <summary>NPCs are played by whoever's first of those still in it: the one who started it, until they leave.</summary>
+    public static bool Runs(Fighter? f) => Fighting && f is { Player: false } && order.FirstOrDefault(x => x.Player && !x.Gone)?.Me == true;
 
     /// <summary>The next thing somebody else did, if it's arrived.</summary>
     public static (Fighter By, DuelMove Move)? Next()
     {
         while (moves.TryDequeue(out var m))
-            if (ids.FirstOrDefault(x => x.Value == m.By).Key is { } f) return (f, m);
+            if (ids.FirstOrDefault(x => x.Value == m.By).Key is { } f)
+                return (m.Left == 0 && m.B >= 0 && m.B < order.Count && !order[m.B].Player ? order[m.B] : f, m);
         return null;
     }
 

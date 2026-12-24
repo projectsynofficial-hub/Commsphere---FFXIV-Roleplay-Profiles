@@ -8,7 +8,7 @@ namespace Commsphere.UI;
 /// <summary>
 /// Home: your party, laid out like the game's main menu. You're the gold-edged bar on top, with your In or
 /// Out of Character badge (click it to switch) and your Currently line (click to edit). Party members are
-/// under you; with no party, Commsphere players near you fill the space instead. Click a bar to pick it,
+/// under you, then Commsphere players near you, then Tonight. Click a bar to pick it,
 /// click it again to open their profile. The command box on the right is for whoever's picked, and says
 /// whose commands they are: yours (Items, Quests, Status...) or theirs (their Items, Status, Give item...).
 /// </summary>
@@ -58,8 +58,8 @@ public sealed partial class MainWindow
         return list;
     }
 
-    /// <summary>Commsphere players around you (for Home when you're not in a party), closest first.</summary>
-    private List<Member> NearbyMembers(int max)
+    /// <summary>Commsphere players around you who aren't in your party, closest first.</summary>
+    private List<Member> NearbyMembers(int max, List<Member> party)
     {
         if ((DateTime.UtcNow - homeNearbyAt).TotalSeconds > 2)
         {
@@ -70,7 +70,7 @@ public sealed partial class MainWindow
         var list = new List<Member>();
         var me = Plugin.Ot.LocalPlayer;
         if (me == null) return list;
-        foreach (var p in nearby.Where(p => p.Found && !Cfg.Ignored.Contains(Configuration.Key(p.Name, p.World))).Take(max))
+        foreach (var p in nearby.Where(p => p.Found && !Cfg.Ignored.Contains(Configuration.Key(p.Name, p.World)) && !party.Any(m => m.Name == p.Name && m.World == p.World)).Take(max))
         {
             var obj = Plugin.Ot.FirstOrDefault(o => o is IPlayerCharacter pc && pc.Name.TextValue == p.Name) as IPlayerCharacter;
             list.Add(new Member(p.Name, p.World, obj?.ClassJob.Value.Abbreviation.ExtractText() ?? "", obj?.Level ?? 0, obj, p.Distance));
@@ -86,7 +86,8 @@ public sealed partial class MainWindow
         var bx1 = x1 - cmdW - 24 * S;
         var members = PartyMembers();
         var solo = members.Count <= 1;
-        var others = solo ? NearbyMembers(3) : members.Skip(1).ToList();
+        var mates = members.Skip(1).ToList();
+        var others = NearbyMembers(solo ? 3 : 4, members);
         // alone: Tonight fills the space (your other characters, if the server can't say what's on)
         var alts = false;
         if (solo && others.Count == 0 && Ses.Me != null && members.Count > 0 && (Ses.Current == null || Story.TonightFailed))
@@ -95,9 +96,7 @@ public sealed partial class MainWindow
                 .Select(ch => new Member(ch.Name, ch.World, "", 0, null)).Take(6).ToList();
             alts = others.Count > 0;
         }
-        var everyone = members.Take(1).Concat(others).ToList();
         var myKey = members.Count > 0 ? Configuration.Key(members[0].Name, members[0].World) : "";
-        if (everyone.All(m => Configuration.Key(m.Name, m.World) != partySel)) partySel = myKey;
         var c = Ses.Current;
 
         var waiting = Workshop.Gifts.Count(g => g.Incoming && g.Status == "open");
@@ -114,36 +113,33 @@ public sealed partial class MainWindow
 
         var footY = pMax.Y + 10 * S;   // the clock and gil strip, then Location under it (like the game's party menu)
         var mineH = 80 * S;
-        const int slots = 7;
-        var headH = solo ? 44 * S : 0;
-        var barH = Math.Clamp((footY - y - mineH - headH - 10 * S) / slots - 8 * S, 38 * S, 80 * S);
-
-        for (var i = 0; i < everyone.Count || i < slots + 1; i++)
+        var fit = HomeFit(mates.Count, others.Count, footY - 8 * S - y - mineH - 8 * S, S);
+        others = others.Take(fit.Near).ToList();
+        var everyone = members.Take(1).Concat(mates).Concat(others).ToList();
+        if (everyone.All(m => Configuration.Key(m.Name, m.World) != partySel)) partySel = myKey;
+        var nearFrom = 1 + mates.Count;   // you, then your party, then people nearby
+        var full = bx1 - x0 - 6 * S;
+        var colW = (full - (fit.Cols - 1) * 10 * S) / fit.Cols;
+        var bandDone = false;
+        void NearBand()
         {
-            if (solo && i >= everyone.Count) break;
-            if (i == 1 && solo)
-            {
-                // a clear band saying this isn't a party: who these people are instead
-                if (Plugin.Ot.LocalPlayer != null)
-                    SoloBand(x0 + 6 * S, bx1, y + 4 * S, alts,
-                        alts ? "Your other characters" : "Nearby on Commsphere",
-                        alts ? "Nobody on Commsphere is near you right now" : others.Count > 0 ? "Not your party: players around you, closest first" : "Not in a party. Commsphere players near you will show here");
-                y += headH;
-            }
-            var h = i == 0 ? mineH : barH;
-            var at = new Vector2(x0 + 6 * S, y);
-            var w = bx1 - x0 - 6 * S;
-            if (i >= everyone.Count)
-            {
-                // empty party slots only when you're in a party; alone, the space just stays open
-                if (!solo && i <= slots && y + h <= footY - 8 * S)
-                {
-                    DL.AddRectFilled(at, at + new Vector2(w, h), U(BarBottom with { W = 0.25f }));
-                    DL.AddRect(at, at + new Vector2(w, h), U(BarEdge with { W = 0.25f }), 0, ImDrawFlags.None, 1f);
-                }
-                y += h + 8 * S;
-                continue;
-            }
+            bandDone = true;
+            // a clear band saying these people aren't your party
+            if (Plugin.Ot.LocalPlayer != null && y + 40 * S <= footY - 8 * S)
+                SoloBand(x0 + 6 * S, bx1, y + 4 * S, alts,
+                    alts ? "Your other characters" : "Nearby on Commsphere",
+                    alts ? "Nobody on Commsphere is near you right now" : others.Count > 0 ? "Not your party: players around you, closest first" : solo ? "Not in a party. Commsphere players near you will show here" : "Commsphere players near you will show here");
+            y += 44 * S;
+        }
+
+        for (var i = 0; i < everyone.Count; i++)
+        {
+            if (i == nearFrom) NearBand();
+            var h = i == 0 ? mineH : fit.BarH;
+            var col = i == 0 ? 0 : (i < nearFrom ? i - 1 : i - nearFrom) % fit.Cols;
+            var last = i == 0 || col == fit.Cols - 1 || i == nearFrom - 1 || i == everyone.Count - 1;   // the end of a row
+            var at = new Vector2(x0 + 6 * S + col * (colW + 10 * S), y);
+            var w = i == 0 ? full : colW;
             if (y + h > footY - 8 * S) break;
             var m = everyone[i];
             var key = Configuration.Key(m.Name, m.World);
@@ -181,10 +177,11 @@ public sealed partial class MainWindow
             var mm = m;
             RightClickMenu(at, at + new Vector2(w, h), m.Name, () => MemberCommands(mm, mm.Name == members[0].Name).Where(x => x.Label != "Send Tell" && !GameLabels.Contains(x.Label)).Select(x => new MenuItem(x.Label, x.Do, Gap: x.Gap)).Concat(GameMenu.For(mm.Name, mm.World)).ToList());
             if (hov && !onNet && !me && prof != null) ImGui.SetTooltip($"{m.Name} isn't on Commsphere.");
-            MemberBar(at, w, h, m, me ? MyProfile() : prof, sel, hov && !onBadge, me, me || !solo ? BarKind.Party : alts ? BarKind.Alt : BarKind.Nearby);
-            y += h + 8 * S;
+            MemberBar(at, w, h, m, me ? MyProfile() : prof, sel, hov && !onBadge, me, i < nearFrom ? BarKind.Party : alts ? BarKind.Alt : BarKind.Nearby);
+            if (last) y += h + 8 * S;
         }
-        if (solo && !alts && c != null) TonightBlock(x0 + 6 * S, bx1, y + 6 * S, footY - 8 * S);
+        if (!bandDone && members.Count > 0) NearBand();
+        if (!alts && c != null && y + 112 * S <= footY) TonightBlock(x0 + 6 * S, bx1, y + 6 * S, footY - 8 * S);
         if (editCurrently) { editCurrently = false; ImGui.OpenPopup("curpop"); }
         CurrentlyPopup();
         if (askPop != null) { ImGui.OpenPopup(askPop); askPop = null; }
@@ -222,7 +219,7 @@ public sealed partial class MainWindow
             var where = RpMap.Where() is { } wh ? wh.Zone + (wh.Ward > 0 ? $" - Ward {wh.Ward}" : "") : "";
             var count = alts ? "nobody on Commsphere nearby"
                 : solo ? $"{others.Count} on Commsphere nearby"
-                : $"{members.Count} in party  \u00B7  {members.Count(mm2 => Plugin.Cache.GetGentle(mm2.Name, mm2.World)?.Found == true)} on Commsphere";
+                : $"{members.Count} in party  \u00B7  {members.Count(mm2 => Plugin.Cache.GetGentle(mm2.Name, mm2.World)?.Found == true)} on Commsphere" + (others.Count > 0 ? $"  \u00B7  {others.Count} nearby" : "");
             using (Use(Small)) Text(new Vector2(fx1 - 10 * S - Measure(count).X, ly + (lh - Measure(count).Y) / 2), count, Aqua);
             using (Use(Menu)) Text(new Vector2(x0 + 22 * S, ly + (lh - Measure(where).Y) / 2), where, White);
         }
@@ -230,6 +227,27 @@ public sealed partial class MainWindow
         // the command box, for whoever's picked
         var pick = everyone.FirstOrDefault(m => Configuration.Key(m.Name, m.World) == partySel);
         if (pick.Name != null) CommandBox(new Vector2(bx1 + 16 * S, barsTop - 14 * S), cmdW, footY - 8 * S, pick, members.Count > 0 && pick.Name == members[0].Name);
+    }
+
+    /// <summary>
+    /// How Home shares its space: your party (in two columns from four people up), the people nearby, and Tonight.
+    /// The bars get a little lower, then fewer people nearby show, before Tonight has to go.
+    /// </summary>
+    internal static (int Cols, float BarH, int Near) HomeFit(int party, int near, float room, float s)
+    {
+        var tall = Math.Clamp((room - 46 * s) / 7 - 8 * s, 38 * s, 80 * s);
+        if (party == 0) return (1, tall, near);
+        var cols = party >= 4 ? 2 : 1;
+        var rows = (party + cols - 1) / cols;
+        near = Math.Min(near, cols == 2 ? 4 : 3);
+        var least = Math.Min(near, cols);
+        foreach (var tonight in new[] { 180 * s, 112 * s })
+            for (var k = near; k >= least; k -= cols)
+            {
+                var h = (room - 44 * s - tonight) / (rows + (k + cols - 1) / cols) - 8 * s;
+                if (h >= (k > least ? 46 : 40) * s) return (cols, Math.Min(h, tall), k);
+            }
+        return (cols, Math.Clamp((room - 44 * s) / (rows + (least > 0 ? 1 : 0)) - 8 * s, 38 * s, tall), least);
     }
 
     /// <summary>Your own profile, as the bar shows it (from your account, so it's right away and always current).</summary>
@@ -589,7 +607,8 @@ public sealed partial class MainWindow
 
         // face
         var face = h - 14 * S;
-        var fp = new Vector2(p.X + 40 * S, p.Y + 7 * S);
+        var narrow = w < 560 * S;   // two to a row: less beside the name
+        var fp = new Vector2(p.X + (narrow ? 22 : 40) * S, p.Y + 7 * S);
         var tex = prof?.Found == true ? ImageCache.GetSmall(ImageCache.PortraitUrl(prof.Status, card), (int)face, (int)face) : null;
         PicStyle.Draw(DL, fp, new Vector2(face), card?.Characteristics, tex, 2 * S);
 
@@ -603,7 +622,9 @@ public sealed partial class MainWindow
         {
             var c = card?.Characteristics;
             var l1 = c == null ? (prof == null ? "Checking..." : "Not on Commsphere") : string.Join(" \u00B7 ", new[] { c.Race, c.Job }.Where(s => s.Trim() != "").DefaultIfEmpty("On Commsphere"));
-            var l2 = (m.Level > 0 ? $"Lv{m.Level} {m.Job}  \u00B7  " : "") + m.World + (m.Distance >= 0 ? $"  \u00B7  {m.Distance:0}y" : "");
+            if (narrow && c != null) l1 = c.Race.Trim() != "" ? c.Race.Trim() : c.Job.Trim();
+            var l2 = narrow && m.Level > 0 ? $"Lv{m.Level} {m.Job}" + (m.Distance >= 0 ? $"  \u00B7  {m.Distance:0}y" : "")
+                : (m.Level > 0 ? $"Lv{m.Level} {m.Job}  \u00B7  " : "") + m.World + (m.Distance >= 0 ? $"  \u00B7  {m.Distance:0}y" : "");
             iw = Math.Max(Measure(l1).X, Measure(l2).X);
             var ly = h < 56 * S ? 4 * S : 12 * S;
             Text(new Vector2(infoRight - Measure(l1).X, p.Y + ly), l1, card != null ? Aqua : Soft);

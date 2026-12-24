@@ -11,13 +11,14 @@ namespace Commsphere.UI;
 /// <summary>Who's fighting, your six numbers, what your moves do and look like, and the music.</summary>
 public sealed class BattleSetupWindow : Window
 {
-    private sealed class Entry { public ulong Id; public string Name = ""; public bool Ours; public int Level = 1; }
+    private sealed class Entry { public ulong Id; public string Name = ""; public bool Ours; public int Level = 2; }
 
-    private static readonly string[] Levels = ["Weaker", "Even match", "Tougher", "Boss"];
-    private static readonly int[][] LevelPoints = [[3, 3, 3, 3, 4, 4], [5, 5, 5, 5, 5, 5], [6, 6, 6, 5, 6, 5], [16, 7, 7, 6, 6, 5]];
+    private static readonly string[] Levels = ["Small", "Weaker", "Even match", "Tougher", "Boss"];
+    private static readonly int[][] LevelPoints = [[3, 1, 3, 3, 2, 2], [3, 3, 3, 3, 4, 4], [5, 5, 5, 5, 5, 5], [6, 6, 6, 5, 6, 5], [16, 7, 7, 6, 6, 5]];
     private static readonly string[] Weights = ["Quick", "Normal", "Heavy"];
 
     private readonly List<Entry> others = [];
+    private bool packed;                            // the other side came as a group, nobody picked them one by one
     private string note = "";
     private string search = "";
     private string songSearch = "";
@@ -37,8 +38,9 @@ public sealed class BattleSetupWindow : Window
         note = "";
         others.RemoveAll(e => Plugin.Ot.All(x => x.GameObjectId != e.Id));
         IsOpen = true;
+        nextMates = DateTime.MinValue;
         // a new target takes the last one's place; with several set up, you're building something, so they stay
-        if (Plugin.Tm.Target is ICharacter t and not Dalamud.Game.ClientState.Objects.SubKinds.IPlayerCharacter && others.All(e => e.Id != t.GameObjectId) && others.Count(e => !e.Ours) == 1) others.RemoveAll(e => !e.Ours);
+        if (Plugin.Tm.Target is ICharacter t and not Dalamud.Game.ClientState.Objects.SubKinds.IPlayerCharacter && others.All(e => e.Id != t.GameObjectId) && (others.Count(e => !e.Ours) == 1 || packed)) others.RemoveAll(e => !e.Ours);
         if (others.All(e => e.Ours) && Plugin.Tm.Target is not Dalamud.Game.ClientState.Objects.SubKinds.IPlayerCharacter) Add(false);
         BringToFront();
     }
@@ -53,6 +55,37 @@ public sealed class BattleSetupWindow : Window
         others.RemoveAll(e => e.Id == t.GameObjectId);
         if (others.Count >= 11) return;
         others.Add(new Entry { Id = t.GameObjectId, Name = t.Name.TextValue, Ours = ours });
+        if (!ours) Pack(t);
+    }
+
+    private const uint Dummy = 541, OldDummy = 13078;   // striking dummies stand in rows without being together
+    private int MostTogether => Together ? 5 : 3;   // on your own, more than three is a beating
+
+    /// <summary>
+    /// Out in the world enemies stand in groups, and touching one of them means the lot, as in FFX. The game doesn't say who's with
+    /// whom, so it goes by where they stand: more of the same kind close by, or anything hostile right beside them.
+    /// </summary>
+    private void Pack(IGameObject first)
+    {
+        if (!Foe(first)) return;
+        var pack = new List<IGameObject> { first };
+        for (var i = 0; i < pack.Count && pack.Count < MostTogether; i++)
+            foreach (var o in Plugin.Ot.Where(o => Foe(o) && !pack.Contains(o) && Vector3.Distance(o.Position, first.Position) < 16).OrderBy(o => Vector3.Distance(o.Position, pack[i].Position)).ToList())
+            {
+                if (pack.Count >= MostTogether) break;
+                if (Vector3.Distance(o.Position, pack[i].Position) < (o.Name.TextValue == first.Name.TextValue ? 8 : 4)) pack.Add(o);
+            }
+        packed = pack.Count > 1 && others.Count(e => !e.Ours) == 1;
+        if (pack.Count == 1) return;
+        // several at once are each a lighter fight, unless you say otherwise
+        foreach (var o in pack)
+        {
+            others.RemoveAll(e => e.Id == o.GameObjectId);
+            if (others.Count < 11) others.Add(new Entry { Id = o.GameObjectId, Name = o.Name.TextValue, Level = 0 });
+        }
+
+        static bool Foe(IGameObject o) => o is ICharacter { NameId: not (Dummy or OldDummy) } c && o.ObjectKind == Dalamud.Game.ClientState.Objects.Enums.ObjectKind.BattleNpc
+            && c.StatusFlags.HasFlag(Dalamud.Game.ClientState.Objects.Enums.StatusFlags.Hostile) && !o.IsDead && o.IsTargetable;
     }
 
     private static FightSheet MySheet()
@@ -126,13 +159,52 @@ public sealed class BattleSetupWindow : Window
         foreach (var e in others)
         {
             if (Plugin.Ot.All(x => x.GameObjectId != e.Id)) { note = $"{e.Name} isn't here any more."; return false; }
-            var f = new Fighter { Name = e.Name, Ours = e.Ours, ObjectId = e.Id, Points = [.. LevelPoints[e.Ours ? 1 : e.Level]], Boss = !e.Ours && e.Level == 3, Picture = PictureOf(e.Id) };
+            var f = new Fighter { Name = e.Name, Ours = e.Ours, ObjectId = e.Id, Points = [.. LevelPoints[e.Ours ? 2 : e.Level]], Boss = !e.Ours && e.Level == 4, HpTimes = e.Ours ? 1 : Fight.FoeHp(1, others.Count(x => !x.Ours), e.Level == 4), Picture = PictureOf(e.Id) };
             f.Moves.AddRange([Move.Attack, new Move("Heavy Blow", MoveKind.Skill) { Weight = 2, Cost = 6 }, new Move("Overdrive", MoveKind.Overdrive)]);
             list.Add(f);
         }
         if (list.All(f => f.Ours)) { note = "Add someone to fight."; return false; }
         Plugin.Config.Save();
-        return CombatStage.Start(list);
+        if (!Together) return CombatStage.Start(list);
+        // whoever's coming plays themselves
+        list.RemoveAll(f => f.Me || mates.Any(m => m.Ready && Plugin.Ot.FirstOrDefault(o => o.GameObjectId == f.ObjectId) is Dalamud.Game.ClientState.Objects.SubKinds.IPlayerCharacter p && p.Name.TextValue == m.Name));
+        Duel.AskParty(list);
+        return true;
+    }
+
+    // ---------- your party ----------
+
+    private List<DuelMate> mates = [];
+    private DateTime nextMates = DateTime.MinValue;
+    private string matesNote = "";
+    private bool matesAsked;
+
+    /// <summary>It'll be you and whoever says yes, rather than only you.</summary>
+    private bool Together => Cfg.WithParty && mates.Any(m => m.Ready);
+
+    /// <summary>Who in your party could come, and what's stopping the others.</summary>
+    private bool Party(float w)
+    {
+        if (MainWindow.Together().Count <= 1) { mates = []; matesAsked = false; return false; }
+        if (DateTime.UtcNow > nextMates)
+        {
+            nextMates = DateTime.UtcNow.AddSeconds(8);
+            Duel.LookParty(l => { (mates, matesNote, matesAsked) = (l, "", true); }, e => matesNote = e);
+        }
+        var with = Cfg.WithParty;
+        var changed = ImGui.Checkbox("Fight with your party", ref with);
+        if (changed) Cfg.WithParty = with;
+        if (!with) return changed;
+        if (matesNote != "") ImGui.TextColored(Orange, matesNote);
+        else if (!matesAsked) ImGui.TextColored(Soft, "Looking...");
+        foreach (var m in mates)
+        {
+            ImGui.TextColored(m.Ready ? White : Soft, "   " + Disguise.Of(m.Display == "" ? m.Name : m.Display));
+            ImGui.SameLine(260 * S);
+            ImGui.TextColored(m.Ready ? Gold : Soft, m.Ready ? "Will be asked" : m.Why);
+        }
+        if (mates.Count(m => m.Ready) >= Fight.Front) ImGui.TextColored(Soft, "Three fight at a time. The others wait to be switched in.");
+        return changed;
     }
 
     /// <summary>Someone's Commsphere picture, if they have a profile you can see.</summary>
@@ -173,10 +245,11 @@ public sealed class BattleSetupWindow : Window
     {
         var save = false;
         var w = ImGui.GetContentRegionAvail().X;
-        ImGui.TextColored(Soft, "Against NPCs, monsters and striking dummies. Only you see it.");
+        ImGui.TextColored(Soft, "Against NPCs, monsters and striking dummies.");
 
         Head("Your side");
         ImGui.TextColored(White, Disguise.Of(MyCard()?.DisplayName(Plugin.Ot.LocalPlayer?.Name.TextValue ?? "") ?? Plugin.Ot.LocalPlayer?.Name.TextValue ?? "You"));
+        save |= Party(w);
         People(true, w);
         if (Options.Btn("Add your target##ours")) Add(true);
         Head("Other side");
@@ -184,7 +257,7 @@ public sealed class BattleSetupWindow : Window
         if (Options.Btn("Add your target##theirs")) Add(false);
 
         ImGui.Dummy(new Vector2(1, 8 * S));
-        if (Options.Btn("Start the battle", new Vector2(200 * S, 34 * S)) && Begin()) IsOpen = false;
+        if (Options.Btn(Together ? "Ask your party" : "Start the battle", new Vector2(200 * S, 34 * S)) && Begin()) IsOpen = false;
         if (note != "") { ImGui.SameLine(); ImGui.TextColored(Orange, note); }
 
         var sheet = MySheet();
@@ -309,7 +382,7 @@ public sealed class BattleSetupWindow : Window
             ImGui.TextColored(White, e.Name);
             if (!ours) { ImGui.SameLine(w - 220 * S); Options.Dropdown("##lvl", "How tough", ref e.Level, Levels, 130 * S); }
             ImGui.SameLine(w - 70 * S);
-            if (Options.SmallBtn("Remove")) others.Remove(e);
+            if (Options.SmallBtn("Remove")) { others.Remove(e); packed = false; }
             ImGui.PopID();
         }
     }
