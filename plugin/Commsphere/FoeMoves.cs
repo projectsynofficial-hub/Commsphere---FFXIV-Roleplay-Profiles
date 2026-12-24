@@ -15,7 +15,16 @@ public static unsafe class FoeMoves
     private const int Most = 5;
     private static readonly Dictionary<uint, uint[]> known = [];           // by BNpcBase
     private static readonly Dictionary<(int Type, int Model), uint[]> kin = [];
+    private static readonly HashSet<(int Type, int Model)> flies = [];
     private static bool loaded;
+
+    /// <summary>A kind that's never on its feet: sprites, bombs, bats and the like.</summary>
+    public static bool Flies(int model)
+    {
+        try { Load(); }
+        catch (Exception e) { Plugin.Log.Debug("Commsphere: " + e.Message); }
+        return Plugin.Dm.GetExcelSheet<Lumina.Excel.Sheets.ModelChara>().TryGetRow((uint)Math.Max(0, model), out var m) && flies.Contains((m.Type, m.Model));
+    }
 
     public static List<Move> For(Fighter f)
     {
@@ -105,6 +114,7 @@ public static unsafe class FoeMoves
         foreach (var line in File.ReadLines(Path.Combine(Plugin.Pi.AssemblyLocation.DirectoryName ?? "", "Data", "foes.txt")))
         {
             // 4813:1,2,3 is a creature, m25:1,2,3 all of a kind and d1015:1,2,3 the same for the ones that wear things
+            if (line.StartsWith("fly:")) { foreach (var x in line[4..].Split(',')) flies.Add((x[0] == 'm' ? 3 : 2, int.Parse(x[1..]))); continue; }
             if (line.Length == 0 || line[0] == '#' || line.IndexOf(':') is not (> 0 and var at)) continue;
             var ids = line[(at + 1)..].Split(',').Select(uint.Parse).ToArray();
             if (char.IsDigit(line[0])) known[uint.Parse(line[..at])] = ids;

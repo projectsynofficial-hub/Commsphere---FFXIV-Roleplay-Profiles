@@ -67,10 +67,10 @@ public static unsafe class CombatStage
         var who = Fight!.Side(true).Where(f => f.Up).Select(Of).Where(a => a is { Human: true }).Select(a => a!).ToList();
         if (poses == 0)
         {
-            poses = who.Count == 0 ? 1.5 : who.Max(a => AnimationFile.For(WinPose, a.Index, a.Build)?.Length is > 0.5f and var l ? l : 2.5f);
+            poses = who.Count == 0 ? 1.5 : who.Max(a => AnimationFile.For(a.Won, a.Index, a.Build)?.Length is > 0.5f and var l ? l : 2.5f);
             poses = Math.Min(poses, 12);
         }
-        if (Age < PoseAt + poses + 0.1 && who.Any(a => a.Playing(WinPose))) return;
+        if (Age < PoseAt + poses + 0.1 && who.Any(a => a.Playing(a.Won))) return;
         curtain = DateTime.UtcNow;
         Plugin.Log.Information($"Commsphere battle: results {Age - PoseAt:0.0} s after the victory pose began; the longest is {poses:0.0} s");
     }
@@ -365,7 +365,7 @@ public static unsafe class CombatStage
                 var low = 0;
                 for (var i = 1; i < pose->ModelPose.Length; i++) if (pose->ModelPose.Data[i].Translation.Y * scale.Y < high * 0.13f) low++;
                 floats = low <= Math.Max(2, pose->ModelPose.Length / 40);
-                if (!Human) Plugin.Log.Information($"Commsphere battle: {Beast} {(floats ? "floats" : "walks")}: {low} of {pose->ModelPose.Length} bones are near the ground");
+                if (!Human) Plugin.Log.Information($"Commsphere battle: {Beast} {(floats || FoeMoves.Flies(Ch->ModelContainer.ModelCharaId) ? "floats" : "walks")}: {low} of {pose->ModelPose.Length} bones are near the ground");
             }
             return size = (high * 1.08f, wide);      // the last bone isn't quite the top of the head
         }
@@ -382,6 +382,19 @@ public static unsafe class CombatStage
             for (var i = 0u; i < 4; i++)
                 if (s->GetSlotTimeline(i) == timeline && s->GetSchedulerTimeline(i) is var line && line != null) return line->CurrentTimestamp;
             return null;
+        }
+
+        public ulong Id => id;
+        /// <summary>What they celebrate with.</summary>
+        public ushort Won { get; private set; } = WinPose;
+
+        public bool Borrow(uint win) => WinPoses.Borrow(win, (Find(id) as Dalamud.Game.ClientState.Objects.Types.ICharacter)?.ClassJob.RowId ?? 0, Build);
+
+        public void Celebrate(uint win)
+        {
+            (Won, var emote) = WinPoses.For(Human ? win : 0);
+            // an emote is held, or the ordinary stance goes over it
+            if (emote) Pose(Won); else Play(Won);
         }
 
         public void Play(ushort timeline) { if (timeline != 0) Ch->Timeline.TimelineSequencer.PlayTimeline(timeline); }
@@ -410,6 +423,10 @@ public static unsafe class CombatStage
         /// <summary>Hold a looping pose, with an optional way into it. People sitting or mid-emote are left as they are.</summary>
         public void Pose(ushort loop, ushort intro = 0, Actor? on = null)
         {
+            // only people can go down on one knee. Asked of a monster nothing happens at all, and whatever it was doing just goes on:
+            // one that had run in while it was hurt kept walking on the spot
+            if (loop == Winded && !Human) { Unpose(); return; }
+            fell |= loop == Fallen;
             Holding = loop;
             after = 0;
             // the way into it first, played as any other movement is. The pose is only set once that's over: set together, the game
@@ -430,6 +447,7 @@ public static unsafe class CombatStage
             if (on != null) Play(loop, on); else Play(intro != 0 ? intro : loop);
         }
 
+        private bool fell;                   // it's been knocked out at some point
         private ushort after, leading;       // the pose that's coming, and what leads into it
         private bool led;
         private DateTime leadAt;
@@ -546,6 +564,7 @@ public static unsafe class CombatStage
         public void Stand()
         {
             if (pin == null || still == 0 || after != 0) return;
+            if (Holding != 0 && !Human && Acting == null && Walks(Holding)) Unpose();      // nobody's moving
             if (posed && Ch->Mode == CharacterModes.Normal) { modes++; Ch->Mode = CharacterModes.AnimLock; Ch->ModeParam = 0; }
             var loop = Holding != 0 ? Holding : still;
             if (posed && Ch->Timeline.BaseOverride != loop) Ch->Timeline.BaseOverride = loop;
@@ -619,7 +638,7 @@ public static unsafe class CombatStage
         public ushort Gait => FoeMoves.Gait(Ch->ModelContainer.ModelCharaId);
 
         /// <summary>Its feet, if it has any, never touch the ground.</summary>
-        public bool Floats { get { Size(); return floats && !Human; } }
+        public bool Floats { get { Size(); return !Human && (floats || FoeMoves.Flies(Ch->ModelContainer.ModelCharaId)); } }
         private bool floats, checkedFeet;
 
         /// <summary>Which of the game's bodies they have, as its files number them (0201 is a Midlander woman). 0 for anything that isn't a person.</summary>
@@ -747,6 +766,8 @@ public static unsafe class CombatStage
                 FaceAsBefore();
                 Unpose();
                 Arm(false);
+                // a monster's death fades it right away, and that stays: it has to be drawn afresh to be seen again
+                if (fell && !Human) { Go->DisableDraw(); Go->EnableDraw(); }
             }
             catch (Exception e) { Plugin.Log.Warning(e, "Commsphere battle: couldn't put a character back"); }
         }
@@ -1333,8 +1354,8 @@ public static unsafe class CombatStage
             default:
                 it.Play(hit);
                 if (b.Down) it.Pose(Fallen, Fall);
-                else if (!low && b.To.Low) it.Pose(Winded, WindedStart);
-                else if (!b.To.Low) it.Play(b.To.Defending ? Guard : Flinch);
+                else if (!low && b.To.Low && it.Human) it.Pose(Winded, WindedStart);
+                else if (!b.To.Low || !it.Human) it.Play(b.To.Defending ? Guard : Flinch);
                 break;
         }
     }
@@ -1500,16 +1521,18 @@ public static unsafe class CombatStage
         To(won ? Phase.Won : Phase.Lost);
         beats.Clear();
         beatStart = DateTime.UtcNow;
+        // anyone with another class's pose needs it to hand a moment before
+        if (won || Watching) On(0.1, () => { foreach (var f in Fight!.Side(won).Where(f => f.Up && f.Win >= WinPoses.Class)) if (Of(f) is { } a) a.Borrow(f.Win); });
         if (Watching)
         {
-            On(0.7, () => { foreach (var f in Fight!.Side(won).Where(f => f.Up)) if (Of(f) is { } a) { a.Unpose(); a.Play(WinPose); } });
+            On(PoseAt, () => Celebrate(won));
             return;
         }
         if (won)
         {
-            On(0.7, () =>
+            On(PoseAt, () =>
             {
-                foreach (var f in Fight.Side(true).Where(f => f.Up)) if (Of(f) is { } a) { a.Unpose(); a.Play(WinPose); }
+                Celebrate(true);
                 BattleMusic.Victory();
                 CameraWin();
             });
@@ -1519,6 +1542,39 @@ public static unsafe class CombatStage
             On(0.7, BattleMusic.Defeat);
             On(0.9, CameraLose);
         }
+    }
+
+    private static void Celebrate(bool side)
+    {
+        foreach (var f in Fight!.Side(side).Where(f => f.Up)) if (Of(f) is { } a) { a.Unpose(); a.Celebrate(f.Win); }
+    }
+
+    private static (Actor Who, uint Win, DateTime At, DateTime End)? trying;
+
+    /// <summary>Your victory pose now, to see it. Only on your screen. False if it can't be had.</summary>
+    public static bool TryPose(uint win)
+    {
+        if (Fight != null || Plugin.Ot.LocalPlayer is not { } me) return false;
+        if (trying is { } t) { t.Who.Unpose(); trying = null; }
+        WinPoses.Return();
+        var a = new Actor(me.Address, me.GameObjectId);
+        if (!a.Borrow(win)) return false;
+        trying = (a, win, DateTime.UtcNow.AddSeconds(0.4), DateTime.MaxValue);
+        return true;
+    }
+
+    private static void Trying()
+    {
+        WinPoses.Tick();
+        if (trying is not { } t) return;
+        if (Fight != null || Find(t.Who.Id) is not { } o || o.Address != t.Who.Address) { trying = null; return; }
+        if (t.End == DateTime.MaxValue)
+        {
+            if (DateTime.UtcNow < t.At) return;
+            t.Who.Celebrate(t.Win);
+            trying = t with { End = DateTime.UtcNow.AddSeconds(Math.Clamp(AnimationFile.For(t.Who.Won, t.Who.Index, t.Who.Build)?.Length ?? 4, 2, 12)) };
+        }
+        else if (DateTime.UtcNow > t.End) { t.Who.Unpose(); trying = null; }
     }
 
     // ---------- every frame ----------
@@ -1586,6 +1642,7 @@ public static unsafe class CombatStage
 
     public static void Tick()
     {
+        try { Trying(); } catch (Exception e) { trying = null; Plugin.Log.Warning(e, "Commsphere battle: trying a victory pose"); }
         if (Fight == null) return;
         if (Watching) { try { Look(); } catch (Exception e) { Plugin.Log.Error(e, "Commsphere battle nearby"); Stop(); } return; }
         try
@@ -1857,7 +1914,7 @@ public static unsafe class CombatStage
         catch (Exception e) { pivotBad = true; Plugin.Log.Warning(e, "Commsphere battle: the camera will stay on you"); }
     }
 
-    public static void Dispose() { Stop(); Pins.Dispose(); pivotHook?.Dispose(); pivotHook = null; }
+    public static void Dispose() { Stop(); if (trying is { } t && Find(t.Who.Id) is { } o && o.Address == t.Who.Address) t.Who.Unpose(); trying = null; WinPoses.Return(); Pins.Dispose(); pivotHook?.Dispose(); pivotHook = null; }
 
     private static float Side() => Random.Shared.Next(2) == 0 ? 1 : -1;
     private static bool Chance(int inHundred) => Random.Shared.Next(100) < inHundred;

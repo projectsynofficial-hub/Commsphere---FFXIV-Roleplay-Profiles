@@ -201,6 +201,7 @@ public sealed class Fighter
     public bool Gone;             // fled or dropped out
     public float HpTimes = 1;     // a whole party's enemies can take more
     public ulong ObjectId;
+    public uint Win;              // how they celebrate: 0 as their class does, otherwise see WinPoses
     public float[]? Frame;           // your own framing of it, if you set one
     public string Picture = "";    // their profile picture, for the turn order
     public bool Boss;

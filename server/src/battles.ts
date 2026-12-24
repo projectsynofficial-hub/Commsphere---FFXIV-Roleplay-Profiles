@@ -23,7 +23,7 @@ function cleanSheet(v: unknown): string {
   const p = Array.isArray(s.p) ? s.p.slice(0, 6).map((x) => int(x, 1, 10)) : [];
   while (p.length < 6) p.push(5);
   while (p.reduce((a, b) => a + b, 0) > 30) p[p.indexOf(Math.max(...p))]--;
-  return JSON.stringify({ n: String(s.n ?? "").trim().slice(0, 40), p, r: int(s.r, 0, 9999) });
+  return JSON.stringify({ n: String(s.n ?? "").trim().slice(0, 40), p, r: int(s.r, 0, 9999), w: int(s.w, 0, 4000000) });
 }
 
 /** A move, cut down to what the others need to play it. */
@@ -165,7 +165,7 @@ async function state(env: Env, id: string, me: number, after: number, watch = fa
     people: list.map((p) => {
       let s: Obj = {};
       try { s = JSON.parse(p.sheet || "{}"); } catch { /* none */ }
-      return { id: p.character_id, name: p.name, world: p.world, display: shownName(p), face: p.face ?? "", side: p.side, state: p.state, lead: p.character_id === b!.from_char || p.character_id === b!.to_char, you: p.character_id === me, points: s.p ?? [], rules: s.r ?? 0 };
+      return { id: p.character_id, name: p.name, world: p.world, display: shownName(p), face: p.face ?? "", side: p.side, state: p.state, lead: p.character_id === b!.from_char || p.character_id === b!.to_char, you: p.character_id === me, points: s.p ?? [], rules: s.r ?? 0, win: s.w ?? 0 };
     }),
     npcs: JSON.parse(b.npcs || "[]"),
     wide: true,                              // moves for a whole side get through whole

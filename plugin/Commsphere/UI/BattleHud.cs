@@ -638,16 +638,29 @@ public static class BattleHud
                 Vector2 a = P(48 + i % cols * 440, 42 + i / cols * 52.5f), b = a + new Vector2(392, 46) * u;
                 Bar(a, b, (0, None), (0.14f, new Vector4(0.26f, 0.29f, 0.54f, 0.38f)), (0.5f, new Vector4(0.29f, 0.28f, 0.58f, 0.46f)), (1, new Vector4(0.31f, 0.29f, 0.56f, 0.48f)));
             }
-            for (var i = scroll * cols; i < Math.Min(lines.Count, (scroll + most) * cols); i++)
+            float len = wide ? 392 : 430;
+            Vector2 Spot(int i) => new(48f + i % cols * 440, 42 + (i / cols - scroll) * 52.5f + (wide ? 0 : Math.Max(0, most - rows) * 52.5f));   // two columns fill from the top, one sits on the strip
+            int from = scroll * cols, to = Math.Min(lines.Count, (scroll + most) * cols);
+            // the chosen row is settled before any are drawn. Found on the way down it left the hand on the old one for a frame,
+            // which was a twitch every time the list moved under the mouse
+            if (ImGui.IsWindowHovered())
+            {
+                var mouse = ImGui.GetMousePos();
+                for (var i = from; i < to; i++)
+                {
+                    Vector2 s = Spot(i), a = P(s.X, s.Y), b = P(s.X + len, s.Y + 46);
+                    if (mouse.X < a.X || mouse.Y < a.Y || mouse.X >= b.X || mouse.Y >= b.Y) continue;
+                    row = i;
+                    if (lines[i].Who is { } who) pointedAt = who;
+                }
+            }
+            for (var i = from; i < to; i++)
             {
                 var l = lines[i];
-                var x = 48f + i % cols * 440;
-                var y = 42 + (i / cols - scroll) * 52.5f + (wide ? 0 : Math.Max(0, most - rows) * 52.5f);   // two columns fill from the top, one sits on the strip
-                float len = wide ? 392 : 430;
+                var (x, y) = (Spot(i).X, Spot(i).Y);
                 Vector2 a = P(x, y), b = P(x + len, y + 46);
                 var (click, hov) = Hit($"##bm{i}", a, b - a);
-                if (hov) row = i;
-                if (l.Who != null) { if (hov) pointedAt = l.Who; hov = l.Who == pointedAt; } else hov = row == i && !odHover;
+                if (l.Who != null) { hov = l.Who == pointedAt; } else hov = row == i && !odHover;
                 // dusk blue glass, fading in from the left; it warms towards the right when an Overdrive is waiting
                 var end = hot ? new Vector4(0.72f, 0.60f, 0.42f, hov ? 0.70f : 0.52f) : hov ? new Vector4(0.42f, 0.18f, 0.72f, 0.86f) : new Vector4(0.31f, 0.29f, 0.56f, 0.70f);
                 if (hov) Bar(a, b, (0, None), (0.10f, new Vector4(0.24f, 0.28f, 0.66f, 0.72f)), (0.5f, new Vector4(0.29f, 0.24f, 0.74f, 0.84f)), (1, end));

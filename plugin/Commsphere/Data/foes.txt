@@ -1,4 +1,5 @@
 # What creatures can do, by action number. "4813:" is one creature (BNpcBase), "m25:" and "d1015:" everything of that kind.
+# "fly:" are the kinds that hover rather than walk.
 # Worked out from the game's own tables and from the notes in BossMod and BossMod Reborn, which are under the BSD 3-Clause License:
 # BSD 3-Clause License
 #
@@ -4277,3 +4278,4 @@ m8447:34752
 m9993:1271
 m9994:3531,7345,35120,9599,14729
 m9995:7167,2220,7224,35122,44132
+fly:m153,m26,m25,m334,m195,m199,m140,m14,m137,m83,m909,m32,m43,m8019,m8345,m8492,m8527

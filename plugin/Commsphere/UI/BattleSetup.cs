@@ -137,6 +137,7 @@ public sealed class BattleSetupWindow : Window
         var sheet = MySheet();
         var card = MyCard();
         var mine = new Fighter { Name = card?.DisplayName(me.Name.TextValue) ?? me.Name.TextValue, Me = true, Ours = true, ObjectId = me.GameObjectId, Points = [.. sheet.Points], Picture = Plugin.Session.Current is { } sc ? ImageCache.PortraitUrl(sc.Status, card) : "" };
+        mine.Win = Setup(sheet, "Victory pose").Action;
         var hit = Setup(sheet, "Attack");
         mine.Moves.Add(Move.Attack with { Action = hit.Action, Effects = hit.Effects, Hits = hit.Hits });
         // everything else is one of your job's actions, under your name for it
@@ -159,7 +160,7 @@ public sealed class BattleSetupWindow : Window
     }
 
     /// <summary>What the others need to know about you before a battle.</summary>
-    public static object Sheet() => new { n = MyCard()?.DisplayName(Plugin.Ot.LocalPlayer?.Name.TextValue ?? "") ?? "", p = MySheet().Points, r = Fight.Rules };
+    public static object Sheet() => new { n = MyCard()?.DisplayName(Plugin.Ot.LocalPlayer?.Name.TextValue ?? "") ?? "", p = MySheet().Points, r = Fight.Rules, w = Setup(MySheet(), "Victory pose").Action };
 
     private bool Begin()
     {
@@ -299,6 +300,7 @@ public sealed class BattleSetupWindow : Window
         save |= MoveRow(sheet, "Attack", "Medium damage to an enemy.", w);
         foreach (var j in job) save |= MoveRow(sheet, j.Name, "", w, j);
         save |= MoveRow(sheet, "Overdrive", new Move("", MoveKind.Overdrive).Does, w);
+        VictoryRow(Setup(sheet, "Victory pose"), w);
         if (job.Count == 0) ImGui.TextColored(Soft, "This job has no combat actions.");
         AnimPicker(ref save);
 
@@ -434,10 +436,10 @@ public sealed class BattleSetupWindow : Window
             if (Options.Dropdown("##group", "The menu it's under", ref g, Groups, w * 0.16f)) { m.Group = g; save = true; }
         }
         ImGui.SameLine(w * 0.51f);
-        if (Options.SmallBtn($"{Fit(m.Action == 0 ? "Animation" : LookName(m.Action), w * 0.15f)}##an")) { pickFor = m; pickName = name; pickEffects = false; search = ""; openAnim = true; }
+        if (Options.SmallBtn($"{Fit(m.Action == 0 ? "Animation" : LookName(m.Action), w * 0.15f)}##an")) { pickFor = m; pickName = name; pickEffects = pickVictory = false; search = ""; openAnim = true; }
         if (ImGui.IsItemHovered()) ImGui.SetTooltip("The movement: any action, or an emote");
         ImGui.SameLine(w * 0.69f);
-        if (Options.SmallBtn($"{Fit(m.Effects == 0 ? "Effects" : LookName(m.Effects), w * 0.14f)}##fx")) { pickFor = m; pickName = name; pickEffects = true; search = ""; openAnim = true; }
+        if (Options.SmallBtn($"{Fit(m.Effects == 0 ? "Effects" : LookName(m.Effects), w * 0.14f)}##fx")) { pickFor = m; pickName = name; pickEffects = true; pickVictory = false; search = ""; openAnim = true; }
         if (ImGui.IsItemHovered()) ImGui.SetTooltip("The VFX and sounds: its own, or another action's");
         ImGui.SameLine(w * 0.86f);
         var seen = CombatStage.Seen(m.Effects != 0 ? m.Effects : m.Action != 0 ? m.Action : job?.Id ?? 0);
@@ -451,6 +453,22 @@ public sealed class BattleSetupWindow : Window
         ImGui.TextColored(m.Use ? Soft : Soft with { W = 0.5f }, (job != null && m.Called.Trim() != "" ? name + ": " : "") + what + (cost > 0 ? $"  {cost} MP." : ""));
         ImGui.PopID();
         return save;
+    }
+
+    private string poseNote = "";
+
+    private void VictoryRow(MoveSetup m, float w)
+    {
+        ImGui.Dummy(new Vector2(ImGui.GetFrameHeight()));
+        ImGui.SameLine();
+        var x = ImGui.GetCursorPosX();
+        ImGui.TextColored(White, "Victory pose");
+        ImGui.SameLine(w * 0.51f);
+        if (Options.SmallBtn($"{Fit(WinPoses.NameOf(m.Action), w * 0.24f)}##victory")) { pickFor = m; pickName = "Victory pose"; pickEffects = false; pickVictory = true; search = ""; poseNote = ""; openAnim = true; }
+        ImGui.SameLine(w * 0.78f);
+        if (Options.SmallBtn("Try it##victory")) poseNote = CombatStage.TryPose(m.Action) ? "" : m.Action >= WinPoses.Class && !WinPoses.Penumbra ? "Another class's pose needs Penumbra." : "Can't play it right now.";
+        ImGui.SetCursorPosX(x);
+        ImGui.TextColored(poseNote != "" ? Orange : Soft, poseNote != "" ? poseNote : "Any class's victory pose, or an emote.");
     }
 
     // ---------- picking the animation ----------
@@ -480,34 +498,39 @@ public sealed class BattleSetupWindow : Window
 
     private MoveSetup? pickFor;
     private string pickName = "";
-    private bool pickEffects, pickEmotes;
+    private bool pickEffects, pickEmotes, pickVictory;
 
     private void AnimPicker(ref bool save)
     {
-        if (openAnim) { ImGui.OpenPopup("##animpick"); openAnim = false; pickEmotes = !pickEffects && pickFor?.Action >= Move.Emote; }
+        if (openAnim) { ImGui.OpenPopup("##animpick"); openAnim = false; pickEmotes = !pickEffects && pickFor?.Action is >= Move.Emote and < WinPoses.Class; }
         ImGui.SetNextWindowSize(new Vector2(320, 380) * S);
         if (!ImGui.BeginPopup("##animpick")) return;
         if (pickFor is not { } m) { ImGui.EndPopup(); return; }
-        Options.VioletTitle($"{pickName}: {(pickEffects ? "effects" : "animation")}");
+        Options.VioletTitle(pickVictory ? pickName : $"{pickName}: {(pickEffects ? "effects" : "animation")}");
         if (!pickEffects)
         {
-            if (ImGui.RadioButton("Actions", !pickEmotes)) pickEmotes = false;
+            if (ImGui.RadioButton(pickVictory ? "Classes" : "Actions", !pickEmotes)) pickEmotes = false;
             ImGui.SameLine();
             if (ImGui.RadioButton("Emotes", pickEmotes)) pickEmotes = true;
         }
         ImGui.SetNextItemWidth(-1);
         if (ImGui.IsWindowAppearing()) ImGui.SetKeyboardFocusHere();
-        ImGui.InputTextWithHint("##animsearch", pickEmotes && !pickEffects ? "Search your emotes" : "Search actions, or a job like SAM", ref search, 40);
+        ImGui.InputTextWithHint("##animsearch", pickEmotes && !pickEffects ? "Search your emotes" : pickVictory ? "Search classes" : "Search actions, or a job like SAM", ref search, 40);
         var now = pickEffects ? m.Effects : m.Action;
         uint? chosen = null;
         if (ImGui.BeginChild("##animlist", new Vector2(0, 0)))
         {
-            if (ImGui.Selectable(pickEffects ? "The animation's own" : "The usual one", now == 0)) chosen = 0;
+            if (ImGui.Selectable(pickEffects ? "The animation's own" : pickVictory ? "Your class's own" : "The usual one", now == 0)) chosen = 0;
             var q = search.Trim();
             if (pickEmotes && !pickEffects)
             {
                 foreach (var (id, name) in Cues.EmoteList())
                     if ((q == "" || name.Contains(q, StringComparison.OrdinalIgnoreCase)) && Known(id) && ImGui.Selectable($"{name}##e{id}", now == Move.Emote + id)) chosen = Move.Emote + id;
+            }
+            else if (pickVictory)
+            {
+                foreach (var (job, name) in WinPoses.Classes())
+                    if ((q == "" || name.Contains(q, StringComparison.OrdinalIgnoreCase)) && ImGui.Selectable($"{name}##w{job}", now == WinPoses.Class + job)) chosen = WinPoses.Class + job;
             }
             else
                 foreach (var (id, name, job) in Actions())

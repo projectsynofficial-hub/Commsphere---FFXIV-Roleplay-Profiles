@@ -18,6 +18,7 @@ public class DuelPerson
     public bool Lead { get; set; }
     public bool You { get; set; }
     public int[] Points { get; set; } = [];
+    public uint Win { get; set; }                  // their victory pose
     public int Rules { get; set; }                 // which version of the battle they play by
 }
 
@@ -428,6 +429,7 @@ public static class Duel
             f.Ours = p.Side == me.Side;
             f.Player = true;
             if (p.Points.Length == 6) f.Points = [.. p.Points];
+            if (!p.You) f.Win = p.Win;
             order.Add(f);
             ids[f] = p.Id;
         }
