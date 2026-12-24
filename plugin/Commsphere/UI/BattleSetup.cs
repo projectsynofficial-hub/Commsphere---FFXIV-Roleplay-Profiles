@@ -116,9 +116,11 @@ public sealed class BattleSetupWindow : Window
     private static MoveSetup Setup(FightSheet s, JobMove j)
     {
         var set = s.For(Job);
-        if (!set.TryGetValue(j.Name, out var m)) set[j.Name] = m = new MoveSetup { Use = j.Default.Use, Ver = 2 };
+        if (!set.TryGetValue(j.Name, out var m)) set[j.Name] = m = new MoveSetup { Use = j.Default.Use, Ver = 3 };
         // set up before buffs were understood: take what's known now
-        if (m.Ver < 2) (m.Use, m.Ver) = (j.Default.Use, 2);
+        if (m.Ver < 2) (m.Use, m.Ver) = (j.Default.Use, 3);
+        // what some of them do was wrong before; the rest stay as you ticked them
+        if (m.Ver < 3) (m.Use, m.Ver) = (j.Changed ? j.Default.Use : m.Use, 3);
         return m;
     }
 

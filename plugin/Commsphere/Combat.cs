@@ -99,6 +99,8 @@ public sealed record Move(string Name, MoveKind Kind)
     /// <summary>The menu it's kept under and the mark beside it. Only for show: what it does goes by its kind.</summary>
     public MoveKind Shown { get => shown ?? Kind; init => shown = value; }
     private readonly MoveKind? shown;
+    /// <summary>Harder to hit until their next turn. It goes between players as both of the others at once, which nothing else is.</summary>
+    public bool Evades => Shields && Boosts;
     /// <summary>For your own side: healing, protecting, powering up.</summary>
     public bool Friendly => Heals || Shields || Boosts;
     public int Hits { get; init; }
@@ -132,7 +134,7 @@ public sealed record Move(string Name, MoveKind Kind)
             var size = Weight switch { 0 => "light", 2 => "heavy", _ => "medium" };
             if (Area)
             {
-                var all = Shields ? "Halves damage to all allies until their next turns." : Boosts ? "All allies' next attacks hit half as hard again."
+                var all = Evades ? "All allies dodge far better until their next turns." : Shields ? "Halves damage to all allies until their next turns." : Boosts ? "All allies' next attacks hit half as hard again."
                     : Heals ? $"Restores {(Kind == MoveKind.Overdrive ? "a lot of" : Weight == 2 ? "some" : "a little")} HP to all allies."
                     : Kind == MoveKind.Overdrive ? "Heavy damage to all enemies. It can't be dodged." : $"{(Weight switch { 0 => "Slight", 2 => "Medium", _ => "Light" })} damage to all enemies.{(Spell ? " It can't be dodged." : "")}";
                 return (Kind == MoveKind.Overdrive ? "Overdrive. " : "") + all + soon;
@@ -142,6 +144,7 @@ public sealed record Move(string Name, MoveKind Kind)
                 MoveKind.Attack => "Medium damage to an enemy.",
                 MoveKind.Switch => "Swap places with someone who's waiting. They take your turn.",
                 MoveKind.Defend => "Halves damage to you until your next turn." + soon,
+                MoveKind.Overdrive when Evades => $"Overdrive. Makes {(SelfOnly ? "you" : "an ally")} much harder to hit until {(SelfOnly ? "your" : "their")} next turn. Spells still land.",
                 MoveKind.Overdrive when Shields => $"Overdrive. Halves damage to {(SelfOnly ? "you" : "an ally")} until {(SelfOnly ? "your" : "their")} next turn.",
                 MoveKind.Overdrive when Boosts => $"Overdrive. {(SelfOnly ? "Your" : "An ally's")} next attack hits half as hard again.",
                 MoveKind.Overdrive when Heals => $"Overdrive. Restores a great deal of HP to {(SelfOnly ? "you" : "an ally")}.",
@@ -149,6 +152,7 @@ public sealed record Move(string Name, MoveKind Kind)
                 MoveKind.Item when Hurts > 0 => $"{Hurts} damage to an enemy." + soon,
                 MoveKind.Item when Wakes > 0 => $"Revives an ally with {Wakes}% of their HP." + soon,
                 MoveKind.Item => $"Restores {(Hp > 0 ? Hp + " HP" : "")}{(Hp > 0 && Mp > 0 ? " and " : "")}{(Mp > 0 ? Mp + " MP" : "")}." + soon,
+                _ when Evades => $"Makes {(SelfOnly ? "you" : "an ally")} much harder to hit until {(SelfOnly ? "your" : "their")} next turn. Spells still land." + soon,
                 _ when Shields => $"Halves damage to {(SelfOnly ? "you" : "an ally")} until {(SelfOnly ? "your" : "their")} next turn." + soon,
                 _ when Boosts => $"{(SelfOnly ? "Your" : "An ally's")} next attack hits half as hard again." + soon,
                 _ when Heals => $"Restores {(Weight switch { 0 => "a little", 2 => "a lot of", _ => "some" })} HP to {(SelfOnly ? "you" : "an ally")}." + soon,
@@ -212,6 +216,12 @@ public sealed class Fighter
     public int Hp, Mp;
     public float Overdrive;       // 0 to 1
     public bool Defending;
+    public bool Evasive;          // a dash has them on their toes until their next turn
+    public uint Dash;             // what they did it with, which is how they get out of the way
+    /// <summary>What Evasive adds to their roll: between equals about three swings in five miss outright.</summary>
+    public const int Nimble = 12;
+    /// <summary>Their turn's come round: what held until then is over.</summary>
+    public void Fresh() { Defending = false; Evasive = false; }
     public bool Boosted;          // their next attack hits half as hard again
     public float Clock;           // lower goes sooner
     public int Turns;
@@ -240,7 +250,7 @@ public sealed record Blow(int Number, Fighter By, Fighter To, Move Move, Outcome
     public string Result => Outcome switch
     {
         Outcome.Miss => "Miss",
-        Outcome.Defend => Move.Boosts ? "Powered up" : Move.Shields ? "Protected" : "Defending",
+        Outcome.Defend => Move.Evades ? "Evasive" : Move.Boosts ? "Powered up" : Move.Shields ? "Protected" : "Defending",
         Outcome.Heal => Move.Wakes > 0 ? "Revived" : Amount > 0 && Gain > 0 ? $"{Amount} HP, {Gain} MP" : Gain > 0 ? $"{Gain} MP back" : $"Healed {Amount}",
         Outcome.Graze => $"Grazed, {Amount}",
         Outcome.Critical => $"Critical, {Amount}",
@@ -251,7 +261,7 @@ public sealed record Blow(int Number, Fighter By, Fighter To, Move Move, Outcome
 public sealed class Fight(Func<int, int>? roll = null)
 {
     /// <summary>Goes up whenever a change here would make the same battle come out differently. Only the same ones can play together.</summary>
-    public const int Rules = 3;
+    public const int Rules = 4;
 
     /// <summary>How many players a side has on the field at once, as in FFX. The others wait and are switched in.</summary>
     public const int Front = 3;
@@ -287,7 +297,7 @@ public sealed class Fight(Func<int, int>? roll = null)
         if (Shared) foreach (var side in new[] { true, false }) foreach (var f in All.Where(f => f.Ours == side && f.Player).Skip(Front)) f.Benched = true;
         foreach (var side in new[] { true, false }) { var n = 0; foreach (var f in Side(side)) f.Place = n++; }
         Now = Pick(All, last, row);
-        if (Now != null) Now.Defending = false;
+        if (Now != null) Now.Fresh();
     }
 
     /// <summary>
@@ -371,7 +381,7 @@ public sealed class Fight(Func<int, int>? roll = null)
 
         int a = roll(20), b = roll(20);
         var sure = m.Spell || m.Kind == MoveKind.Overdrive;
-        var margin = a + by.Points[5] + 6 - (b + to.Points[5]);
+        var margin = a + by.Points[5] + 6 - (b + to.Points[5] + (to.Evasive ? Fighter.Nimble : 0));
         var how = a == 20 ? Outcome.Critical : sure || margin >= 0 ? Outcome.Hit : margin >= -3 ? Outcome.Graze : Outcome.Miss;
         if (how == Outcome.Miss) return new Blow(n, by, to, m, how, 0, a, b, false, false, post);
         power *= 1 - 0.05 * (to.Points[3] - 5);
@@ -402,7 +412,7 @@ public sealed class Fight(Func<int, int>? roll = null)
     {
         f.Hp = 0; f.Overdrive = 0; f.Gone = true;
         if (Over) { Now = null; return true; }
-        if (Now == f) { Now = Pick(All, last, row); if (Now != null) Now.Defending = false; }
+        if (Now == f) { Now = Pick(All, last, row); if (Now != null) Now.Fresh(); }
         return false;
     }
 
@@ -414,7 +424,7 @@ public sealed class Fight(Func<int, int>? roll = null)
     {
         if (Now is not { } f || !who.Benched || !who.Up || who.Gone || who.Ours != f.Ours) return false;
         who.Benched = false;
-        who.Defending = false;
+        who.Fresh();
         who.Clock = f.Clock;
         who.Place = f.Place;
         f.Benched = true;
@@ -429,7 +439,7 @@ public sealed class Fight(Func<int, int>? roll = null)
         if (b.Outcome is (Outcome.Hit or Outcome.Graze or Outcome.Miss or Outcome.Critical) && b.Move.Kind != MoveKind.Item) b.By.Boosted = false;
         switch (b.Outcome)
         {
-            case Outcome.Defend: if (b.Move.Boosts) b.To.Boosted = true; else b.To.Defending = true; break;
+            case Outcome.Defend: if (b.Move.Evades) (b.To.Evasive, b.To.Dash) = (true, b.Move.Action); else if (b.Move.Boosts) b.To.Boosted = true; else b.To.Defending = true; break;
             case Outcome.Heal:
                 // back on their feet, and ready about when someone who'd just attacked would be
                 if (!b.To.Up) b.To.Clock = Math.Max(b.To.Clock, b.By.Clock + b.To.Tick * 3);
@@ -457,7 +467,7 @@ public sealed class Fight(Func<int, int>? roll = null)
             last = f;
         }
         Now = Over ? null : Pick(All, last, row);
-        if (Now != null) Now.Defending = false;   // Defend holds until your next turn
+        if (Now != null) Now.Fresh();   // Defend holds until your next turn
     }
 
     /// <summary>What happened to or around someone since they last went, and how their own last move went.</summary>

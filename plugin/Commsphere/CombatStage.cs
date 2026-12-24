@@ -458,6 +458,30 @@ public static unsafe class CombatStage
         }
 
         private bool fell;                   // it's been knocked out at some point
+        private DateTime downAt = DateTime.MaxValue;
+        private bool faded;
+
+        /// <summary>Every frame: an enemy that's down lies there a moment and then fades away, as they do in the game. People stay.</summary>
+        public void Vanish()
+        {
+            if (Holding != Fallen || after != 0 || !Npc) { Appear(); return; }
+            if (downAt == DateTime.MaxValue) downAt = DateTime.UtcNow;
+            var k = (float)((DateTime.UtcNow - downAt).TotalSeconds - 0.6) / 1.2f;
+            if (k <= 0) return;
+            faded = true;
+            Ch->Alpha = Math.Max(0, 1 - k);
+            if (k >= 1 && Go->DrawObject != null && Go->DrawObject->IsVisible) Go->DrawObject->IsVisible = false;
+        }
+
+        private void Appear()
+        {
+            downAt = DateTime.MaxValue;
+            if (!faded) return;
+            faded = false;
+            Ch->Alpha = 1;
+            if (Go->DrawObject != null) Go->DrawObject->IsVisible = true;
+        }
+
         private ushort after, leading;       // the pose that's coming, and what leads into it
         private bool led;
         private DateTime leadAt;
@@ -467,9 +491,46 @@ public static unsafe class CombatStage
         {
             if (after == 0) return;
             var on = Ch->Timeline.TimelineSequencer.GetSlotTimeline(0) == leading;
-            led |= on;
-            var age = (DateTime.UtcNow - leadAt).TotalSeconds;
-            if (led ? !on || age > 5 : age > 0.4) Pose(after);
+            var now = DateTime.UtcNow;
+            if (on && !led) { led = true; leadAt = now; }
+            var age = (now - leadAt).TotalSeconds;
+            if (!led) { if (age > 0.4) Pose(after); return; }
+            // It has to change over while the way in is still playing. Once that's finished the game has them stand again, so
+            // somebody who'd just gone down got up for a moment before the pose came. How long it is comes from the movement
+            // itself, or from last time if it stopped sooner than that
+            var kind = (Human ? Build : Ch->ModelContainer.ModelCharaId, leading);
+            var early = on && (Left(age) is < 0.12f || lasts.TryGetValue(kind, out var had) && age > had - 0.12);
+            if (!early && on && age < 5) return;
+            // only if it ran out by itself, not if something else came over it
+            if (!on && age > 0.4 && Ch->Timeline.TimelineSequencer.GetSlotTimeline(0) is var next && (next == still || next == oldBase || next is 0 or Idle or BattleIdle)) lasts[kind] = (float)age;
+            Plugin.Log.Information($"Commsphere battle: {leading} into {after} after {age:0.00} s, {(early ? "before it ended" : "once it was over")}");
+            Pose(after);
+        }
+
+        // how long the way into a pose lasted for each kind of body, where the game cut it short
+        private static readonly Dictionary<(int Body, ushort Timeline), float> lasts = [];
+
+        /// <summary>What's left of the movement that began this long ago, in seconds; null if it can't be told.</summary>
+        private float? Left(double age)
+        {
+            if (age < 0.35) return null;
+            var body = Body;
+            if (body == null || body->Skeleton == null || body->Skeleton->PartialSkeletonCount == 0 || body->Skeleton->PartialSkeletons == null) return null;
+            var moving = body->Skeleton->PartialSkeletons[0].GetHavokAnimatedSkeleton(0);
+            if (moving == null || moving->AnimationControls.Data == null || moving->AnimationControls.Length is <= 0 or > 64) return null;
+            float? left = null;
+            var near = 0.25;
+            for (var i = 0; i < moving->AnimationControls.Length; i++)
+            {
+                var c = (FFXIVClientStructs.Havok.Animation.Playback.Control.hkaAnimationControl*)moving->AnimationControls.Data[i].Value;
+                if (c == null || c->Binding.ptr == null || c->Binding.ptr->Animation.ptr == null) continue;
+                // several are blended together; the one that's as old as this is the one
+                var off = Math.Abs(c->LocalTime - age);
+                if (off >= near) continue;
+                near = off;
+                left = c->Binding.ptr->Animation.ptr->Duration - c->LocalTime;
+            }
+            return left;
         }
 
         public void Unpose()
@@ -578,8 +639,17 @@ public static unsafe class CombatStage
             if (posed && Ch->Mode == CharacterModes.Normal) { modes++; Ch->Mode = CharacterModes.AnimLock; Ch->ModeParam = 0; }
             var loop = Holding != 0 ? Holding : still;
             if (posed && Ch->Timeline.BaseOverride != loop) Ch->Timeline.BaseOverride = loop;
-            if (Holding != 0 || DateTime.UtcNow < stillAt) return;
+            if (DateTime.UtcNow < stillAt) return;
             var now = Ch->Timeline.TimelineSequencer.GetSlotTimeline(0);
+            if (Holding == Fallen && posed && !Playing(Fallen) && (now == still || now == oldBase && now != 0 || now is Idle or BattleIdle || Walks(now)))
+            {
+                // the real one's still up and about, and the game has just shown it
+                Plugin.Log.Information($"Commsphere battle: {(Human ? "someone" : Beast)} got up as {now}, back down");
+                stillAt = DateTime.UtcNow.AddSeconds(0.5);
+                Play(Fallen);
+                return;
+            }
+            if (Holding != 0) return;
             if (now == still || !Walks(now)) return;
             walked++;
             stillAt = DateTime.UtcNow.AddSeconds(0.25);
@@ -774,10 +844,12 @@ public static unsafe class CombatStage
                 pin = null; still = 0;
                 if (shifted) Move(Vector3.Zero);
                 FaceAsBefore();
+                var drawAgain = fell && (!Human || faded);
                 Unpose();
+                Appear();
                 Arm(false);
                 // a monster's death fades it right away, and that stays: it has to be drawn afresh to be seen again
-                if (fell && !Human) { Go->DisableDraw(); Go->EnableDraw(); }
+                if (drawAgain) { Go->DisableDraw(); Go->EnableDraw(); }
             }
             catch (Exception e) { Plugin.Log.Warning(e, "Commsphere battle: couldn't put a character back"); }
         }
@@ -971,6 +1043,16 @@ public static unsafe class CombatStage
         var (cast, go, hit) = m.Kind == MoveKind.Item ? (me.Drawn ? (ushort)89 : (ushort)83, me.Drawn ? (ushort)91 : (ushort)85, m.Hurts > 0 ? Struck : Animation(new Move("", MoveKind.White), b.By).Hit) : Animation(m, b.By);
         if (b.To != b.By) me.Face(it.Home);
         if (!m.Friendly) foreach (var x in b.Every) if (x.To != b.By && x.To.Up && Of(x.To) is { } h) h.Face(me.Home);
+        // a dash of their own, just to be hard to pin down
+        if (m.Evades && b.To == b.By && me.Human && m.Effects == 0 && JobMoves.Moves(m.Action) != JobMoves.Way.None)
+        {
+            var foes = Fight!.Side(!b.By.Ours).Where(x => x.Up).Select(Of).Where(a => a != null).Select(a => a!.Home).ToList();
+            var from = foes.Count == 0 ? Vector3.Zero : me.Home - foes.Aggregate(Vector3.Zero, (x, y) => x + y) / foes.Count;
+            CameraCast(me, it, false, false);
+            On(0.3, () => Connect(b, me, 0));
+            On(Step(me, m.Action, from, 0.3) + 0.4, EndMove);
+            return;
+        }
         var many = b.Also.Count > 0;
         var gap = it.Home - me.Home;
         var far = new Vector2(gap.X, gap.Z).Length();
@@ -987,6 +1069,10 @@ public static unsafe class CombatStage
             lasts = Math.Min(own.Length, 40);
             if (fx.Go == 0 || file is not { Hits.Length: > 0 } || !own.Guess || own.Length > file.Length + 1) file = own;
         }
+        // the ones that carry you: in at the target, or back away from it
+        var way = m.Effects == 0 ? JobMoves.Moves(m.Action) : JobMoves.Way.None;
+        var dash = way == JobMoves.Way.Dash && b.To != b.By;
+        var afar = m.FromAfar && !dash;
         double began = 0;
         var od = m.Kind == MoveKind.Overdrive;
         taken = false;
@@ -994,26 +1080,26 @@ public static unsafe class CombatStage
         // for anything with a range, only until they're within it. One that carries them forward starts that much further back.
         var (range, circle) = Reach(m, b.By);
         var moves = b.By.Me ? Cfg.Lunges : lunges;
-        var lunge = m.FromAfar ? 0 : moves.GetValueOrDefault(b.By.Me ? go.ToString() : b.By.Name + go);
-        var stop = far - it.Radius - (m.FromAfar ? range : Math.Max(0.9f, circle - 0.5f) + lunge);
+        var lunge = m.FromAfar || dash ? 0 : moves.GetValueOrDefault(b.By.Me ? go.ToString() : b.By.Name + go);
+        var stop = far - it.Radius - (afar ? range : Math.Max(0.9f, circle - 0.5f) + lunge);
         // something thrown along a path of its own needs them exactly where that path ends, nearer or further
-        var thrown = me.Human && file is { Room: > 0 } && b.To != b.By && !m.Friendly && far > 0.1f;
+        var thrown = me.Human && !dash && file is { Room: > 0 } && b.To != b.By && !m.Friendly && far > 0.1f;
         var front = it.Radius * 0.5f;
         if (thrown) stop = far - front - file!.Room;
         // something that goes out to them and back, over and over, only needs a bit of space to be seen doing it
-        var passes = me.Human && !thrown && file is { Homes: true, Hits.Length: > 1 } && b.To != b.By && !m.Friendly && far > 0.1f;
+        var passes = me.Human && !dash && !thrown && file is { Homes: true, Hits.Length: > 1 } && b.To != b.By && !m.Friendly && far > 0.1f;
         if (passes) stop = far < 7 ? far - 9 : far > 14 ? far - 12 : 0;
         if (stop < 0) stop = thrown || passes || lunge > 0 && stop < -0.5f ? -Clear(me.Home, gap with { Y = 0 } / -far, -stop) : 0;
-        var near = b.To == b.By || Math.Abs(stop) <= 0.2f || m.Friendly && m.FromAfar && stop > 40 || Math.Abs(gap.Y) >= 8 || far > 60;
+        var near = b.To == b.By || Math.Abs(stop) <= 0.2f || m.Friendly && afar && stop > 40 || Math.Abs(gap.Y) >= 8 || far > 60;
         var there = near ? Vector3.Zero : gap with { Y = 0 } * (stop / far);
-        var run = near ? 0 : stop < 0 ? Math.Clamp(-stop / 11, 0.42, 0.8) : me.Floats ? Math.Clamp(stop / 6.5, 0.7, 2.6) : Math.Clamp(stop / 9, 0.4, 2.2);
+        var run = near ? 0 : dash ? Math.Clamp(stop / 38, 0.2, 0.42) : stop < 0 ? Math.Clamp(-stop / 11, 0.42, 0.8) : me.Floats ? Math.Clamp(stop / 6.5, 0.7, 2.6) : Math.Clamp(stop / 9, 0.4, 2.2);
         // and it lands when it gets there from wherever they ended up
         if (thrown && EffectPath.Hits(file!.Flight, Math.Min(far - (near ? 0 : stop) - front, file.Room) - 0.05f) is { Length: > 0 } lands) file = file with { Hits = lands };
         var had = me.Holding;
         (Vector3, Vector3)? rest = me.Hands(out var restR, out var restL) ? (restR, restL) : null;     // standing ready, before the run
         double t = 0.05;
 
-        if (m.FromAfar || b.To == b.By)
+        if (afar || b.To == b.By)
         {
             // from where they stand: gather it, let it go, and it lands on the target
             if (run > 0) { CameraRush(me, it, false, there); Run(); On(t, () => { if (od) Announce(me, it); else CameraCast(me, it, true, false); }); }
@@ -1039,13 +1125,21 @@ public static unsafe class CombatStage
         {
             if (big) { if (od) Announce(me, it); else CameraCast(me, it, true, true); On(t, () => me.Play(ChargeLoop)); t += od ? 1.5 : 0.9; if (!od || run > 0) On(t, () => CameraRush(me, it, true, there)); }
             else CameraRush(me, it, false, there);
-            if (run > 0) Run();
+            if (dash) Dash(); else if (run > 0) Run();
             On(t + 0.01, () => { Swinging(); if (many) CameraAll(); else if (!od) CameraImpact(me, it); if (b.Outcome == Outcome.Critical) Flash = DateTime.UtcNow.AddSeconds(0.2); });
             var blows = file is { Hits.Length: > 0 } ? new StrikeTiming { At = file.Hits }.Take(m.Hits) : null;
             if (od) Direct(b, me, it, t, blows ?? [0.45f], Math.Max(file?.Length ?? 2, (float)lasts), thrown || passes);
             else if (!many) Film(t, file is { Hits.Length: > 0 } ? file.Hits[^1] : 0);
             if (blows != null) Keep(t, blows[^1]);
+            var struck = t + (blows?[^1] ?? 0.45);
             t += Blows(b, me, it, go, hit, t + 0.01, rest, file);
+            if (way == JobMoves.Way.Back && run > 0)
+            {
+                // the blow springs them back again, so there's nothing left to do afterwards
+                During(struck + 0.05, struck + 0.45, k => me.Move(there * (1 - Smooth(k)) + new Vector3(0, 0.6f * MathF.Sin(MathF.PI * k), 0)));
+                On(struck + 0.46, () => me.Move(Vector3.Zero));
+                run = 0;
+            }
             // the rest of the swing, its effects and its sound get to finish before the hop back, within reason
             When(t, Math.Max(1.5, lasts), () => !Busy(), Return);
         }
@@ -1061,6 +1155,21 @@ public static unsafe class CombatStage
                 var swell = MathF.Sin(MathF.PI * k);
                 me.Move(a + way * Smooth(k) + out_ * swell + new Vector3(0, swell * (0.4f + 0.13f * MathF.Sin(k * (float)run * 5.5f)), 0));
             });
+        }
+
+        // The game's own dashes: there in a flash, and the big jumps come down as the blow lands
+        void Dash()
+        {
+            if (run <= 0) return;
+            var lands = file is { Hits.Length: > 0 } ? file.Hits[0] : 0.4;
+            var from = t + (lands > 0.7 ? lands * 0.35 : 0.03);
+            Slide(from, Math.Max(from + run, lands > 0.7 ? t + lands : 0));
+        }
+
+        void Slide(double from, double to)
+        {
+            During(from, to, k => me.Move(there * Smooth(k)));
+            On(to + 0.01, () => me.Move(there));
         }
 
         void Run()
@@ -1093,7 +1202,7 @@ public static unsafe class CombatStage
         void Swinging()
         {
             began = Clock;
-            if (!m.FromAfar && !thrown && !passes && me.Human && !m.Friendly && b.To != b.By) On(Clock + (file is { Hits.Length: > 0 } ? file.Hits[0] : 0.4), Learn);
+            if (!m.FromAfar && !dash && !thrown && !passes && me.Human && !m.Friendly && b.To != b.By) On(Clock + (file is { Hits.Length: > 0 } ? file.Hits[0] : 0.4), Learn);
             // An emote is held as a stance is, or the ordinary idle goes over it. If it sends something at a target it's told who; if
             // what it sends has a path of its own it isn't, since some of those lose what they're showing when there's one.
             if (emote && (fx.Go == 0 || file is { Homes: true } or { Room: > 0 }))
@@ -1333,6 +1442,8 @@ public static unsafe class CombatStage
                 away.Y = 0;
                 away = away.LengthSquared() < 0.001f ? Vector3.UnitZ : Vector3.Normalize(away);
                 var t0 = (DateTime.UtcNow - beatStart).TotalSeconds;
+                // someone who's dashing about dodges with the dash
+                if (b.To.Evasive && it.Human && JobMoves.Moves(b.To.Dash) != JobMoves.Way.None) { Step(it, b.To.Dash, away, t0); break; }
                 if (it.Human && !low)
                 {
                     // they spring back out of reach, land, and jog up to their place again
@@ -1372,6 +1483,41 @@ public static unsafe class CombatStage
         }
     }
 
+    /// <summary>
+    /// Out of the way with their own dash and back to their place. A rush goes to one side and turns round to come back; a leap or a
+    /// backstep goes away from whoever it is, watching them, and they walk up again. Says when it's over.
+    /// </summary>
+    private static double Step(Actor a, uint action, Vector3 away, double t)
+    {
+        var go = Animation(new Move("", MoveKind.Special) { Action = action }, new Fighter()).Go;
+        away.Y = 0;
+        away = away.LengthSquared() < 0.001f ? Vector3.UnitZ : Vector3.Normalize(away);
+        var had = a.Holding;
+        if (JobMoves.Moves(action) == JobMoves.Way.Back)
+        {
+            var back = away * Clear(a.Home, away, 3.4f);
+            On(t, () => { a.Face(a.Home - away * 5); a.Play(go); });
+            During(t + 0.03, t + 0.38, k => a.Move(back * Smooth(k)));
+            On(t + 0.39, () => a.Move(back));
+            On(t + 0.8, () => a.Pose(a.Drawn ? (ushort)50 : (ushort)22));
+            During(t + 0.8, t + 1.35, k => a.Move(back * (1 - k)));
+            On(t + 1.36, () => { a.Move(Vector3.Zero); if (had != 0) a.Pose(had); else a.Unpose(); });
+            return t + 1.36;
+        }
+        // whichever side has the room, and either if both do
+        var side = new Vector3(-away.Z, 0, away.X) * Side();
+        float one = Clear(a.Home, side, 4), other = Clear(a.Home, -side, 4);
+        if (other > one + 0.5f) (side, one) = (-side, other);
+        var there = side * one;
+        On(t, () => { a.Face(a.Home + side * 5); a.Play(go); });
+        During(t + 0.02, t + 0.2, k => a.Move(there * Smooth(k)));
+        On(t + 0.21, () => a.Move(there));
+        On(t + 0.62, () => { a.Face(a.Home - side * 5); a.Play(go); });
+        During(t + 0.64, t + 0.82, k => a.Move(there * (1 - Smooth(k))));
+        On(t + 0.83, () => { a.Move(Vector3.Zero); a.Face(a.Home - away * 5); });
+        return t + 1.1;
+    }
+
     /// <summary>The line in your chat: what was tried, what came of it, and the rolls.</summary>
     private static void Tell(Blow b)
     {
@@ -1384,13 +1530,14 @@ public static unsafe class CombatStage
                 Outcome.Miss => "miss",
                 _ => $"{x.Amount}{(x.Outcome == Outcome.Critical ? " critical" : x.Outcome == Outcome.Graze ? " graze" : "")}{(x.Overkill ? ", Overkill!" : "")}{(x.Down ? ", knocked out" : "")}",
             };
-            var what = b.Outcome != Outcome.Defend ? "" : b.Move.Boosts ? " (next attack hits half as hard again)" : " (damage halved until their next turn)";
+            var what = b.Outcome != Outcome.Defend ? "" : b.Move.Evades ? " (much harder to hit until their next turn)" : b.Move.Boosts ? " (next attack hits half as hard again)" : " (damage halved until their next turn)";
             if (!Watching) Plugin.Chat.Print(Disguise.Of($"[Commsphere] {b.By.Name} uses {b.Move.Name}{what}: {string.Join("; ", b.Every.Select(x => One(x).Trim()))}."));
             return;
         }
-        var rolls = b.RollA == 0 || b.Move.Spell && b.Outcome != Outcome.Critical ? "" : $" ({b.RollA}+{b.By.Points[5] + 6} vs {b.RollB}+{b.To.Points[5]})";
+        var rolls = b.RollA == 0 || b.Move.Spell && b.Outcome != Outcome.Critical ? "" : $" ({b.RollA}+{b.By.Points[5] + 6} vs {b.RollB}+{b.To.Points[5] + (b.To.Evasive ? Fighter.Nimble : 0)})";
         var line = b.Outcome switch
         {
+            Outcome.Defend when b.Move.Evades => $"{b.By.Name} uses {b.Move.Name}{(b.To == b.By ? "" : " on " + b.To.Name)}: much harder to hit until their next turn.",
             Outcome.Defend when b.Move.Boosts => $"{b.By.Name} uses {b.Move.Name} on {(b.To == b.By ? "themself" : b.To.Name)}: their next attack hits half as hard again.",
             Outcome.Defend => b.Move.Shields ? $"{b.By.Name} uses {b.Move.Name} on {(b.To == b.By ? "themself" : b.To.Name)}: damage halved until their next turn." : $"{b.By.Name} defends.",
             Outcome.Heal => $"{b.By.Name} uses {b.Move.Name} on {(b.To == b.By ? "themself" : b.To.Name)}: {(b.Move.Wakes > 0 ? "back on their feet" : b.Gain > 0 && b.Amount > 0 ? $"{b.Amount} HP and {b.Gain} MP back" : b.Gain > 0 ? $"{b.Gain} MP back" : $"{b.Amount} HP back")}.",
@@ -1708,7 +1855,7 @@ public static unsafe class CombatStage
         if (!Plugin.Cs.IsLoggedIn || Plugin.Ot.LocalPlayer == null || Plugin.Cs.TerritoryType != zone || Plugin.Cond[ConditionFlag.BetweenAreas] || Plugin.Cond[ConditionFlag.BoundByDuty]) { Stop(); return; }
         Play();
         if (Fight == null) return;
-        foreach (var a in actors.Values) { a.Check(); a.Hold(); a.Lead(); a.Stand(); }
+        foreach (var a in actors.Values) { a.Check(); a.Hold(); a.Lead(); a.Stand(); a.Vanish(); }
         Pops.RemoveAll(p => (DateTime.UtcNow - p.At).TotalSeconds > 1.6);
         if (!opened) { opened = true; LineUp(); }
         Weapons();
@@ -1750,6 +1897,7 @@ public static unsafe class CombatStage
                 a.Hold();
                 a.Lead();
                 a.Stand();
+                a.Vanish();
             }
             Pops.RemoveAll(p => (DateTime.UtcNow - p.At).TotalSeconds > 1.6);
             CameraTick();

@@ -442,7 +442,8 @@ public static class BattleHud
             Put(R(1660, y + 6), "MP", 26, new Look { Top = MpTop, Low = MpLow, Wide = 0.98f });
             Put(R(1783, y + 4), f.Mp.ToString(), 27, new Look { Align = 1, Wide = 0.92f });
             if (f.Defending) Put(R(1796, y + 8), "DEF", 18, new Look { Top = Aqua, Low = new(0.3f, 0.6f, 0.8f, 1), Edge = 1.6f });
-            if (f.Boosted) Put(R(1796, y + (f.Defending ? 28 : 8)), "ATK", 18, new Look { Top = Amber, Low = AmberLow, Edge = 1.6f });
+            if (f.Evasive) Put(R(1796, y + (f.Defending ? 28 : 8)), "EVA", 18, new Look { Top = new(0.75f, 1f, 0.8f, 1), Low = new(0.3f, 0.75f, 0.5f, 1), Edge = 1.6f });
+            if (f.Boosted) Put(R(1796, y + 8 + (f.Defending ? 20 : 0) + (f.Evasive ? 20 : 0)), "ATK", 18, new Look { Top = Amber, Low = AmberLow, Edge = 1.6f });
             Gauge(R(1255, y + 33), R(1782, y + 44), f.Overdrive);
             y += 52.5f;
         }
