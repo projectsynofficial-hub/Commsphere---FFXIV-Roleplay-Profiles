@@ -225,11 +225,26 @@ public static class MapOverlay
             }
             ImGui.TextColored(Soft, "Click to open their profile.");
             ImGui.EndTooltip();
-            if (ImGui.IsMouseClicked(ImGuiMouseButton.Left))
+            // the map is the game's, and a click only reaches us over a window of our own: so there's a small unseen one on the sphere
+            var half = new Vector2(r + 4f * scale);
+            ImGui.SetNextWindowPos(hoveredAt - half, ImGuiCond.Always);
+            ImGui.SetNextWindowSize(half * 2, ImGuiCond.Always);
+            ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, Vector2.Zero);
+            ImGui.PushStyleVar(ImGuiStyleVar.WindowBorderSize, 0f);
+            ImGui.PushStyleVar(ImGuiStyleVar.WindowMinSize, Vector2.One);
+            var over = ImGui.Begin("##rpmapsphere", ImGuiWindowFlags.NoDecoration | ImGuiWindowFlags.NoBackground | ImGuiWindowFlags.NoSavedSettings |
+                                                   ImGuiWindowFlags.NoFocusOnAppearing | ImGuiWindowFlags.NoNav | ImGuiWindowFlags.NoMove);
+            ImGui.PopStyleVar(3);
+            if (over)
             {
-                Sfx.Request(Sfx.Kind.Open);
-                Plugin.Main.ShowPlayer(hovered.Name, hovered.HomeWorld);
+                GameCursor.Mark();
+                if (Hit("##open", hoveredAt - half, half * 2).Clicked)
+                {
+                    Sfx.Request(Sfx.Kind.Open);
+                    Plugin.Main.ShowPlayer(hovered.Name, hovered.HomeWorld);
+                }
             }
+            ImGui.End();
         }
     }
 

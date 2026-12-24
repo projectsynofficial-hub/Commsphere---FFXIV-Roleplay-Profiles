@@ -372,7 +372,7 @@ public static class Duel
         until = DateTime.UtcNow.AddSeconds(s.Left);
         if (s.Status == "off")
         {
-            if (Now == Stage.Asking) Note = s.People.FirstOrDefault(p => p.Lead && p.Side == 1) is { State: "out" } o ? $"{o.Display} fled." : "No answer.";
+            if (Now == Stage.Asking) Note = s.People.FirstOrDefault(p => p.Lead && p.Side == 1) is { State: "out" } o ? s.People.Count(p => p.Side == 1) > 1 ? "Nobody on their side is in." : $"{o.Display} fled." : "No answer.";
             Clear();
             return;
         }

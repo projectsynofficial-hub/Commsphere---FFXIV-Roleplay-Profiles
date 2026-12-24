@@ -118,13 +118,15 @@ async function addLeft(env: Env, id: string, who: number) {
 async function settle(env: Env, b: Battle, list: Person[]): Promise<boolean> {
   const t = now();
   if (b.status === "open") {
-    const lead = list.find((p) => p.character_id === b.to_char), from = list.find((p) => p.character_id === b.from_char);
+    // a no is only that person's: it goes ahead with whoever's in, as long as there's somebody on each side
+    const from = list.find((p) => p.character_id === b.from_char);
     const late = t - b.created > ANSWER_MS;
-    if (!lead || !from || lead.state === "out" || from.state !== "in" || (late && lead.state !== "in")) {
+    const others = b.npcs === "" ? list.filter((p) => p.side === 1) : list;
+    if (from?.state !== "in" || !others.some((p) => p.state === "in" || (p.state === "asked" && !late))) {
       await env.DB.prepare("UPDATE battles SET status = 'off' WHERE id = ? AND status = 'open'").bind(b.id).run();
       return true;
     }
-    if (lead.state === "in" && (late || list.every((p) => p.state !== "asked"))) {
+    if (late || list.every((p) => p.state !== "asked")) {
       await env.DB.batch([
         env.DB.prepare("UPDATE battle_people SET state = 'out' WHERE battle_id = ? AND state = 'asked'").bind(b.id),
         env.DB.prepare("UPDATE battles SET status = 'on', started = ? WHERE id = ? AND status = 'open'").bind(t, b.id),

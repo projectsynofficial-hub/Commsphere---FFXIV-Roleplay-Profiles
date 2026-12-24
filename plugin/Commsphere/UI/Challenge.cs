@@ -33,8 +33,9 @@ public sealed class ChallengeWindow : Window
         Duel.Look(name, world, l =>
         {
             look = l;
-            mine = Math.Clamp(mine, 1, 1 + l.Ours.Count);
-            theirs = Math.Clamp(theirs, 1, 1 + l.Party.Count);
+            // everyone, unless you make it fewer
+            mine = 1 + l.Ours.Count;
+            theirs = 1 + l.Party.Count;
         });
     }
 

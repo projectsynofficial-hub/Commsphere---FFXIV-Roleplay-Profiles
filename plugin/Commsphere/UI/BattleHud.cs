@@ -694,13 +694,31 @@ public static class BattleHud
     }
 
     private static Vector2? rightAt;
+    private static bool rightWas;
+    private static nint gameWindow;
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern nint GetForegroundWindow();
+
+    private static bool RightHeld()
+    {
+        try
+        {
+            if (gameWindow == 0) { using var game = System.Diagnostics.Process.GetCurrentProcess(); gameWindow = game.MainWindowHandle; }
+            return GetForegroundWindow() == gameWindow && (GetAsyncKeyState(2) & 0x8000) != 0;
+        }
+        catch { return false; }
+    }
 
     /// <summary>A right click anywhere, and not the button held to turn the camera.</summary>
     private static bool RightClick()
     {
+        // straight from Windows: over the game itself, clicks never get as far as a plugin's windows
         var at = ImGui.GetMousePos();
-        if (ImGui.IsMouseClicked(ImGuiMouseButton.Right)) { rightAt = at; return false; }
-        if (rightAt is not { } from || ImGui.IsMouseDown(ImGuiMouseButton.Right)) return false;
+        var held = RightHeld();
+        if (held && !rightWas) rightAt = at;
+        rightWas = held;
+        if (rightAt is not { } from || held) return false;
         rightAt = null;
         return Vector2.Distance(from, at) < 8 * u;
     }
