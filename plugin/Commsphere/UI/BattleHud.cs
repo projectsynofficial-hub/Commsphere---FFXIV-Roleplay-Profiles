@@ -221,7 +221,7 @@ public static class BattleHud
         DL.AddLine(a, new Vector2(tab == "" ? a.X + (b.X - a.X) * 0.7f : b.X, a.Y), U(0.60f, 0.60f, 0.62f, 0.75f), 1.2f * u);
         DL.AddLine(new Vector2(a.X, b.Y), new Vector2(tab == "" ? a.X + (b.X - a.X) * 0.7f : b.X + 17 * u, b.Y), U(0.05f, 0.05f, 0.06f, 0.9f), 1.8f * u);
         Dial(dial);
-        Put(new Vector2(dial.X - 9 * u, dial.Y - 13 * u), name, 23, new Look { Wide = 1.1f, Fit = tab == "" ? 0 : x1 - dial.X - 100 * u });
+        Put(new Vector2(dial.X - 9 * u, dial.Y - 13 * u), name, 23, new Look { Wide = 1.1f, Fit = x1 - dial.X - (tab == "" ? 0 : 100 * u) });
         if (tab != "") Put(new Vector2(b.X - 4 * u, dial.Y - 12 * u), tab, 24, new Look { Align = 1, Wide = 1.12f, Top = lit ? White : InkTop });
     }
 
@@ -534,14 +534,14 @@ public static class BattleHud
             lines.Add(new Line("Flee", "", true, CombatStage.Flee, Help: "Escape from battle."));
         }
         var ods = back == null && f.Overdrive >= 1 ? f.Moves.Where(x => x.Kind == MoveKind.Overdrive).ToList() : [];
-        // Choosing who: the menu goes and you point at them, as in FFX. If somebody can't be seen from here, they're listed instead.
-        var pointing = aiming is { } am && fight.Targets(f, am).ToList() is { Count: > 0 } them && them.All(t => Head(t, 0.55f, out var at) && at.X > o.X + 40 * u && at.X < o.X + screen.X - 40 * u && at.Y > o.Y + 40 * u && at.Y < o.Y + screen.Y - 40 * u);
-        if (pointing) { if (RightClick()) { Sfx.Request(Sfx.Kind.Back); back?.Invoke(); } }
         // one goes straight to choosing who; several open a list first
-        else Menu(lines, foot, tab, wide, back, ods.Count == 0 ? null : ods.Count == 1 ? MoveLine(fight, f, ods[0]) : new Line("Overdrive", "", true, () => { group = "Overdrive"; scroll = 0; }, Help: "Choose an Overdrive."));
+        Menu(lines, foot, tab, wide, back, ods.Count == 0 ? null : ods.Count == 1 ? MoveLine(fight, f, ods[0]) : new Line("Overdrive", "", true, () => { group = "Overdrive"; scroll = 0; }, Help: "Choose an Overdrive."));
 
-        // the ones you can click
-        if (aiming is { } move)
+        // choosing who: from the list, or by clicking them. The list wins where somebody's standing behind it
+        Vector2 spot = MenuSpot(MenuSize * u), size = MenuSize * u, mouse = ImGui.GetMousePos();
+        var over = mouse.X >= spot.X && mouse.Y >= spot.Y && mouse.X <= spot.X + size.X && mouse.Y <= spot.Y + size.Y;
+        if (aiming != null && !over && RightClick()) { Sfx.Request(Sfx.Kind.Back); back?.Invoke(); }
+        if (aiming is { } move && !over)
             foreach (var t in fight.Targets(f, move).ToList())
             {
                 if (!Head(t, 0.55f, out var p)) continue;
