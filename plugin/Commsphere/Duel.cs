@@ -183,12 +183,16 @@ public static class Duel
     private static void Go<T>(Func<Task<T>> ask, Action<T> then, Action<string>? failed = null)
     {
         busy = true;
+        // the question is put together here, on the game's thread: who and where you are can't be read from another
+        Task<T> asked;
+        try { asked = ask(); }
+        catch (Exception e) { asked = Task.FromException<T>(e); }
         Task.Run(async () =>
         {
             Action after;
-            try { var r = await ask(); after = () => then(r); }
+            try { var r = await asked; after = () => then(r); }
             catch (ApiException e) { after = () => failed?.Invoke(e.Message); }
-            catch (Exception e) { Plugin.Log.Debug("Commsphere battle: " + e.Message); after = () => failed?.Invoke("The server didn't answer. Try again."); }
+            catch (Exception e) { Plugin.Log.Warning(e, "Commsphere battle: a request failed"); after = () => failed?.Invoke("The server didn't answer. Try again."); }
             busy = false;
             await Plugin.Framework.RunOnFrameworkThread(after);
         });

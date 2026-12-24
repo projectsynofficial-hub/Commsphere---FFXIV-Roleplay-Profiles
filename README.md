@@ -29,6 +29,3 @@ See `SETUP.txt`. Copy `server/wrangler.example.toml` to `server/wrangler.toml` a
 `build.bat` (needs the .NET 10 SDK and XIVLauncher run at least once).
 
 Unofficial fan project by SYN.exe. Final Fantasy X and Final Fantasy XIV belong to Square Enix. Not affiliated with or endorsed by them.
-
-# NEW! RP Combat (WIP)
-Proof of Concept: https://www.youtube.com/watch?v=-glt-QBV244

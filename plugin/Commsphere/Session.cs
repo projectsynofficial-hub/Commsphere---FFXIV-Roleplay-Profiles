@@ -47,13 +47,19 @@ public sealed class Session
     public bool SignedIn => !string.IsNullOrEmpty(config.Token);
 
     /// <summary>Name and home world of the character you're logged in as.</summary>
+    private static (string Name, string World)? lastLocal;
+
     public static (string Name, string World)? LocalCharacter()
     {
-        if (Plugin.Ot.LocalPlayer is not IPlayerCharacter me)
-            return null;
+        IPlayerCharacter? me;
+        // the game only says who you are on its own thread; anywhere else, it's whoever it was a moment ago
+        try { me = Plugin.Ot.LocalPlayer as IPlayerCharacter; }
+        catch (InvalidOperationException) { return lastLocal; }
+        if (me == null)
+            return lastLocal = null;
         try
         {
-            return (me.Name.TextValue, me.HomeWorld.Value.Name.ExtractText());
+            return lastLocal = (me.Name.TextValue, me.HomeWorld.Value.Name.ExtractText());
         }
         catch
         {

@@ -98,10 +98,13 @@ public static class Spectate
     private static void Go<T>(Func<Task<T>> ask, Action<T> then, Action? failed = null)
     {
         busy = true;
+        Task<T> asked;                       // put together on the game's thread, like Duel's
+        try { asked = ask(); }
+        catch (Exception e) { asked = Task.FromException<T>(e); }
         Task.Run(async () =>
         {
             Action after;
-            try { var r = await ask(); after = () => then(r); }
+            try { var r = await asked; after = () => then(r); }
             catch (Exception e) { Plugin.Log.Debug("Commsphere battles nearby: " + e.Message); after = () => failed?.Invoke(); }
             busy = false;
             await Plugin.Framework.RunOnFrameworkThread(after);
