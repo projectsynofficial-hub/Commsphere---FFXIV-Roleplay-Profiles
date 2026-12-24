@@ -148,7 +148,7 @@ public sealed class BattleSetupWindow : Window
         {
             // unless you've picked a look, it's the grandest thing your job has learned
             var grand = JobMoves.Mine().Where(j => j.Default is { Heals: false, Shields: false, Boosts: false }).OrderByDescending(j => j.Default.Weight).ThenByDescending(j => j.Level).FirstOrDefault()?.Id ?? 0;
-            mine.Moves.Add(new Move(own.Called.Trim() is { Length: > 0 } od ? od : "Overdrive", MoveKind.Overdrive) { Action = own.Action != 0 ? own.Action : grand, Effects = own.Effects, Hits = own.Hits });
+            mine.Moves.Add(new Move(own.Called.Trim() is { Length: > 0 } od ? od : "Overdrive", MoveKind.Overdrive) { Area = JobMoves.Wide(own.Action != 0 ? own.Action : grand), Action = own.Action != 0 ? own.Action : grand, Effects = own.Effects, Hits = own.Hits });
         }
         // if your profile describes one of these by name, that's shown with it
         foreach (var a in card?.Characteristics.Abilities ?? [])
@@ -171,7 +171,7 @@ public sealed class BattleSetupWindow : Window
         {
             if (Plugin.Ot.All(x => x.GameObjectId != e.Id)) { note = $"{e.Name} isn't here any more."; return false; }
             var f = new Fighter { Name = e.Name, Ours = e.Ours, ObjectId = e.Id, Points = [.. LevelPoints[e.Ours ? 2 : e.Level]], Boss = !e.Ours && e.Level == 4, HpTimes = e.Ours ? 1 : Fight.FoeHp(1, others.Count(x => !x.Ours), e.Level == 4), Picture = PictureOf(e.Id) };
-            f.Moves.AddRange([Move.Attack, new Move("Heavy Blow", MoveKind.Skill) { Weight = 2, Cost = 6 }, new Move("Overdrive", MoveKind.Overdrive)]);
+            f.Moves.AddRange(FoeMoves.For(f));
             list.Add(f);
         }
         if (list.All(f => f.Ours)) { note = "Add someone to fight."; return false; }

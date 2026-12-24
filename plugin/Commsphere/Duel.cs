@@ -21,6 +21,18 @@ public class DuelPerson
     public int Rules { get; set; }                 // which version of the battle they play by
 }
 
+/// <summary>What a move did to one more of them.</summary>
+public class DuelHit
+{
+    public int T { get; set; }
+    public int O { get; set; }
+    public int D { get; set; }
+    public int Ra { get; set; }
+    public int Rb { get; set; }
+    public int Ok { get; set; }
+    public int Dn { get; set; }
+}
+
 /// <summary>One move as it travels: enough for everyone else to play it out the same way.</summary>
 public class DuelMove
 {
@@ -52,13 +64,16 @@ public class DuelMove
     public int Mp { get; set; }
     public int Wk { get; set; }
     public int Hu { get; set; }
+    public int Ar { get; set; }                    // for a whole side
+    public List<DuelHit> Al { get; set; } = [];
 
-    public Move Move => new(M, (MoveKind)Math.Clamp(K, 0, (int)MoveKind.Switch)) { Cost = C, Weight = Math.Clamp(W, 0, 2), Heals = H != 0, FromAfar = F != 0, Shields = S != 0, Boosts = Bo != 0, Hits = X, Action = A, Effects = V, Base = Bs, Hp = Hp, Mp = Mp, Wakes = Wk, Hurts = Hu };
+    public Move Move => new(M, (MoveKind)Math.Clamp(K, 0, (int)MoveKind.Switch)) { Cost = C, Weight = Math.Clamp(W, 0, 2), Heals = H != 0, FromAfar = F != 0, Shields = S != 0, Boosts = Bo != 0, Hits = X, Action = A, Effects = V, Base = Bs, Hp = Hp, Mp = Mp, Wakes = Wk, Hurts = Hu, Area = Ar != 0 };
 
-    public static object From(Blow b, int target, int by = 0) => new
+    public static object From(Blow b, Func<Fighter, int> at, int by = 0) => new
     {
-        b = by, t = target, k = (int)b.Move.Kind, m = b.Move.Name, c = b.Move.Cost, w = b.Move.Weight, h = b.Move.Heals, f = b.Move.FromAfar, s = b.Move.Shields, bo = b.Move.Boosts, x = b.Move.Hits, a = b.Move.Action != 0 ? b.Move.Action : b.By.Me && b.Move.Kind == MoveKind.Attack ? CombatStage.PlainAttack : 0, v = b.Move.Effects, bs = b.Move.Base,
+        b = by, t = at(b.To), k = (int)b.Move.Kind, m = b.Move.Name, c = b.Move.Cost, w = b.Move.Weight, h = b.Move.Heals, f = b.Move.FromAfar, s = b.Move.Shields, bo = b.Move.Boosts, x = b.Move.Hits, a = b.Move.Action != 0 ? b.Move.Action : b.By.Me && b.Move.Kind == MoveKind.Attack ? CombatStage.PlainAttack : 0, v = b.Move.Effects, bs = b.Move.Base,
         o = (int)b.Outcome, d = b.Amount, g = b.Gain, ra = b.RollA, rb = b.RollB, ok = b.Overkill, dn = b.Down, hp = b.Move.Hp, mp = b.Move.Mp, wk = b.Move.Wakes, hu = b.Move.Hurts,
+        ar = b.Move.Area, al = b.Also.Select(x => new { t = at(x.To), o = (int)x.Outcome, d = x.Amount, ra = x.RollA, rb = x.RollB, ok = x.Overkill, dn = x.Down }).ToList(),
     };
 }
 
@@ -73,6 +88,7 @@ public class DuelState
     public List<DuelMove> Moves { get; set; } = [];
     public List<DuelNpc> Npcs { get; set; } = [];
     public bool Party { get; set; }                // a party against NPCs
+    public bool Wide { get; set; }                 // the server passes on moves for a whole side
 }
 
 /// <summary>Someone in your party, and whether they could come.</summary>
@@ -418,10 +434,12 @@ public static class Duel
         foreach (var n in s.Npcs)
         {
             var f = n.Fighter(players, s.Npcs.Count(x => x.Side != 0));
-            f.Moves.AddRange([Move.Attack, new Move("Heavy Blow", MoveKind.Skill) { Weight = 2, Cost = 6 }, new Move("Overdrive", MoveKind.Overdrive)]);
+            f.Moves.AddRange(FoeMoves.For(f));
             f.Picture = UI.BattleSetupWindow.PictureOf(f.ObjectId);
             order.Add(f);
         }
+        // an older server would lose track of who else was hit
+        if (!s.Wide) foreach (var f in order) f.Moves = f.Moves.Select(m => m with { Area = false }).ToList();
         applied = 0;
         moves.Clear();
         if (s.Party && players == 1) Plugin.Chat.Print("[Commsphere] Nobody's joining, so it's just you.");
@@ -432,7 +450,7 @@ public static class Duel
     private static readonly Dictionary<Fighter, long> ids = [];
 
     /// <summary>Your move, already rolled: off to the others.</summary>
-    public static void Sent(Blow b) { unsent.Enqueue(DuelMove.From(b, order.IndexOf(b.To), order.IndexOf(b.By))); nextPoll = DateTime.MinValue; }
+    public static void Sent(Blow b) { unsent.Enqueue(DuelMove.From(b, order.IndexOf, order.IndexOf(b.By))); nextPoll = DateTime.MinValue; }
 
     /// <summary>Something about switching. It's acted on when the server has it in order, here as everywhere else.</summary>
     public static void Speak(Fighter by, Fighter to, CombatStage.Say what)
@@ -460,5 +478,6 @@ public static class Duel
     /// <summary>Only somebody going, if that's what's next: that's dealt with at any time, moves only when it's their turn.</summary>
     public static Fighter? Gone() => moves.TryPeek(out var m) && m.Left != 0 && Next() is { } n ? n.By : null;
 
+    public static Fighter? At(int i) => i >= 0 && i < order.Count ? order[i] : null;
     public static Fighter? Target(DuelMove m) => m.T >= 0 && m.T < order.Count ? order[m.T] : null;
 }

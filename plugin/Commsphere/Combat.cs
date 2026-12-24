@@ -94,6 +94,8 @@ public sealed record Move(string Name, MoveKind Kind)
     public bool Shields { get; init; }
     public bool Boosts { get; init; }
     public bool SelfOnly { get; init; }
+    /// <summary>It's for everyone on a side at once, a bit less on each than something aimed at one.</summary>
+    public bool Area { get; init; }
     /// <summary>The menu it's kept under and the mark beside it. Only for show: what it does goes by its kind.</summary>
     public MoveKind Shown { get => shown ?? Kind; init => shown = value; }
     private readonly MoveKind? shown;
@@ -115,7 +117,7 @@ public sealed record Move(string Name, MoveKind Kind)
     public bool Spell => Kind is MoveKind.White or MoveKind.Black;
     /// <summary>How long until your next turn, FFX's ranks: item/Defend 2, attack 3, the big ones more.</summary>
     public int Rank => Kind switch { MoveKind.Defend or MoveKind.Item => 2, MoveKind.Overdrive => Friendly ? 3 : 5, _ => Weight switch { 0 => 2, 2 => 4, _ => 3 } };
-    public int Power => Kind == MoveKind.Overdrive ? 120 : Weight switch { 0 => 42, 2 => 84, _ => 60 };
+    public int Power => (int)((Kind == MoveKind.Overdrive ? 120 : Weight switch { 0 => 42, 2 => 84, _ => 60 }) * (Area ? 0.65f : 1));
 
     public static readonly Move Attack = new("Attack", MoveKind.Attack);
     public static readonly Move Defend = new("Defend", MoveKind.Defend);
@@ -128,6 +130,13 @@ public sealed record Move(string Name, MoveKind Kind)
         {
             var soon = Rank < 3 ? " Your next turn comes sooner." : Rank > 3 ? " Your next turn comes later." : "";
             var size = Weight switch { 0 => "light", 2 => "heavy", _ => "medium" };
+            if (Area)
+            {
+                var all = Shields ? "Halves damage to all allies until their next turns." : Boosts ? "All allies' next attacks hit half as hard again."
+                    : Heals ? $"Restores {(Kind == MoveKind.Overdrive ? "a lot of" : Weight == 2 ? "some" : "a little")} HP to all allies."
+                    : Kind == MoveKind.Overdrive ? "Heavy damage to all enemies. It can't be dodged." : $"{(Weight switch { 0 => "Slight", 2 => "Medium", _ => "Light" })} damage to all enemies.{(Spell ? " It can't be dodged." : "")}";
+                return (Kind == MoveKind.Overdrive ? "Overdrive. " : "") + all + soon;
+            }
             return Kind switch
             {
                 MoveKind.Attack => "Medium damage to an enemy.",
@@ -162,7 +171,7 @@ public sealed record Move(string Name, MoveKind Kind)
         var od = set.Group == 4;       // as an Overdrive it waits for the gauge instead of costing MP
         return new(Named(j.Name, set), od ? MoveKind.Overdrive : j.Kind)
         {
-            Cost = od ? 0 : j.Cost, Weight = j.Default.Weight, Heals = j.Default.Heals, Shields = j.Default.Shields, Boosts = j.Default.Boosts, SelfOnly = j.SelfOnly,
+            Cost = od ? 0 : j.Cost, Weight = j.Default.Weight, Heals = j.Default.Heals, Shields = j.Default.Shields, Boosts = j.Default.Boosts, SelfOnly = j.SelfOnly, Area = j.Area,
             FromAfar = j.Default.FromAfar, Shown = Under(set, j.Kind), Hits = set.Hits, Action = set.Action != 0 ? set.Action : j.Id, Effects = set.Effects, Base = j.Id,
         };
     }
@@ -221,6 +230,12 @@ public enum Outcome { Hit, Graze, Miss, Critical, Heal, Defend }
 /// <summary>One finished move.</summary>
 public sealed record Blow(int Number, Fighter By, Fighter To, Move Move, Outcome Outcome, int Amount, int RollA, int RollB, bool Overkill, bool Down, string Post, int Gain = 0)
 {
+    /// <summary>What it did to the others, when it's for a whole side.</summary>
+    public List<Blow> Also { get; init; } = [];
+    public IEnumerable<Blow> Every => Also.Prepend(this);
+    /// <summary>One of those, rather than the move itself.</summary>
+    public bool Part { get; init; }
+
     public string Result => Outcome switch
     {
         Outcome.Miss => "Miss",
@@ -235,7 +250,7 @@ public sealed record Blow(int Number, Fighter By, Fighter To, Move Move, Outcome
 public sealed class Fight(Func<int, int>? roll = null)
 {
     /// <summary>Goes up whenever a change here would make the same battle come out differently. Only the same ones can play together.</summary>
-    public const int Rules = 2;
+    public const int Rules = 3;
 
     /// <summary>How many players a side has on the field at once, as in FFX. The others wait and are switched in.</summary>
     public const int Front = 3;
@@ -329,8 +344,15 @@ public sealed class Fight(Func<int, int>? roll = null)
     public Blow Roll(Move m, Fighter to, string post = "")
     {
         var by = Now ?? throw new InvalidOperationException("nobody's turn");
-        by.Mp = Math.Max(0, by.Mp - m.Cost);
+        by.Mp = Math.Max(0, by.Mp - m.Cost);        // once, however many it's for
         if (m.Kind == MoveKind.Overdrive) by.Overdrive = 0;
+        var others = m.Area ? Targets(by, m).Where(f => f != to).ToList() : [];
+        var first = One(by, m, to, post);
+        return others.Count == 0 ? first : first with { Also = others.Select(f => One(by, m, f, "") with { Part = true }).ToList() };
+    }
+
+    private Blow One(Fighter by, Move m, Fighter to, string post)
+    {
         var n = Log.Count + 1;
         if (m.Kind == MoveKind.Item)
         {
@@ -362,13 +384,16 @@ public sealed class Fight(Func<int, int>? roll = null)
     }
 
     /// <summary>A move somebody else rolled: paid for here, and landed as they rolled it.</summary>
-    public Blow Receive(DuelMove d, Fighter to)
+    public Blow Receive(DuelMove d, Fighter to, Func<int, Fighter?>? who = null)
     {
         var by = Now ?? throw new InvalidOperationException("nobody's turn");
         var m = d.Move;
         by.Mp = Math.Max(0, by.Mp - m.Cost);
         if (m.Kind == MoveKind.Overdrive) by.Overdrive = 0;
-        return new Blow(Log.Count + 1, by, to, m, (Outcome)Math.Clamp(d.O, 0, (int)Outcome.Defend), Math.Max(0, d.D), d.Ra, d.Rb, d.Ok != 0, d.Dn != 0, "", Math.Max(0, d.G));
+        return new Blow(Log.Count + 1, by, to, m, (Outcome)Math.Clamp(d.O, 0, (int)Outcome.Defend), Math.Max(0, d.D), d.Ra, d.Rb, d.Ok != 0, d.Dn != 0, "", Math.Max(0, d.G))
+        {
+            Also = d.Al.Select(x => (x, To: who?.Invoke(x.T))).Where(x => x.To != null && x.To != to).Select(x => new Blow(Log.Count + 1, by, x.To!, m, (Outcome)Math.Clamp(x.x.O, 0, (int)Outcome.Defend), Math.Max(0, x.x.D), x.x.Ra, x.x.Rb, x.x.Ok != 0, x.x.Dn != 0, "") { Part = true }).ToList(),
+        };
     }
 
     /// <summary>Somebody's gone. If it was their turn it's the next one's. True if that ends it.</summary>
@@ -399,7 +424,7 @@ public sealed class Fight(Func<int, int>? roll = null)
     /// <summary>The blow connects.</summary>
     public void Land(Blow b)
     {
-        Log.Add(b);
+        if (!b.Part) Log.Add(b);
         if (b.Outcome is (Outcome.Hit or Outcome.Graze or Outcome.Miss or Outcome.Critical) && b.Move.Kind != MoveKind.Item) b.By.Boosted = false;
         switch (b.Outcome)
         {
@@ -412,10 +437,13 @@ public sealed class Fight(Func<int, int>? roll = null)
             default:
                 b.To.Hp = Math.Max(0, b.To.Hp - b.Amount);
                 b.To.Overdrive = b.To.Up ? Math.Min(1, b.To.Overdrive + 0.9f * b.Amount / b.To.MaxHp) : 0;
-                if (b.Move.Kind != MoveKind.Overdrive) b.By.Overdrive = Math.Min(1, b.By.Overdrive + 0.05f);
+                if (b.Move.Kind != MoveKind.Overdrive && !b.Part) b.By.Overdrive = Math.Min(1, b.By.Overdrive + 0.05f);
                 break;
         }
     }
+
+    /// <summary>The whole of it at once.</summary>
+    public void LandAll(Blow b) { foreach (var x in b.Every.ToList()) Land(x); }
 
     /// <summary>The turn is over; who's next.</summary>
     public void Next(Move used)
@@ -438,7 +466,7 @@ public sealed class Fight(Func<int, int>? roll = null)
         return (i < 0 ? null : Log[i], Log.Skip(i + 1).ToList());
     }
 
-    /// <summary>A plain pick for a side that runs itself: mostly attacks, a spell now and then, a heal when it's hurt.</summary>
+    /// <summary>A plain pick for a side that runs itself: attacks and its own moves about evenly, and a heal when it's hurt.</summary>
     public (Move Move, Fighter To) Choose()
     {
         var f = Now!;
@@ -447,6 +475,8 @@ public sealed class Fight(Func<int, int>? roll = null)
         var hurt = Side(f.Ours).Where(x => x.Up && x.Hp * 3 < x.MaxHp).OrderBy(x => x.Hp).FirstOrDefault();
         if (hurt != null && roll(2) == 1 && moves.FirstOrDefault(m => m.Heals && m.Kind != MoveKind.Item) is { } h) return (h, hurt);
         var hits = moves.Where(m => !m.Friendly && m.Kind is not (MoveKind.Item or MoveKind.Defend or MoveKind.Overdrive)).ToList();
+        // its plain attack about half the time, however many moves it has
+        if (hits.Count > 2 && roll(2) == 1) hits.RemoveAll(m => m.Kind != MoveKind.Attack);
         var pick = hits.Count == 0 ? Move.Attack : hits[roll(hits.Count) - 1];
         return (pick, Someone(pick));
         Fighter Someone(Move m) { var t = Targets(f, m).ToList(); return t[roll(t.Count) - 1]; }

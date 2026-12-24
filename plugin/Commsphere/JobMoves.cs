@@ -4,7 +4,7 @@ using ActionRow = Lumina.Excel.Sheets.Action;
 namespace Commsphere;
 
 /// <summary>One of your job's own actions, as a battle move.</summary>
-public sealed record JobMove(uint Id, string Name, MoveKind Kind, int Level, int Cost, bool Usual, MoveSetup Default, bool SelfOnly = false);
+public sealed record JobMove(uint Id, string Name, MoveKind Kind, int Level, int Cost, bool Usual, MoveSetup Default, bool SelfOnly = false, bool Area = false);
 
 /// <summary>
 /// What your current job can really do, read from the game: every weaponskill, ability and spell you've learned. The ones that
@@ -37,7 +37,7 @@ public static class JobMoves
                 if (a.ActionCategory.RowId is not (2 or 3 or 4) || Raises.Contains(a.RowId) || !Learned(a.UnlockLink.RowId)) continue;
                 var name = a.Name.ExtractText();
                 if (name == "" || list.Any(x => x.Name == name)) continue;
-                list.Add(Read(a.RowId, name, a.ActionCategory.RowId, a.ClassJobLevel, a.CanTargetHostile, a.CanTargetSelf, a.CanTargetParty, a.Range, a.EffectRange, a.Recast100ms, Healers.Contains(key.Item1), says.TryGetRow(a.RowId, out var w) ? w.Description.ExtractText() : ""));
+                list.Add(Read(a.RowId, name, a.ActionCategory.RowId, a.ClassJobLevel, a.CanTargetHostile, a.CanTargetSelf, a.CanTargetParty, a.Range, a.EffectRange, a.Recast100ms, Healers.Contains(key.Item1), says.TryGetRow(a.RowId, out var w) ? w.Description.ExtractText() : "", Wide(a)));
             }
         }
         catch (Exception e) { Plugin.Log.Warning(e, "Commsphere battle: couldn't read your job's actions"); }
@@ -45,7 +45,12 @@ public static class JobMoves
         return list;
     }
 
-    public static JobMove Read(uint id, string name, uint category, int level, bool hostile, bool self, bool party, int range, int area, int recast, bool healer, string says = "")
+    /// <summary>It's a circle, a cone, a line or the like in the game, rather than for one target.</summary>
+    public static bool Wide(ActionRow a) => a.CastType is not (0 or 1) && a.EffectRange > 0;
+
+    public static bool Wide(uint action) => action is > 0 and < Move.Emote && Plugin.Dm.GetExcelSheet<ActionRow>().TryGetRow(action, out var a) && Wide(a);
+
+    public static JobMove Read(uint id, string name, uint category, int level, bool hostile, bool self, bool party, int range, int area, int recast, bool healer, string says = "", bool wide = false)
     {
         var kind = category switch { 3 => MoveKind.Skill, 2 => healer || party && !hostile ? MoveKind.White : MoveKind.Black, _ => MoveKind.Special };
         var strikes = hostile || self && !party && range == 0 && area is > 0 and <= 10;    // the last is a swing all around you
@@ -58,6 +63,9 @@ public static class JobMoves
         if (boosts && does != 'b') known = false;
         var weight = !strikes && !heals ? 0 : recast >= 300 ? 2 : 1;
         var cost = kind == MoveKind.Skill && level <= 1 ? 0 : category switch { 3 => weight == 2 ? 8 : 3, 2 => weight == 2 ? 10 : 5, _ => weight != 1 ? 8 : 5 };
+        // the kind ones have to say they're for the party: some only mark out the ground you stand on
+        var all = wide && (strikes || says.Contains("party", StringComparison.OrdinalIgnoreCase));
+        if (all && cost > 0) cost += strikes ? 2 : 4;
         return new JobMove(id, name, kind, level, cost, known, new MoveSetup
         {
             Heals = heals,
@@ -67,7 +75,7 @@ public static class JobMoves
             FromAfar = range > 5 || !strikes || category == 2,
             Use = known,
             Ver = 2,
-        }, !strikes && !party && !(area > 10 && says.Contains("party")));
+        }, !strikes && !party && !all, all);
     }
 
     private static readonly (char What, System.Text.RegularExpressions.Regex Says)[] Words =

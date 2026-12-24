@@ -76,7 +76,7 @@ public static class Spectate
     public static void Sent(Blow b)
     {
         if (!showing) return;
-        waiting.Enqueue(DuelMove.From(b, cast.IndexOf(b.To), cast.IndexOf(b.By)));
+        waiting.Enqueue(DuelMove.From(b, cast.IndexOf, cast.IndexOf(b.By)));
     }
 
     public static void End(bool finished)
@@ -211,6 +211,8 @@ public static class Spectate
     private static Fighter? By(DuelMove m) => m.Left == 0 && watched?.Npcs.Count > 0 ? m.B >= 0 && m.B < order.Count ? order[m.B] : null : people.GetValueOrDefault(m.By);
 
     public static (Fighter? By, DuelMove Move)? Next() => moves.TryDequeue(out var m) ? (By(m), m) : null;
+    public static string Id => watched?.Id ?? "";
+    public static Fighter? At(int i) => i >= 0 && i < order.Count ? order[i] : null;
     public static Fighter? Target(DuelMove m) => m.T >= 0 && m.T < order.Count ? order[m.T] : null;
 
     public static void Forget() { watched = null; people.Clear(); order.Clear(); moves.Clear(); applied = 0; }

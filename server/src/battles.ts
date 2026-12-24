@@ -34,6 +34,10 @@ function cleanMove(v: unknown): string {
   return JSON.stringify({
     b: n("b", 31), t: n("t", 31), k: n("k", 8), m: String(m.m ?? "").replace(/[\u0000-\u001f]/g, " ").trim().slice(0, 40), c: n("c", 999), w: n("w", 2), h: b("h"), f: b("f"), s: b("s"), bo: b("bo"), x: n("x", 8), a: n("a", 2000000), v: n("v", 2000000), bs: n("bs", 200000),
     o: n("o", 5), d: n("d", 999), g: n("g", 999), ra: n("ra", 20), rb: n("rb", 20), ok: b("ok"), dn: b("dn"), hp: n("hp", 999), mp: n("mp", 999), wk: n("wk", 100), hu: n("hu", 999),
+    ar: b("ar"), al: (Array.isArray(m.al) ? m.al : []).slice(0, 11).map((v) => {
+      const x = (v ?? {}) as Obj;
+      return { t: int(x.t, 0, 31), o: int(x.o, 0, 5), d: int(x.d, 0, 999), ra: int(x.ra, 0, 20), rb: int(x.rb, 0, 20), ok: x.ok === true ? 1 : 0, dn: x.dn === true ? 1 : 0 };
+    }),
   });
 }
 
@@ -164,6 +168,7 @@ async function state(env: Env, id: string, me: number, after: number, watch = fa
       return { id: p.character_id, name: p.name, world: p.world, display: shownName(p), face: p.face ?? "", side: p.side, state: p.state, lead: p.character_id === b!.from_char || p.character_id === b!.to_char, you: p.character_id === me, points: s.p ?? [], rules: s.r ?? 0 };
     }),
     npcs: JSON.parse(b.npcs || "[]"),
+    wide: true,                              // moves for a whole side get through whole
     party: b.npcs !== "" && b.mine > 1,      // a party against NPCs, rather than one person's being shown
     moves: moves.map((m) => ({ n: m.n, by: m.character_id, ...JSON.parse(String(m.data)) })),
   };

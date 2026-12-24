@@ -31,13 +31,14 @@ public static class AnimationFile
 {
     private static readonly Dictionary<string, AnimationTimes?> read = [];
 
-    public static AnimationTimes? For(ushort timeline, int objectIndex, ushort body = 0)
+    public static AnimationTimes? For(ushort timeline, int objectIndex, ushort body = 0, string beast = "")
     {
         if (timeline == 0) return null;
         try
         {
             if (!Plugin.Dm.GetExcelSheet<Lumina.Excel.Sheets.ActionTimeline>().TryGetRow(timeline, out var row)) return null;
             var key = row.Key.ExtractText();
+            if (beast != "") key = key.Replace("[SKL_ID]", beast);
             if (key == "" || key.Contains('[')) return null;
             var game = $"chara/action/{key}.tmb";
             var path = Resolve(game, objectIndex);

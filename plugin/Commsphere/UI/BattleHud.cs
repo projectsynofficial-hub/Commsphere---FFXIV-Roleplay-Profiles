@@ -70,7 +70,9 @@ public static class BattleHud
                 if (phase is CombatStage.Phase.Pick or CombatStage.Phase.Write or CombatStage.Phase.Theirs) TurnOrder(fight);
                 if (!results && phase != CombatStage.Phase.Lost) Party(fight);
                 if (!over) Help(fight, phase);
-                if (Aim(phase) is { } t) { Info(t); TargetCursor(t); }
+                var aims = Aim(phase);
+                if (aims.Count == 1) Info(aims[0]);
+                foreach (var t in aims) TargetCursor(t);
                 Numbers();
                 Flash();
             });
@@ -84,8 +86,14 @@ public static class BattleHud
     }
 
     /// <summary>Who's being pointed at, if anyone.</summary>
-    private static Fighter? Aim(CombatStage.Phase phase) =>
-        phase == CombatStage.Phase.Write ? CombatStage.PickedTarget : phase == CombatStage.Phase.Pick && aiming != null ? pointedAt : null;
+    private static List<Fighter> Aim(CombatStage.Phase phase)
+    {
+        var (m, one) = phase == CombatStage.Phase.Write ? (CombatStage.Picked, CombatStage.PickedTarget) : phase == CombatStage.Phase.Pick && aiming != null ? (aiming, pointedAt) : (null, null);
+        if (one == null) return [];
+        return m is { Area: true } && CombatStage.Fight is { Now: { } by } fight ? fight.Targets(by, m).ToList() : [one];
+    }
+
+    private static string AllOf(Move m) => m.Friendly ? "All Allies" : "All Enemies";
 
     // ---------- windows ----------
 
@@ -268,19 +276,39 @@ public static class BattleHud
             named = true;
         }
         else if (phase == CombatStage.Phase.Write)
-            text = CombatStage.Heard ? CombatStage.FiresIn > 5 ? "More to come." : CombatStage.PickedTarget?.Short ?? "" : "Write what you try to do, then send it.";
-        else if (phase == CombatStage.Phase.Pick && aiming != null) text = pointedAt?.Short ?? "Choose a target.";
+            text = CombatStage.Heard ? CombatStage.FiresIn > 5 ? "More to come." : (CombatStage.Picked is { Area: true } pm ? AllOf(pm) : CombatStage.PickedTarget?.Short ?? "") : "Write what you try to do, then send it.";
+        else if (phase == CombatStage.Phase.Pick && aiming != null) text = aiming.Area ? AllOf(aiming) : pointedAt?.Short ?? "Choose a target.";
         else if (phase == CombatStage.Phase.Pick && pointed is { } m) text = About(m);
         else text = phase == CombatStage.Phase.Pick && groupHelp != "" ? groupHelp : CombatStage.Calling is { } call ? call.Me ? $"{fight.Now?.Short} wants to switch with you." : $"Waiting for {call.Short} to answer." : $"{fight.Now?.Short}'s turn.";
         if (text == "") return;
         var a = o + new Vector2(148 * u, 97 * u);
-        var c = o + new Vector2(screen.X - 230 * u, 147 * u);
-        Bar(a, c, (0, new Vector4(0.13f, 0.11f, 0.14f, 0.86f)), (0.28f, new Vector4(0.16f, 0.15f, 0.27f, 0.80f)), (0.62f, new Vector4(0.27f, 0.26f, 0.50f, 0.55f)), (1, new Vector4(0.36f, 0.36f, 0.62f, 0)));
-        Bar(a, a with { Y = a.Y + Math.Max(1, 1.6f * u), X = c.X }, (0, new Vector4(0.03f, 0.03f, 0.05f, 0.9f)), (0.6f, new Vector4(0.05f, 0.05f, 0.1f, 0.7f)), (1, None));
-        Bar(new Vector2(a.X, c.Y), c + new Vector2(0, Math.Max(1, 1.6f * u)), (0, new Vector4(0.55f, 0.55f, 0.72f, 0.7f)), (0.6f, new Vector4(0.55f, 0.55f, 0.75f, 0.4f)), (1, None));
-        if (named) { Put(new Vector2(o.X + screen.X / 2, a.Y + 10 * u), text, 29, new Look { Align = 0.5f }); return; }
+        if (named)
+        {
+            // a move's name is across the middle, on a band the width of the screen
+            var c = o + new Vector2(screen.X - 230 * u, 147 * u);
+            Bar(a, c, (0, new Vector4(0.13f, 0.11f, 0.14f, 0.86f)), (0.28f, new Vector4(0.16f, 0.15f, 0.27f, 0.80f)), (0.62f, new Vector4(0.27f, 0.26f, 0.50f, 0.55f)), (1, new Vector4(0.36f, 0.36f, 0.62f, 0)));
+            Bar(a, a with { Y = a.Y + Math.Max(1, 1.6f * u), X = c.X }, (0, new Vector4(0.03f, 0.03f, 0.05f, 0.9f)), (0.6f, new Vector4(0.05f, 0.05f, 0.1f, 0.7f)), (1, None));
+            Bar(new Vector2(a.X, c.Y), c + new Vector2(0, Math.Max(1, 1.6f * u)), (0, new Vector4(0.55f, 0.55f, 0.72f, 0.7f)), (0.6f, new Vector4(0.55f, 0.55f, 0.75f, 0.4f)), (1, None));
+            Put(new Vector2(o.X + screen.X / 2, a.Y + 10 * u), text, 29, new Look { Align = 0.5f });
+            return;
+        }
+        HelpBar(a, text);
+    }
+
+    /// <summary>
+    /// The HELP band. Measured from the game: it starts 7.7% in, is dark slate rather than violet, and has faded away by two thirds
+    /// of the way across. The same length however wide your screen is, and longer only when the words need it.
+    /// </summary>
+    private static void HelpBar(Vector2 a, string text)
+    {
+        var words = 0f;
+        using (Use(Battle)) { ImGui.SetWindowFontScale(1); words = Measure(Disguise.Of(text)).X * 27 * u / Math.Max(1, ImGui.GetFontSize()); }
+        var c = new Vector2(Math.Min(a.X + Math.Max(1180 * u, words + 330 * u), o.X + screen.X - 310 * u), a.Y + 50 * u);
+        Bar(a, c, (0, new Vector4(0.13f, 0.12f, 0.17f, 0.84f)), (0.35f, new Vector4(0.15f, 0.14f, 0.23f, 0.74f)), (0.68f, new Vector4(0.20f, 0.19f, 0.32f, 0.42f)), (1, new Vector4(0.24f, 0.23f, 0.38f, 0)));
+        Bar(a, a with { Y = a.Y + Math.Max(1, 1.6f * u), X = c.X }, (0, new Vector4(0.03f, 0.03f, 0.05f, 0.9f)), (0.6f, new Vector4(0.05f, 0.05f, 0.1f, 0.5f)), (1, None));
+        Bar(new Vector2(a.X, c.Y), c + new Vector2(0, Math.Max(1, 1.6f * u)), (0, new Vector4(0.50f, 0.50f, 0.64f, 0.6f)), (0.6f, new Vector4(0.50f, 0.50f, 0.66f, 0.28f)), (1, None));
         Put(a + new Vector2(2 * u, -21 * u), "HELP", 21, new Look { Wide = 1.28f, Edge = 1.6f });
-        Put(a + new Vector2(90 * u, 10 * u), text, 29, new Look { Fit = c.X - a.X - 250 * u, Wide = 1.04f, Shrink = true });
+        Put(a + new Vector2(90 * u, 11 * u), text, 27, new Look { Fit = c.X - a.X - 130 * u, Shrink = true });
     }
 
     private static string About(Move m)
@@ -318,7 +346,7 @@ public static class BattleHud
             }
             if (t.Slot > 0.1f) DL.AddLine(T(1657, y - 2), T(1771, y - 2), U(0.74f, 0.55f, 0.90f, 0.75f), 1.2f * u);
             Tile(t.Who, T(x, y), T(x + 70, y + 45));
-            if (t.Who == target) { var tip = T(1654, y + 22); DL.AddCircleFilled(tip - new Vector2(38 * u, 0), 10 * u, t.Who.Ours ? U(0.25f, 0.9f, 0.3f, 1) : U(0.85f, 0.12f, 0.10f, 1), 20); Spike(tip, tip - new Vector2(38 * u, 0), 10 * u); }
+            if (target.Contains(t.Who)) { var tip = T(1654, y + 22); DL.AddCircleFilled(tip - new Vector2(38 * u, 0), 10 * u, t.Who.Ours ? U(0.25f, 0.9f, 0.3f, 1) : U(0.85f, 0.12f, 0.10f, 1), 20); Spike(tip, tip - new Vector2(38 * u, 0), 10 * u); }
         }
         DL.PopClipRect();
         // whose turn it is
@@ -520,7 +548,8 @@ public static class BattleHud
         {
             foot = m.Name; tab = "BACK";
             back = () => { aiming = null; scroll = 0; };
-            foreach (var t in fight.Targets(f, m)) lines.Add(new Line(m.Kind == MoveKind.Switch ? $"{t.Short}  {t.Hp} HP" : t.Short, "", true, () => { var mv = aiming!; aiming = null; CombatStage.Pick(mv, t); }, m, t));
+            if (m.Area) { if (fight.Targets(f, m).FirstOrDefault() is { } all) lines.Add(new Line(AllOf(m), "", true, () => { var mv = aiming!; aiming = null; CombatStage.Pick(mv, all); }, m, all)); }
+            else foreach (var t in fight.Targets(f, m)) lines.Add(new Line(m.Kind == MoveKind.Switch ? $"{t.Short}  {t.Hp} HP" : t.Short, "", true, () => { var mv = aiming!; aiming = null; CombatStage.Pick(mv, t); }, m, t));
         }
         else if (group != "")
         {
@@ -555,8 +584,8 @@ public static class BattleHud
                 Area($"##battlehit{t.ObjectId}{t.Name}", p - half, half * 2, () =>
                 {
                     var (click, hov) = Hit("##it", p - half, half * 2);
-                    if (hov) pointedAt = t;
-                    if (click) { Sfx.Request(Sfx.Kind.Confirm); aiming = null; CombatStage.Pick(move, t); }
+                    if (hov && !move.Area) pointedAt = t;
+                    if (click) { Sfx.Request(Sfx.Kind.Confirm); aiming = null; CombatStage.Pick(move, move.Area ? pointedAt ?? t : t); }
                 });
             }
     }
@@ -818,7 +847,7 @@ public static class BattleHud
             var y = 58f;
             if (mine != null)
             {
-                Put(P(46, y), $"Your {mine.Move.Name}: {mine.Result}", 23, new Look { Fit = 400 * u, Top = mine.Outcome == Outcome.Miss ? InkTop : Amber, Low = mine.Outcome == Outcome.Miss ? InkLow : AmberLow });
+                Put(P(46, y), $"Your {mine.Move.Name}: {(mine.Also.Count > 0 ? Whole(mine, me) : mine.Result)}", 23, new Look { Fit = 400 * u, Top = mine.Outcome == Outcome.Miss ? InkTop : Amber, Low = mine.Outcome == Outcome.Miss ? InkLow : AmberLow });
                 y += 38;
             }
             foreach (var b in since)
@@ -832,12 +861,24 @@ public static class BattleHud
                 Put(P(50, y + 3), $"{b.By.Short}: {b.Move.Name}", 22, new Look { Fit = 385 * u, Fade = fade });
                 var on = b.To == me ? "you" : b.To == b.By ? "" : b.To.Short;
                 var (t0, t1) = b.Outcome switch { Outcome.Heal => (HpTop, HpLow), Outcome.Miss or Outcome.Defend => (InkTop, InkLow), _ => b.To == me ? (Amber, AmberLow) : (InkTop, InkLow) };
-                Put(P(64, y + 26), b.Result + (on != "" && b.Outcome != Outcome.Defend ? $" on {on}" : "") + (b.Down ? ", knocked out" : ""), 21, new Look { Fit = 370 * u, Top = t0, Low = t1, Fade = fade });
+                Put(P(64, y + 26), b.Also.Count > 0 ? Whole(b, me) : b.Result + (on != "" && b.Outcome != Outcome.Defend ? $" on {on}" : "") + (b.Down ? ", knocked out" : ""), 21, new Look { Fit = 370 * u, Top = t0, Low = t1, Fade = fade });
                 if (hov && b.Post != "") ImGui.SetTooltip(b.Post);
                 y += rh;
             }
             Strip(P(33, 31), P(440, 0).X, since.Count > 0 ? $"Since Your Turn ({heard})" : "Your Last Turn", "");
         });
+    }
+
+    /// <summary>What a move for a whole side did, shortly: what you took and how many others, or what it came to.</summary>
+    private static string Whole(Blow b, Fighter me)
+    {
+        if (b.Outcome == Outcome.Defend) return b.Result + ", everyone";
+        var down = b.Every.Count(x => x.Down);
+        var end = down > 0 ? $", {down} KO" : "";
+        var more = b.Every.Count(x => x.To != me && x.Outcome != Outcome.Miss);
+        return b.Every.FirstOrDefault(x => x.To == me) is { } mine
+            ? (mine.Outcome == Outcome.Miss ? "Missed you" : $"{mine.Amount} on you") + (more > 0 ? $", {more} more {(b.Outcome == Outcome.Heal ? "healed" : "hit")}" : "") + end
+            : $"{b.Every.Sum(x => x.Amount)} in all, {more} of {b.Also.Count + 1} {(b.Outcome == Outcome.Heal ? "healed" : "hit")}{end}";
     }
 
     // ---------- over their heads ----------
@@ -1043,10 +1084,7 @@ public static class BattleHud
             Vector2 P(float x, float y) => o + new Vector2(x0 + x * u, y * u);
             if (won)
             {
-                Vector2 a = o + new Vector2(148 * u, 97 * u), c = o + new Vector2(screen.X - 230 * u, 147 * u);
-                Bar(a, c, (0, new Vector4(0.10f, 0.10f, 0.16f, 0.9f)), (0.35f, new Vector4(0.20f, 0.20f, 0.36f, 0.75f)), (0.75f, new Vector4(0.36f, 0.36f, 0.58f, 0.3f)), (1, None));
-                Put(a + new Vector2(2 * u, -21 * u), "HELP", 21, new Look { Wide = 1.28f, Edge = 1.6f });
-                Put(a + new Vector2(90 * u, 10 * u), "Victory!", 29, new Look { Wide = 1.04f });
+                HelpBar(o + new Vector2(148 * u, 97 * u), "Victory!");
                 Plate(new Vector2(o.X + screen.X / 2, o.Y + 216 * u), 350 * u, "Battle Results", 0.2f);
             }
             for (var i = 0; i < list.Count; i++)
@@ -1065,7 +1103,8 @@ public static class BattleHud
 
             void Row(Fighter f, float dx, float y)
             {
-                var mine = fight.Log.Where(b => b.By == f).ToList();
+                var mine = fight.Log.Where(b => b.By == f).SelectMany(b => b.Every).ToList();
+                var healed = mine.Where(b => b.Outcome == Outcome.Heal).Sum(b => b.Amount);
                 var hits = mine.Where(b => b.Outcome is Outcome.Hit or Outcome.Graze or Outcome.Critical).ToList();
                 var tries = hits.Count + mine.Count(b => b.Outcome == Outcome.Miss);
                 Vector2 Q(float x, float v) => P(x + dx, y + v);
@@ -1085,8 +1124,8 @@ public static class BattleHud
                 Put(Q(160, 14), f.Short, 30, new Look { Fit = 250 * u, Top = f.Up ? InkTop : Ko, Low = f.Up ? InkLow : KoLow });
                 // damage
                 var orange = new Look { Top = new(1f, 0.72f, 0.20f, 1), Low = new(0.92f, 0.42f, 0.04f, 1), Wide = 1.12f };
-                Put(Q(690, 27), hits.Sum(x => x.Amount).ToString(), 28, new Look { Align = 1 });
-                Put(Q(700, 26), "DMG", 28, orange);
+                Put(Q(650, 27), hits.Sum(x => x.Amount).ToString(), 28, new Look { Align = 1 });
+                Put(Q(660, 26), "DMG", 28, orange);
                 // how many landed
                 Put(Q(880, 27), $"{hits.Count} / {tries}", 28, new Look { Align = 1 });
                 Put(Q(890, 26), "HIT", 28, orange);
@@ -1099,9 +1138,11 @@ public static class BattleHud
                 DL.AddCircle(c, 28 * u, U(0.42f, 0.42f, 0.46f, 1), 40, 2.4f * u);
                 DL.AddCircleFilled(c, 24 * u, U(0.17f, 0.17f, 0.19f, 1), 40);
                 Put(c - new Vector2(0, 15 * u), mine.Count(x => x.Overkill).ToString(), 29, new Look { Align = 0.5f });
-                Put(Q(1150, 3), "Best Hit", 22, new Look { Edge = 1.6f, Wide = 1.06f });
-                Put(Q(1400, 30), (hits.Count == 0 ? 0 : hits.Max(x => x.Amount)).ToString(), 27, new Look { Align = 1 });
-                Put(Q(1410, 29), "DMG", 27, orange);
+                // someone who mostly healed is remembered for that
+                var kind = healed > hits.Sum(x => x.Amount);
+                Put(Q(1150, 3), kind ? "Healed" : "Best Hit", 22, new Look { Edge = 1.6f, Wide = 1.06f });
+                Put(Q(1400, 30), (kind ? healed : hits.Count == 0 ? 0 : hits.Max(x => x.Amount)).ToString(), 27, new Look { Align = 1 });
+                Put(Q(1410, 29), kind ? "HP" : "DMG", 27, orange);
             }
         });
     }

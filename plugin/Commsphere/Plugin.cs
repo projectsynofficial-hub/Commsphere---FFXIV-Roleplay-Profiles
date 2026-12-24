@@ -128,6 +128,7 @@ public sealed class Plugin : IDalamudPlugin
         Story.Init();
         Cues.Init();
         BattleScreen.Init();
+        FoeMoves.Start();
 
         if (Session.SignedIn && !string.IsNullOrEmpty(Config.ServerUrl))
             Session.Refresh();
@@ -139,6 +140,7 @@ public sealed class Plugin : IDalamudPlugin
         try { Duel.Tick(); } catch (Exception e) { Log.Error(e, "Commsphere battle requests"); }
         try { Spectate.Tick(); } catch (Exception e) { Log.Error(e, "Commsphere battles nearby"); }
         CombatStage.Tick();
+        FoeMoves.Tick();
         BattleTrace.Tick();
     }
 
@@ -351,6 +353,7 @@ public sealed class Plugin : IDalamudPlugin
     {
         Cm.OnMenuOpened -= OnMenu;
         PfWatch.Dispose();
+        FoeMoves.Dispose();
         ChatNames.Dispose();
         ChatLinks.Dispose();
         Disguise.Dispose();

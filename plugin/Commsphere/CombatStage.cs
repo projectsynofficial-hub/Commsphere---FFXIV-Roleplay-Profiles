@@ -53,12 +53,26 @@ public static unsafe class CombatStage
     /// <summary>How long since the winners finished their pose and the screen started to fade; below zero, it hasn't yet.</summary>
     public static float Curtain => curtain == DateTime.MaxValue ? -1 : (float)(DateTime.UtcNow - curtain).TotalSeconds;
 
-    /// <summary>The pose plays right through, however long it is (a modded one may be longer), up to twelve seconds.</summary>
+    private const double PoseAt = 0.7;            // when the winners strike it, after the last blow
+    private static double poses;                  // and how long the longest of them is
+
+    /// <summary>
+    /// The pose plays right through, however long it is (a modded one may be longer), and the moment the last of your party's is
+    /// over the results come. Some hold their last frame for good, so it goes by how long each one's own file says it lasts.
+    /// </summary>
     private static void Posing()
     {
-        if (Now != Phase.Won) { curtain = DateTime.MaxValue; return; }
-        if (curtain != DateTime.MaxValue || Age < 2.6) return;
-        if (Age > 12 || !Fight!.Side(true).Any(f => f.Up && Of(f) is { } a && a.Playing(WinPose))) curtain = DateTime.UtcNow.AddSeconds(0.2);
+        if (Now != Phase.Won) { curtain = DateTime.MaxValue; poses = 0; return; }
+        if (curtain != DateTime.MaxValue || Age < PoseAt + 0.5) return;
+        var who = Fight!.Side(true).Where(f => f.Up).Select(Of).Where(a => a is { Human: true }).Select(a => a!).ToList();
+        if (poses == 0)
+        {
+            poses = who.Count == 0 ? 1.5 : who.Max(a => AnimationFile.For(WinPose, a.Index, a.Build)?.Length is > 0.5f and var l ? l : 2.5f);
+            poses = Math.Min(poses, 12);
+        }
+        if (Age < PoseAt + poses + 0.1 && who.Any(a => a.Playing(WinPose))) return;
+        curtain = DateTime.UtcNow;
+        Plugin.Log.Information($"Commsphere battle: results {Age - PoseAt:0.0} s after the victory pose began; the longest is {poses:0.0} s");
     }
 
     private static void To(Phase p) { Now = p; since = DateTime.UtcNow; }
@@ -103,6 +117,7 @@ public static unsafe class CombatStage
         Fight = new Fight { Shared = shared };
         Fight.All.AddRange(who);
         Fight.Begin();
+        layout = Number(Spectate.Id);
         zone = Plugin.Cs.TerritoryType;
         Pops.Clear(); actors.Clear(); Pins.Clear(); beats.Clear();
         Acting = null; Calling = null;
@@ -121,8 +136,8 @@ public static unsafe class CombatStage
         if (d.Move.Kind == MoveKind.Switch) { if (d.O == (int)Say.Yes) Fight.Switch(by); return true; }
         if (Fight.Now != by || Spectate.Target(d) is not { } to) return false;
 
-        var b = Fight.Receive(d, to);
-        Fight.Land(b);
+        var b = Fight.Receive(d, to, Spectate.At);
+        Fight.LandAll(b);
         Fight.Next(b.Move);
         return !Fight.Over;
     }
@@ -142,6 +157,7 @@ public static unsafe class CombatStage
         Fight = new Fight { Shared = online };
         Fight.All.AddRange(who);
         Fight.Begin();
+        layout = online ? Number(Duel.State?.Id ?? "") : Random.Shared.Next(1000);
         if (!online && Cfg.FullOverdrive) foreach (var f in who.Where(f => f.Me)) f.Overdrive = 1;
         zone = Plugin.Cs.TerritoryType;
         Pops.Clear();
@@ -341,6 +357,15 @@ public static unsafe class CombatStage
                 if (!float.IsFinite(b.X + b.Y + b.Z)) continue;
                 high = Math.Max(high, b.Y * scale.Y);
                 wide = Math.Max(wide, new Vector2(b.X * scale.X, b.Z * scale.Z).Length());
+            }
+            if (!checkedFeet && high > 0.2f)
+            {
+                // a walker has feet, a tail or a belly down by the ground; a flier only the odd bone that isn't really part of it
+                checkedFeet = true;
+                var low = 0;
+                for (var i = 1; i < pose->ModelPose.Length; i++) if (pose->ModelPose.Data[i].Translation.Y * scale.Y < high * 0.13f) low++;
+                floats = low <= Math.Max(2, pose->ModelPose.Length / 40);
+                if (!Human) Plugin.Log.Information($"Commsphere battle: {Beast} {(floats ? "floats" : "walks")}: {low} of {pose->ModelPose.Length} bones are near the ground");
             }
             return size = (high * 1.08f, wide);      // the last bone isn't quite the top of the head
         }
@@ -577,6 +602,26 @@ public static unsafe class CombatStage
         /// <summary>A person, rather than a monster or a dummy.</summary>
         public bool Human => Body != null && Body->GetModelType() == CharacterBase.ModelType.Human;
 
+        /// <summary>What the game calls this kind of creature in its files: m0025. Empty for people.</summary>
+        public string Beast
+        {
+            get
+            {
+                if (beast != null) return beast;
+                beast = "";
+                if (!Human && Plugin.Dm.GetExcelSheet<Lumina.Excel.Sheets.ModelChara>().TryGetRow((uint)Math.Max(0, Ch->ModelContainer.ModelCharaId), out var m) && m.Type is 2 or 3 && m.Model != 0) beast = $"{(m.Type == 3 ? 'm' : 'd')}{m.Model:0000}";
+                return beast;
+            }
+        }
+        private string? beast;
+
+        /// <summary>The movement it goes about with, seen from others of its kind if they've been about.</summary>
+        public ushort Gait => FoeMoves.Gait(Ch->ModelContainer.ModelCharaId);
+
+        /// <summary>Its feet, if it has any, never touch the ground.</summary>
+        public bool Floats { get { Size(); return floats && !Human; } }
+        private bool floats, checkedFeet;
+
         /// <summary>Which of the game's bodies they have, as its files number them (0201 is a Midlander woman). 0 for anything that isn't a person.</summary>
         public ushort Build => Human ? ((FFXIVClientStructs.FFXIV.Client.Graphics.Scene.Human*)Go->DrawObject)->RaceSexId : (ushort)0;
 
@@ -789,7 +834,7 @@ public static unsafe class CombatStage
     private static readonly Dictionary<ushort, bool> walks = [];
 
     /// <summary>One of the game's animations for walking, running or turning on the spot.</summary>
-    private static bool Walks(ushort timeline)
+    public static bool Walks(ushort timeline)
     {
         if (timeline == 0) return false;
         if (walks.TryGetValue(timeline, out var known)) return known;
@@ -880,7 +925,7 @@ public static unsafe class CombatStage
         beatStart = DateTime.UtcNow;
         var me = Of(b.By);
         var it = Of(b.To);
-        if (me == null || it == null) { On(0.4, () => Connect(b, null, 0)); On(1.4, EndMove); return; }
+        if (me == null || it == null) { On(0.4, () => { foreach (var x in b.Every) Connect(x, null, 0); }); On(1.4, EndMove); return; }
         var m = b.Move;
 
         if (b.Outcome == Outcome.Defend && !m.Friendly)
@@ -891,14 +936,16 @@ public static unsafe class CombatStage
         }
 
         var (cast, go, hit) = m.Kind == MoveKind.Item ? (me.Drawn ? (ushort)89 : (ushort)83, me.Drawn ? (ushort)91 : (ushort)85, m.Hurts > 0 ? Struck : Animation(new Move("", MoveKind.White), b.By).Hit) : Animation(m, b.By);
-        if (b.To != b.By) { me.Face(it.Home); if (!m.Friendly && b.To.Up) it.Face(me.Home); }
+        if (b.To != b.By) me.Face(it.Home);
+        if (!m.Friendly) foreach (var x in b.Every) if (x.To != b.By && x.To.Up && Of(x.To) is { } h) h.Face(me.Home);
+        var many = b.Also.Count > 0;
         var gap = it.Home - me.Home;
         var far = new Vector2(gap.X, gap.Z).Length();
         var big = m.Weight == 2 || m.Kind == MoveKind.Overdrive;
         // borrowed effects bring their own timing: the blows land when they do
         var fx = m.Effects != 0 ? Animation(m with { Action = m.Effects }, b.By) : default;
         var emote = m.Action >= Commsphere.Move.Emote;
-        var file = me.Human ? AnimationFile.For(fx.Go != 0 ? fx.Go : go, me.Index, me.Build) : null;
+        var file = AnimationFile.For(fx.Go != 0 ? fx.Go : go, me.Index, me.Build, me.Beast);
         if (fx.Go != 0) hit = fx.Hit;
         // an emote keeps its own time, however long it is, unless it's a short one that doesn't say and the effects do
         double lasts = 0;
@@ -917,16 +964,16 @@ public static unsafe class CombatStage
         var lunge = m.FromAfar ? 0 : moves.GetValueOrDefault(b.By.Me ? go.ToString() : b.By.Name + go);
         var stop = far - it.Radius - (m.FromAfar ? range : Math.Max(0.9f, circle - 0.5f) + lunge);
         // something thrown along a path of its own needs them exactly where that path ends, nearer or further
-        var thrown = file is { Room: > 0 } && b.To != b.By && !m.Friendly && far > 0.1f;
+        var thrown = me.Human && file is { Room: > 0 } && b.To != b.By && !m.Friendly && far > 0.1f;
         var front = it.Radius * 0.5f;
         if (thrown) stop = far - front - file!.Room;
         // something that goes out to them and back, over and over, only needs a bit of space to be seen doing it
-        var passes = !thrown && file is { Homes: true, Hits.Length: > 1 } && b.To != b.By && !m.Friendly && far > 0.1f;
+        var passes = me.Human && !thrown && file is { Homes: true, Hits.Length: > 1 } && b.To != b.By && !m.Friendly && far > 0.1f;
         if (passes) stop = far < 7 ? far - 9 : far > 14 ? far - 12 : 0;
         if (stop < 0) stop = thrown || passes || lunge > 0 && stop < -0.5f ? -Clear(me.Home, gap with { Y = 0 } / -far, -stop) : 0;
         var near = b.To == b.By || Math.Abs(stop) <= 0.2f || m.Friendly && m.FromAfar && stop > 40 || Math.Abs(gap.Y) >= 8 || far > 60;
         var there = near ? Vector3.Zero : gap with { Y = 0 } * (stop / far);
-        var run = near ? 0 : stop < 0 ? Math.Clamp(-stop / 11, 0.42, 0.8) : Math.Clamp(stop / 9, 0.4, 2.2);
+        var run = near ? 0 : stop < 0 ? Math.Clamp(-stop / 11, 0.42, 0.8) : me.Floats ? Math.Clamp(stop / 6.5, 0.7, 2.6) : Math.Clamp(stop / 9, 0.4, 2.2);
         // and it lands when it gets there from wherever they ended up
         if (thrown && EffectPath.Hits(file!.Flight, Math.Min(far - (near ? 0 : stop) - front, file.Room) - 0.05f) is { Length: > 0 } lands) file = file with { Hits = lands };
         var had = me.Holding;
@@ -942,12 +989,12 @@ public static unsafe class CombatStage
             if (cast != 0) On(t, () => me.Play(cast, it));
             else if (big) On(t, () => me.Play(ChargeLoop));
             t += cast != 0 || big ? 1.5 : 0.3;
-            On(t, () => { Swinging(); if (!od) CameraRelease(me, it); if (b.Outcome == Outcome.Critical) Flash = DateTime.UtcNow.AddSeconds(0.35); });
-            if (!od) Film(t, file is { Hits.Length: > 0 } ? file.Hits[^1] : 0);
+            On(t, () => { Swinging(); if (many) CameraAll(); else if (!od) CameraRelease(me, it); if (b.Outcome == Outcome.Critical) Flash = DateTime.UtcNow.AddSeconds(0.35); });
+            if (!od && !many) Film(t, file is { Hits.Length: > 0 } ? file.Hits[^1] : 0);
             // a kindness shows its number with its last flourish; an attack with each blow
             var at = lasts > 0 && m.Friendly ? [file!.Hits[^1]] : m.Friendly || m.Kind == MoveKind.Item ? [Math.Clamp(file?.Peak ?? 0.45f, 0.3f, 2.5f)]
                 : m.Hits > 0 || file is { Hits.Length: > 0 } ? new StrikeTiming { At = file?.Hits ?? [0.45f] }.Take(m.Hits) : [0.45f];
-            Strikes(b, it, hit, at, t);
+            StrikeAll(b, hit, at, t);
             if (od) Direct(b, me, it, t, at, Math.Max(file?.Length ?? 2, (float)lasts), thrown || passes);
             Keep(t, at[^1]);
             var stay = Math.Max(at[^1] + 0.9, 1.7);
@@ -960,18 +1007,39 @@ public static unsafe class CombatStage
             if (big) { if (od) Announce(me, it); else CameraCast(me, it, true, true); On(t, () => me.Play(ChargeLoop)); t += od ? 1.5 : 0.9; if (!od || run > 0) On(t, () => CameraRush(me, it, true, there)); }
             else CameraRush(me, it, false, there);
             if (run > 0) Run();
-            On(t + 0.01, () => { Swinging(); if (!od) CameraImpact(me, it); if (b.Outcome == Outcome.Critical) Flash = DateTime.UtcNow.AddSeconds(0.2); });
+            On(t + 0.01, () => { Swinging(); if (many) CameraAll(); else if (!od) CameraImpact(me, it); if (b.Outcome == Outcome.Critical) Flash = DateTime.UtcNow.AddSeconds(0.2); });
             var blows = file is { Hits.Length: > 0 } ? new StrikeTiming { At = file.Hits }.Take(m.Hits) : null;
             if (od) Direct(b, me, it, t, blows ?? [0.45f], Math.Max(file?.Length ?? 2, (float)lasts), thrown || passes);
-            else Film(t, file is { Hits.Length: > 0 } ? file.Hits[^1] : 0);
+            else if (!many) Film(t, file is { Hits.Length: > 0 } ? file.Hits[^1] : 0);
             if (blows != null) Keep(t, blows[^1]);
             t += Blows(b, me, it, go, hit, t + 0.01, rest, file);
             // the rest of the swing, its effects and its sound get to finish before the hop back, within reason
             When(t, Math.Max(1.5, lasts), () => !Busy(), Return);
         }
 
+        // Something that flies doesn't go in a straight line: it lifts, swings out to one side and eases in, wings going
+        void Drift(double from, Vector3 a, Vector3 z)
+        {
+            var way = z - a;
+            var out_ = way.Length() < 0.1f ? Vector3.Zero : new Vector3(-way.Z, 0, way.X) / way.Length() * Math.Min(1.7f, way.Length() * 0.17f) * Side();
+            On(from, () => me.Pose(me.Gait));
+            During(from, from + run, k =>
+            {
+                var swell = MathF.Sin(MathF.PI * k);
+                me.Move(a + way * Smooth(k) + out_ * swell + new Vector3(0, swell * (0.4f + 0.13f * MathF.Sin(k * (float)run * 5.5f)), 0));
+            });
+        }
+
         void Run()
         {
+            if (me.Floats)
+            {
+                Drift(t, Vector3.Zero, there);
+                t += run + 0.01;
+                On(t, () => { me.Move(there); if (had != 0) me.Pose(had); else me.Unpose(); });
+                t += 0.01;
+                return;
+            }
             if (stop < 0)
             {
                 // too close for it: a leap back, still facing them
@@ -982,7 +1050,7 @@ public static unsafe class CombatStage
                 t += run + 0.35;
                 return;
             }
-            On(t, () => me.Pose(me.Drawn ? BattleRun : Sprint));
+            On(t, () => me.Pose(!me.Human ? me.Gait : me.Drawn ? BattleRun : Sprint));
             During(t, t + run, k => me.Move(there * k));
             t += run;
             On(t, () => { me.Move(there); if (had != 0) me.Pose(had); else me.Unpose(); });
@@ -1067,7 +1135,19 @@ public static unsafe class CombatStage
             var n = Clock;
             // some emotes never end by themselves
             if (emote || fx.Go != 0) { if (had != 0) me.Pose(had); else me.Settle(); }
-            if (run > 0)
+            if (run > 0 && !me.Human)
+            {
+                // back the way it came: a flier drifts, anything else turns round and goes
+                if (me.Floats) Drift(n, there, Vector3.Zero);
+                else
+                {
+                    On(n, () => { me.Face(me.Home); me.Pose(me.Gait); });
+                    During(n, n + run, k => me.Move(there * (1 - k)));
+                }
+                n += run + 0.01;
+                On(n, () => { me.Move(Vector3.Zero); if (had != 0) me.Pose(had); else me.Unpose(); Ready(b.By); });
+            }
+            else if (run > 0)
             {
                 me.Play(Hop);
                 During(n, n + 0.42, k => me.Move(there * (1 - Smooth(k)) + new Vector3(0, 0.9f * MathF.Sin(MathF.PI * k), 0)));
@@ -1077,10 +1157,12 @@ public static unsafe class CombatStage
             On(n + 0.35, Over);
         }
 
-        void Over() => On(Clock + (b.Outcome == Outcome.Miss ? 0.25 : b.Down ? 1.6 : 0), () =>
+        void Over() => On(Clock + (b.Every.Any(x => x.Down) ? 1.6 : b.Every.Any(x => x.Outcome == Outcome.Miss) ? 0.25 : 0), () =>
         {
-            if (b.To == b.By && b.Outcome == Outcome.Heal && it.Holding != 0) Stand(b.To, it);
-            Ready(b.By); Ready(b.To); EndMove();
+            foreach (var x in b.Every) if (x.To == b.By && x.Outcome == Outcome.Heal && me.Holding != 0) Stand(b.By, me);
+            Ready(b.By);
+            foreach (var x in b.Every) Ready(x.To);
+            EndMove();
         });
     }
 
@@ -1127,7 +1209,7 @@ public static unsafe class CombatStage
         if (file is { Hits.Length: > 0 })
         {
             var when = new StrikeTiming { At = file.Hits }.Take(b.Move.Hits);
-            Strikes(b, it, hit, when, t);
+            StrikeAll(b, hit, when, t);
             return Math.Clamp(Math.Max(file.Free, when[^1] + 0.35), 0.7, 40);
         }
         var name = b.By.Me ? go.ToString() : b.By.Name + go;
@@ -1138,7 +1220,7 @@ public static unsafe class CombatStage
         if (known is { At.Length: > 0 } || b.Move.Hits > 0)
         {
             var at = (known ?? new StrikeTiming()).Take(b.Move.Hits);
-            Strikes(b, it, hit, at, t);
+            StrikeAll(b, hit, at, t);
             stay = Math.Clamp(Math.Max(known?.End ?? 1, at[^1] + 0.35), 0.7, 3.5);
             During(t, t + stay + 0.15, _ => { if (me.Hands(out var r, out var l)) eye.Add((float)((DateTime.UtcNow - beatStart).TotalSeconds - t), r, l); });
         }
@@ -1146,7 +1228,7 @@ public static unsafe class CombatStage
         {
             stay = 1.7;
             var seen = 0;
-            void Landed() { if (seen++ == 0) Connect(b, it, hit); else if (b.Outcome != Outcome.Miss) Touch(b, it, hit, 0, seen, seen + 1); }
+            void Landed() { seen++; foreach (var x in b.Every) if (seen == 1) Connect(x, Of(x.To), hit); else if (x.Outcome != Outcome.Miss && Of(x.To) is { } h) Touch(x, h, hit, 0, seen, seen + 1); }
             During(t, t + stay, _ => { if (me.Hands(out var r, out var l) && eye.Add((float)((DateTime.UtcNow - beatStart).TotalSeconds - t), r, l)) Landed(); });
             On(t + 0.8, () => { if (seen == 0) Landed(); });
         }
@@ -1161,6 +1243,17 @@ public static unsafe class CombatStage
         });
         return stay + 0.05;
     }
+
+    /// <summary>The same blows on everyone it's for.</summary>
+    private static void StrikeAll(Blow b, ushort hit, float[] at, double t)
+    {
+        foreach (var x in b.Every)
+            if (Of(x.To) is { } a) Strikes(x, a, hit, at, t);
+            else On(t + at[^1], () => Connect(x, null, hit));
+    }
+
+    /// <summary>The one that's heard, when several are hit at once: the first it didn't miss.</summary>
+    private static bool Loudest(Blow b) => Acting is not { Also.Count: > 0 } all || (all.Every.FirstOrDefault(x => x.Outcome != Outcome.Miss) ?? all) == b;
 
     /// <summary>Lands each blow at its time. The damage is shared between them and taken off with the last.</summary>
     private static void Strikes(Blow b, Actor it, ushort hit, float[] at, double t)
@@ -1182,7 +1275,7 @@ public static unsafe class CombatStage
     {
         if (Fight == null) return;
         Pops.Add(new Pop(b.To, amount > 0 ? amount.ToString() : "", b.Outcome, false, DateTime.UtcNow, b.Move.Spell, index, count));
-        Sfx.PlayBuiltIn(b.Outcome == Outcome.Critical ? "critical" : "hit", (b.Outcome == Outcome.Graze ? 0.5f : 0.85f) * Loud);
+        if (Loudest(b)) Sfx.PlayBuiltIn(b.Outcome == Outcome.Critical ? "critical" : "hit", (b.Outcome == Outcome.Graze ? 0.5f : 0.85f) * Loud);
         it.Play(hit);
         if (it.Holding == 0) it.Play(b.To.Defending ? Guard : Flinch);
     }
@@ -1195,14 +1288,14 @@ public static unsafe class CombatStage
         Fight.Land(b);
         var text = b.Outcome switch { Outcome.Miss => "MISS", Outcome.Defend => "", Outcome.Heal when b.Amount == 0 && b.Gain > 0 => b.Gain.ToString(), _ => (part >= 0 ? part : b.Amount).ToString() };
         if (text != "") Pops.Add(new Pop(b.To, text, b.Outcome, b.Overkill, DateTime.UtcNow, b.Move.Spell, index, count));
-        if (b.Outcome is Outcome.Hit or Outcome.Graze or Outcome.Critical) Sfx.PlayBuiltIn(b.Outcome == Outcome.Critical || b.Overkill || b.Move.Kind == MoveKind.Overdrive ? "critical" : "hit", (b.Outcome == Outcome.Graze ? 0.55f : 1) * Loud);
-        Tell(b);
+        if (b.Outcome is Outcome.Hit or Outcome.Graze or Outcome.Critical && Loudest(b)) Sfx.PlayBuiltIn(b.Outcome == Outcome.Critical || b.Overkill || b.Move.Kind == MoveKind.Overdrive ? "critical" : "hit", (b.Outcome == Outcome.Graze ? 0.55f : 1) * Loud);
+        if (!b.Part) Tell(b);
         if (it == null) return;
         switch (b.Outcome)
         {
             case Outcome.Miss:
             {
-                Sfx.PlayBuiltIn("miss", Loud);
+                if (Loudest(b)) Sfx.PlayBuiltIn("miss", Loud);
                 var away = Of(b.By) is { } by ? it.Home - (by.Home + by.Shift) : Vector3.UnitZ;
                 away.Y = 0;
                 away = away.LengthSquared() < 0.001f ? Vector3.UnitZ : Vector3.Normalize(away);
@@ -1249,6 +1342,19 @@ public static unsafe class CombatStage
     /// <summary>The line in your chat: what was tried, what came of it, and the rolls.</summary>
     private static void Tell(Blow b)
     {
+        if (b.Also.Count > 0)
+        {
+            string One(Blow x) => x.To.Name + " " + x.Outcome switch
+            {
+                Outcome.Defend => "",
+                Outcome.Heal => $"{x.Amount} HP back",
+                Outcome.Miss => "miss",
+                _ => $"{x.Amount}{(x.Outcome == Outcome.Critical ? " critical" : x.Outcome == Outcome.Graze ? " graze" : "")}{(x.Overkill ? ", Overkill!" : "")}{(x.Down ? ", knocked out" : "")}",
+            };
+            var what = b.Outcome != Outcome.Defend ? "" : b.Move.Boosts ? " (next attack hits half as hard again)" : " (damage halved until their next turn)";
+            if (!Watching) Plugin.Chat.Print(Disguise.Of($"[Commsphere] {b.By.Name} uses {b.Move.Name}{what}: {string.Join("; ", b.Every.Select(x => One(x).Trim()))}."));
+            return;
+        }
         var rolls = b.RollA == 0 || b.Move.Spell && b.Outcome != Outcome.Critical ? "" : $" ({b.RollA}+{b.By.Points[5] + 6} vs {b.RollB}+{b.To.Points[5]})";
         var line = b.Outcome switch
         {
@@ -1372,7 +1478,7 @@ public static unsafe class CombatStage
             Stop();
             return;
         }
-        Perform(Fight.Receive(d, to));
+        Perform(Fight.Receive(d, to, Watching ? Spectate.At : Duel.At));
     }
 
     /// <summary>Another player fled or dropped out: they go down as gone, and it carries on without them.</summary>
@@ -1558,110 +1664,69 @@ public static unsafe class CombatStage
         if (foes.Count > 0) a.Face(foes.OrderBy(p => Vector3.DistanceSquared(p, a.Home)).First());
     }
 
+    private static Vector3 lineAt, lineTo;               // the middle of your side's line, and the way it faces
+    private static int layout;                           // which of the other side's formations this battle has
+
+    /// <summary>The same number from the same battle on everyone's screen.</summary>
+    private static int Number(string id) => id.Aggregate(17, (h, c) => unchecked(h * 31 + c)) & 0x7FFFFFF;
+
+    // As in FFX: your three always stand the same way, well apart with the middle one a step back, and enemies have several
+    // ways to stand, at different distances rather than in a row. Across and away, the most central first
+    private static readonly (float X, float Z)[][][] Layouts =
+    [
+        [[(0, 0)], [(-0.5f, 0.3f)], [(0.5f, 0.3f)]],
+        [[(-0.6f, 0), (0.6f, 0)], [(-0.6f, 0), (0.6f, 0.8f)], [(0.6f, 0), (-0.6f, 0.8f)]],
+        [[(0, 0.9f), (-0.8f, 0), (0.8f, 0)], [(0, 0), (-0.9f, 0.8f), (0.9f, 0.8f)], [(0, 0.5f), (-1.1f, 0), (1, 1.1f)], [(0, 0.5f), (1.1f, 0), (-1, 1.1f)]],
+        [[(-0.55f, 0), (0.55f, 0), (-1.2f, 0.95f), (1.2f, 0.95f)], [(-0.6f, 0.95f), (0.6f, 0.95f), (-1.3f, 0), (1.3f, 0)], [(0, 0), (0, 1.5f), (-1.1f, 0.75f), (1.1f, 0.75f)], [(-0.6f, 0), (0.6f, 0.2f), (-0.5f, 1.05f), (0.8f, 1.25f)]],
+        [[(0, 0), (-1.1f, 0.15f), (1.1f, 0.15f), (-0.6f, 1.1f), (0.6f, 1.1f)], [(0, 1), (-0.6f, 0), (0.6f, 0), (-1.3f, 0.9f), (1.3f, 0.9f)], [(0, 0.7f), (-1, 0), (1, 0), (-0.95f, 1.4f), (0.95f, 1.4f)]],
+    ];
+
     /// <summary>
-    /// The two sides facing each other with room between them. Whoever's already well placed stays put; the others are drawn in a
-    /// line: the other side across from you, and yours beside you. You're never moved, so walking still works as you'd expect.
+    /// Everyone in their places, the same on every screen: whoever started it in the middle, next to join on the left, then the
+    /// right, and the other side across from them. Where it all stands goes by where you are, since you're never moved.
     /// </summary>
     /// <param name="keep">Where the line was before, rather than from where you're standing now.</param>
     /// <param name="forward">Someone who'd be standing on top of you.</param>
     private static void LineUp(bool keep = false, Fighter? forward = null)
     {
-        if (Fight?.Shared == true) { Formation(keep, forward); return; }
-        // from outside, the line's drawn from whoever's battle it is
-        if ((Fight?.Field.FirstOrDefault(f => f.Me) ?? Fight?.Field.FirstOrDefault(f => f.Ours && Of(f) != null)) is not { } mine || Of(mine) is not { } me) return;
-        var all = Fight!.Field.Where(f => f != mine && Of(f) != null).Select(f => (f.Ours, A: Of(f)!)).ToList();
-        var foes = all.Where(x => !x.Ours).Select(x => x.A).ToList();
-        if (foes.Count == 0) return;
-        var d = foes.Select(a => a.Real).Aggregate((x, y) => x + y) / foes.Count - me.Real;
-        d.Y = 0;
-        var ahead = d.LengthSquared() < 0.3f ? new Vector3(MathF.Sin(me.Yaw), 0, MathF.Cos(me.Yaw)) : Vector3.Normalize(d);
-        var across = new Vector3(ahead.Z, 0, -ahead.X);
-
-        // between the edges of the two sides: about six yalms, more for something big
-        var big = foes.Max(a => a.Wide);
-        var gap = 6f + Math.Min(4, big * 0.5f);
-        if (!foes.All(a => Flat(a.Real, me.Real) - a.Wide is var g && g >= gap - 2 && g <= gap + 4) || Crowded(foes))
-            Row(foes, a => gap + a.Wide, 0);
-        var ours = all.Where(x => x.Ours).Select(x => x.A).ToList();
-        if (ours.Count > 0 && (Crowded([me, .. ours]) || ours.Any(a => Flat(a.Real, me.Real) > 7 || Vector3.Dot(a.Real - me.Real, ahead) > 2)))
-            Row(ours, _ => -0.8f, 1);
-        // the game's own characters stay put; other players are left to stand and move as they like
-        foreach (var (_, a) in all) if (a.Npc) a.Pin();
-        foreach (var f in Fight.Field) Ready(f);
-
-        static bool Crowded(List<Actor> who) => who.Any(a => who.Any(b => a != b && Flat(a.Real, b.Real) < (a.Wide + b.Wide) * 0.8f + 0.5f));
-
-        // side by side across the line, in the order they already stand; with a gap in the middle for you on your own side
-        void Row(List<Actor> who, Func<Actor, float> out_, int besideYou)
-        {
-            who = who.OrderBy(a => Vector3.Dot(a.Real - me.Real, across)).ToList();
-            var at = new float[who.Count];
-            if (besideYou == 1)
-                for (var i = 0; i < who.Count; i++) at[i] = (i % 2 == 0 ? 1 : -1) * (i / 2 + 1) * 2.4f;
-            else
-            {
-                for (var i = 1; i < who.Count; i++) at[i] = at[i - 1] + Math.Max(2.4f, who[i - 1].Wide + who[i].Wide + 0.8f);
-                var half = at[^1] / 2;
-                for (var i = 0; i < who.Count; i++) at[i] -= half;
-            }
-            if (besideYou == 1) Array.Sort(at);
-            // the way they already are first; with a wall or a drop there, turned a little either way, then closer in
-            var best = new Vector3?[who.Count];
-            foreach (var near in new[] { 1f, 0.8f, 0.6f })
-                foreach (var turn in besideYou == 1 ? new[] { 0f } : [0f, 0.4f, -0.4f, 0.9f, -0.9f, 1.5f, -1.5f])
-                {
-                    if (best.All(b => b != null)) break;
-                    var by = Quaternion.CreateFromAxisAngle(Vector3.UnitY, turn);
-                    var spots = who.Select((a, i) => Stands(me.Real + Vector3.Transform(ahead * out_(a) + across * at[i], by) * near)).ToArray();
-                    if (spots.Count(x => x != null) > best.Count(x => x != null)) best = spots;
-                }
-            for (var i = 0; i < who.Count; i++)
-                if (best[i] is { } spot) { who[i].Station = spot - who[i].Real; who[i].Move(Vector3.Zero); }
-        }
-
-        Vector3? Stands(Vector3 p) => Footing(p, me.Real);
-    }
-
-    private static Vector3 lineAt, lineTo;               // the middle of your side's line, and the way it faces
-
-    /// <summary>
-    /// The line in a battle with other players in it: everyone in the same place on every screen, starter in the middle, next to
-    /// join on the left, then the right, and the other side facing them the same way. Where it all stands goes by where you are,
-    /// since you're never moved.
-    /// </summary>
-    private static void Formation(bool keep, Fighter? forward)
-    {
         if (Fight == null) return;
-        var mine = Fight.Field.FirstOrDefault(f => f.Me) ?? Fight.Field.FirstOrDefault(f => f.Ours && Of(f) != null);
+        var mine = Fight.Field.FirstOrDefault(f => f.Me) ?? Fight.Field.FirstOrDefault(f => f.Ours && Of(f) != null);     // from outside, whoever's battle it is
         if (mine == null || Of(mine) is not { } me) return;
-        var foes = Fight.Side(false).Where(f => Of(f) != null).OrderBy(f => Spot(f.Place)).ToList();
-        if (foes.Count == 0) return;
-        const float room = 2.4f;
+        var foes = Fight.Side(false).OrderByDescending(f => f.Boss).ThenBy(f => f.Place).ToList();
+        var here = foes.Select(Of).Where(a => a != null).Select(a => a!).ToList();
+        if (here.Count == 0) return;
         if (!keep || lineTo == default)
         {
-            var d = foes.Select(f => Of(f)!.Real).Aggregate((x, y) => x + y) / foes.Count - me.Real;
+            var d = here.Select(a => a.Real).Aggregate((x, y) => x + y) / here.Count - me.Real;
             d.Y = 0;
-            lineTo = d.LengthSquared() < 0.3f ? new Vector3(MathF.Sin(me.Yaw), 0, MathF.Cos(me.Yaw)) : Vector3.Normalize(d);
-            lineAt = me.Real - Right(lineTo) * Spot(mine.Place) * room;
+            Along(d.LengthSquared() < 0.3f ? new Vector3(MathF.Sin(me.Yaw), 0, MathF.Cos(me.Yaw)) : Vector3.Normalize(d));
         }
-        var right = Right(lineTo);
 
-        // your side, evenly either side of the middle
+        // as far apart as the biggest of them need
+        var spots = Layout(foes.Count, layout);
+        var wide = foes.Select(f => Of(f)?.Wide ?? 0.5f).ToArray();
+        var unit = Spread(spots, wide);
+        var gap = 6f + Math.Min(4, wide.Max() * 0.5f);
+        // with a wall or a drop there it's all turned a little either way, unless others have to see the same
+        if (!keep && !Fight.Shared)
+        {
+            var ahead = lineTo;
+            Along(new[] { 0f, 0.4f, -0.4f, 0.9f, -0.9f, 1.5f, -1.5f }.Select(t => Vector3.Transform(ahead, Quaternion.CreateFromAxisAngle(Vector3.UnitY, t)))
+                .MaxBy(way => { Along(way); return Enumerable.Range(0, foes.Count).Count(i => Footing(lineAt + Theirs(i), me.Real) != null); }));
+        }
+
         foreach (var f in Fight.Side(true))
-            if (f != mine && !f.Me && Of(f) is { } a) Put(a, right * Spot(f.Place) * room + lineTo * (f == forward ? 1.6f : 0));
-        // theirs across from it: their left is your right. The big ones get more room
-        var big = foes.Max(f => Of(f)!.Wide);
-        var gap = 6f + Math.Min(4, big * 0.5f);
-        var at = new float[foes.Count];
-        for (var i = 1; i < foes.Count; i++) at[i] = at[i - 1] + Math.Max(room, Of(foes[i - 1])!.Wide + Of(foes[i])!.Wide + 0.8f);
-        for (var i = 0; i < foes.Count; i++) if (Of(foes[i]) is { } a) Put(a, lineTo * (gap + a.Wide) - right * (at[i] - at[^1] / 2));
+            if (f != mine && !f.Me && Of(f) is { } a) Put(a, Ours(f.Place) + lineTo * (f == forward ? 1.6f : 0));
+        for (var i = 0; i < foes.Count; i++) if (Of(foes[i]) is { } a) Put(a, Theirs(i));
         // everyone but you is held there, other players too: when they turned to a friend to heal them, the turn swung them round to the
         // far side of the line, and anyone shuffling about would put it out of shape
         foreach (var f in Fight.Field) if (!f.Me && Of(f) is { } a) a.Pin();
         foreach (var f in Fight.Field) Ready(f);
 
-        static Vector3 Right(Vector3 facing) => new(-facing.Z, 0, facing.X);
-        static int Spot(int place) => place % 2 == 1 ? -(place + 1) / 2 : place / 2;
+        void Along(Vector3 way) { lineTo = way; lineAt = me.Real - Ours(mine.Place); }
+        Vector3 Ours(int place) { var (x, z) = Rank(place); return Right(lineTo) * x + lineTo * z; }
+        // their left is your right
+        Vector3 Theirs(int i) => lineTo * (gap + wide[i] + spots[i].Z * unit) - Right(lineTo) * spots[i].X * unit;
 
         // there, or a little closer in if there's a wall or a drop
         void Put(Actor a, Vector3 from)
@@ -1669,6 +1734,33 @@ public static unsafe class CombatStage
             foreach (var near in new[] { 1f, 0.8f, 0.6f })
                 if (Footing(lineAt + from * near, me.Real) is { } spot) { a.Station = spot - a.Real; a.Move(Vector3.Zero); return; }
         }
+
+        static Vector3 Right(Vector3 facing) => new(-facing.Z, 0, facing.X);
+    }
+
+    /// <summary>One of your side's places: how far to the right of the middle, and how far ahead.</summary>
+    public static (float X, float Z) Rank(int place)
+    {
+        var at = place % 2 == 1 ? -(place + 1) / 2 : place / 2;
+        return (at * 3.2f, at % 2 == 0 ? -0.9f : 0);
+    }
+
+    public static (float X, float Z)[] Layout(int count, int which)
+    {
+        if (count == 0) return [];
+        if (count <= Layouts.Length) { var all = Layouts[count - 1]; return all[which % all.Length]; }
+        // more than that stand in rows of four
+        return Enumerable.Range(0, count).Select(i => (X: i % 4 * 0.9f - Math.Min(3, count - 1 - i / 4 * 4) * 0.45f + i / 4 % 2 * 0.2f, Z: i / 4 * 0.95f)).ToArray();
+    }
+
+    /// <summary>How many yalms a layout's unit is, so nobody's inside anybody.</summary>
+    public static float Spread((float X, float Z)[] spots, float[] wide)
+    {
+        var unit = 3f;
+        for (var i = 0; i < spots.Length; i++)
+            for (var j = 0; j < i; j++)
+                unit = Math.Max(unit, (wide[i] + wide[j] + 0.8f) / Math.Max(0.1f, new Vector2(spots[i].X - spots[j].X, spots[i].Z + wide[i] / unit - spots[j].Z - wide[j] / unit).Length()));
+        return Math.Min(unit, 14);
     }
 
     /// <summary>Somewhere with ground under it, a slope at most from where you are, and nothing solid on the way there.</summary>
@@ -1951,7 +2043,7 @@ public static unsafe class CombatStage
             if (!last) continue;
             var end = q;
             if (b.Outcome is not (Outcome.Miss or Outcome.Heal or Outcome.Defend)) On(from + at[i], () => Flash = DateTime.UtcNow.AddSeconds(0.3));
-            On(from + at[i] + 0.4, () => Aftermath(me, it, end));
+            On(from + at[i] + 0.4, () => { if (b.Also.Count > 0) CameraAll(); else Aftermath(me, it, end); });
         }
     }
 
@@ -1979,6 +2071,14 @@ public static unsafe class CombatStage
             new Shot("incoming", () => Vector3.Lerp(Chest(to), Chest(by), 0.25f), line + q * 0.4f, -0.12f, 2.6f + size),
             new Shot("low field", () => Vector3.Lerp(Chest(by), Chest(to), 0.6f) , line + q * 1.05f, 0.02f, 3.4f + gap * 0.4f + to.Tall * 0.5f),
             new Shot("above", () => Vector3.Lerp(by.Home + by.Shift, to.Home, 0.6f), line + q * 0.9f, -0.85f, 5f + gap * 0.4f + size * 0.6f));
+    }
+
+    /// <summary>It's for a whole side, so all of them are in view as it lands.</summary>
+    private static void CameraAll()
+    {
+        if (!camSaved || Fight == null) return;
+        var q = Side();
+        Cut(Everyone(), Wide("all", q * 1.25f, -0.2f), Wide("all behind", MathF.PI - q * 0.5f, -0.12f, 0.1f), Wide("all high", q * 1.9f, -0.5f));
     }
 
     /// <summary>The swing itself, sometimes from closer in.</summary>
