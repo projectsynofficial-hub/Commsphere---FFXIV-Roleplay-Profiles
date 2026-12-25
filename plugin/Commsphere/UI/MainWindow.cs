@@ -625,7 +625,8 @@ public sealed partial class MainWindow : Window
                 if (sphereEdit != null && journalTab == 2) { if (!dry) { sphereEdit = null; Story.Recording = null; } return true; }
                 break;
             case Page.Workshop:
-                if (wsEdit != null) { if (!dry) wsEdit = null; return true; }
+                if (wsTab == 1 && synthReturn is { } from) { if (!dry) { Page = from; synthReturn = null; wsTab = 0; } return true; }
+                if (wsTab == 0 && wsEdit != null) { if (!dry) wsEdit = null; return true; }
                 break;
             case Page.Characters:
                 if (picFor != null) { if (!dry) picFor = null; return true; }
@@ -1572,8 +1573,30 @@ public sealed partial class MainWindow : Window
                 + (c.Requests != 2 ? "\n\nIf it's only the requests, keep battles on and use \"Auto-deny player battles\" below instead." : ""),
                 "Turn off battles", () => { c.On = false; Plugin.Config.Save(); if (!CombatStage.Watching) CombatStage.Stop(); }, no: "Keep them on");
         if (!c.On) return;
-        if (Options.Plate("Set up your moves", new Vector2(o.ValueX, o.Y), 220 * S)) Plugin.BattleSetup.Show();
+        if (Options.Plate("Battle setup", new Vector2(o.ValueX, o.Y), 170 * S)) Plugin.BattleSetup.Show();
+        if (Options.Plate("Ability Synthesis", new Vector2(o.ValueX + 182 * S, o.Y), 190 * S)) OpenSynthesis();
         o.Y += 48 * S;
+
+        o.Heading("Out in the World");
+        var rand = c.Random;
+        o.Toggle("Random battles", ref rand, "Travelling on foot where enemies live, some of them find you, and may leave items behind. Never in towns, duties or while mounted. Your moves don't wait for a post in these.");
+        if (rand != c.Random) { c.Random = rand; save = true; }
+        if (rand)
+        {
+            var often = c.RandomOften;
+            o.Choice("How often", ref often, Wander.Often, "");
+            if (often != c.RandomOften) { c.RandomOften = often; save = true; }
+        }
+        var hide = c.HideFoes;
+        o.Toggle("Hide enemies", ref hide, "Enemies out in the world aren't shown, on your screen only. They're still there and can still attack you.");
+        if (hide && !c.HideFoes)
+            Confirm.Ask("Hide enemies?",
+                "This only stops you seeing them. It doesn't stop them seeing you.\n\n"
+                + "\u2022 Aggressive enemies still attack if you get close, unless you're 11 or more levels above them.\n"
+                + "\u2022 One that's in a fight shows itself.\n"
+                + "\u2022 FATEs and duties always show theirs.",
+                "Hide enemies", () => { c.HideFoes = true; Plugin.Config.Save(); }, no: "Keep them visible");
+        else if (!hide && c.HideFoes) { c.HideFoes = false; save = true; }
 
         o.Heading("Battles With Players");
         var deny = c.Requests == 2;

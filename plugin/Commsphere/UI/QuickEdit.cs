@@ -208,7 +208,7 @@ public sealed partial class MainWindow
         var picks = new List<QuickPick>();
         void Add(Move m, string right) => picks.Add(new(m.Name, () => { if (who == null) Vitals.Use(m, true, []); else Vitals.Use(m, false, [(who, world)]); }, Right: right));
         foreach (var m in UI.BattleSetupWindow.Healing()) if (who == null || !m.SelfOnly) Add(m, $"{m.Cost} MP");
-        foreach (var s in BattleItems.All().Where(s => Vitals.Outside(s.Move))) Add(s.Move, $"{(s.Move.Hp > 0 ? s.Move.Hp + " HP" : "")}{(s.Move.Hp > 0 && s.Move.Mp > 0 ? ", " : "")}{(s.Move.Mp > 0 ? s.Move.Mp + " MP" : "")}  x{s.Count}");
+        foreach (var s in BattleItems.Have().Where(s => Vitals.Outside(s.Move))) Add(s.Move, $"{s.Move.Gives}  x{s.Count}");
         if (picks.Count == 0) picks.Add(new("Nothing you have heals.", null));
         OpenQuick(a, b, who == null ? Vitals.State() : $"Heal {Disguise.Of(who)}", null, null, picks);
     }
@@ -232,7 +232,7 @@ public sealed partial class MainWindow
     /// <summary>A potion of your own making, used on your battle HP or MP.</summary>
     private static void AddHeal(List<MenuItem> list, BagEntry e)
     {
-        if (!Plugin.Config.Combat.On || BattleItems.All().FirstOrDefault(s => s.Entry == e) is not { } s || !Vitals.Outside(s.Move)) return;
+        if (!Plugin.Config.Combat.On || BattleItems.Have().FirstOrDefault(s => s.Entry == e) is not { } s || !Vitals.Outside(s.Move)) return;
         list.Add(new MenuItem("Use on your battle HP and MP", () => Vitals.Use(s.Move, true, [])));
         if (Aimed() is { } t) list.Add(new MenuItem($"Use on {Disguise.Of(t.Name)}", () => Vitals.Use(s.Move, false, [t])));
     }

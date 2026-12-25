@@ -111,6 +111,10 @@ public static unsafe class CombatStage
     /// <summary>With other players: moves come from them, and leaving means something.</summary>
     public static bool Online { get; private set; }
 
+    /// <summary>It found you as you travelled: nobody's writing posts for it, and there may be something left behind.</summary>
+    public static bool Wild;
+    public static List<(string Name, int Count)> Spoils { get; private set; } = [];
+
     /// <summary>Somebody else's, seen from outside: nothing of yours is touched and there's no battle screen.</summary>
     public static bool Watching { get; private set; }
     /// <summary>You're in one.</summary>
@@ -190,6 +194,7 @@ public static unsafe class CombatStage
     {
         if (Fight == null && actors.Count == 0) return;
         var finished = Now is Phase.Won or Phase.Lost;
+        Wild = false;
         if (Fight != null && !Watching)
             try { Vitals.After(Fight, Online); } catch (Exception e) { Plugin.Log.Warning(e, "Commsphere battle: couldn't keep how you came out of it"); }
         Fight = null;
@@ -239,7 +244,7 @@ public static unsafe class CombatStage
         Picked = m;
         PickedTarget = to;
         posts.Clear();
-        fireAt = Cfg.WaitForPost && f.Me ? DateTime.MaxValue : DateTime.UtcNow;
+        fireAt = Cfg.WaitForPost && !Wild && f.Me ? DateTime.MaxValue : DateTime.UtcNow;
         To(Phase.Write);
     }
 
@@ -1043,7 +1048,7 @@ public static unsafe class CombatStage
     /// <summary>How far a move reaches, from the action it is: its range, and if it strikes all around you, how far out.</summary>
     private static (float Range, float Circle) Reach(Move m, Fighter by)
     {
-        var id = m.Base != 0 ? m.Base : m.Kind == MoveKind.Attack && by.Me ? Opener() : m.Action;
+        var id = m.Kind == MoveKind.Item ? 0 : m.Base != 0 ? m.Base : m.Kind == MoveKind.Attack && by.Me ? Opener() : m.Action;
         if (id == 0 || !Plugin.Dm.GetExcelSheet<ActionRow>().TryGetRow(id, out var a)) return (25, 0);
         return (a.Range > 0 ? a.Range : 25, a.Range == 0 && !a.CanTargetHostile && a.EffectRange is > 0 and <= 15 ? a.EffectRange : 0);
     }
@@ -1775,6 +1780,7 @@ public static unsafe class CombatStage
     private static void Finish()
     {
         var won = Fight!.Won;
+        Spoils = won && Wild && !Watching ? Loot.Take(Fight) : [];
         To(won ? Phase.Won : Phase.Lost);
         beats.Clear();
         beatStart = DateTime.UtcNow;
@@ -2122,6 +2128,8 @@ public static unsafe class CombatStage
         {
             foreach (var near in new[] { 1f, 0.8f, 0.6f })
                 if (Footing(lineAt + from * near, me.Real) is { } spot) { a.Station = spot - a.Real; a.Move(Vector3.Zero); return; }
+            // nowhere good, but they can't be left where they were if that's a long way off
+            if (Vector3.Distance(a.Real, me.Real) > 20) { a.Station = lineAt + from * 0.6f - a.Real; a.Move(Vector3.Zero); }
         }
 
         static Vector3 Right(Vector3 facing) => new(-facing.Z, 0, facing.X);

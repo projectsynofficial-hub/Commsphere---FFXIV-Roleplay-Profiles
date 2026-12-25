@@ -142,6 +142,7 @@ public sealed class Plugin : IDalamudPlugin
         CombatStage.Tick();
         FoeMoves.Tick();
         try { Vitals.Tick(); } catch (Exception e) { Log.Error(e, "Commsphere: between battles"); }
+        try { Unseen.Tick(); Wander.Tick(); } catch (Exception e) { Log.Error(e, "Commsphere: out in the world"); }
         BattleTrace.Tick();
     }
 
@@ -362,7 +363,7 @@ public sealed class Plugin : IDalamudPlugin
         NamePlates.Dispose();
         Framework.Update -= OnUpdate;
         Framework.Update -= CombatTick;
-        try { Framework.RunOnFrameworkThread(CombatStage.Dispose).Wait(1000); }   // everyone back where they were
+        try { Framework.RunOnFrameworkThread(() => { CombatStage.Dispose(); Unseen.ShowAll(); }).Wait(1000); }   // everyone back where they were
         catch (Exception e) { Log.Warning(e, "Commsphere battle: clean-up"); }
         BattleScreen.Dispose();
         Pi.UiBuilder.Draw -= UI.BattleHud.Draw;

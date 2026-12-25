@@ -1485,6 +1485,17 @@ public static class BattleHud
                 var y = top + i * rowH;
                 Row(f, dx, y);
             }
+            // what they left behind
+            if (won && CombatStage.Spoils is { Count: > 0 } spoils && Since() > 3.6f)
+            {
+                var sy = top + list.Count * rowH + 40;
+                Plate(new Vector2(P(210, 0).X, o.Y + (sy + 20) * u), 200 * u, "Items", 0.1f);
+                for (var i = 0; i < spoils.Count && sy + 100 + i * 46 < 920; i++)
+                {
+                    Put(P(60, sy + 64 + i * 46), spoils[i].Name, 30, new Look { Fit = 420 * u });
+                    Put(P(560, sy + 64 + i * 46), "x" + spoils[i].Count, 30, new Look { Align = 1 });
+                }
+            }
             var done = won ? new Vector2(o.X + screen.X - 500 * u, o.Y + 950 * u) : new Vector2(o.X + screen.X / 2, o.Y + Math.Min(990, top + list.Count * rowH + 60) * u);
             var (click, hov) = Hit("##bdone", done - new Vector2(260, 26) * u, new Vector2(520, 52) * u);
             Plate(done, 340 * u, "Finish", 0, hov);

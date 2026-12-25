@@ -10,21 +10,37 @@ namespace Commsphere;
 /// </summary>
 public static class BattleItems
 {
-    public const int Most = 5;      // of each, per battle, so a full bag doesn't decide it
+    public const int Most = 5;      // of each, per battle unless it says otherwise, so a full bag doesn't decide it
 
-    // the game's own medicines: HP back, MP back, and whether it wakes someone up
-    private static readonly (string Name, int Hp, int Mp, bool Wakes)[] Medicine =
+    /// <summary>One in place of an action's number, for a medicine that cures something. It travels as part of the move.</summary>
+    public const uint CuresPoison = 190001, CuresDarkness = 190002, CuresSilence = 190003;
+
+    private sealed record Drug(string Name, int Hp, int Mp = 0, int Wakes = 0, bool All = false, uint Cures = 0, int Limit = Most);
+
+    /// <summary>
+    /// The ones FFX has do what they do there, on this scale: a Potion a little, an X-Potion everything, a Mega-Potion for the whole
+    /// side, a Phoenix Down half. What's left are this game's own, in between.
+    /// </summary>
+    private static readonly Drug[] Medicine =
     [
-        ("Potion", 60, 0, false), ("Hi-Potion", 90, 0, false), ("Mega-Potion", 120, 0, false), ("X-Potion", 150, 0, false), ("Max-Potion", 175, 0, false),
-        ("Super-Potion", 200, 0, false), ("Hyper-Potion", 225, 0, false), ("Ultra-Potion", 250, 0, false),
-        ("Ether", 0, 12, false), ("Hi-Ether", 0, 18, false), ("Mega-Ether", 0, 24, false), ("X-Ether", 0, 30, false), ("Max-Ether", 0, 36, false), ("Super-Ether", 0, 42, false),
-        ("Elixir", 120, 20, false), ("Hi-Elixir", 180, 35, false), ("Phoenix Down", 0, 0, true),
+        new("Potion", 60), new("Hi-Potion", 120), new("X-Potion", All, Limit: 2), new("Mega-Potion", 100, All: true, Limit: 3), new("Ether", 0, 15), new("Elixir", All, All, Limit: 1), new("Phoenix Down", 0, Wakes: 50, Limit: 3),
+        new("Antidote", 0, Cures: CuresPoison), new("Eye Drops", 0, Cures: CuresDarkness), new("Echo Drops", 0, Cures: CuresSilence),
+        new("Max-Potion", 175), new("Super-Potion", 200), new("Hyper-Potion", 225), new("Ultra-Potion", 250),
+        new("Hi-Ether", 0, 18), new("Mega-Ether", 0, 24), new("X-Ether", 0, 30), new("Max-Ether", 0, 36), new("Super-Ether", 0, 42), new("Hi-Elixir", 180, 35),
     ];
+
+    /// <summary>All of it, however much that is.</summary>
+    public const int All = 999;
+
+    private static Move Of(Drug k, string name) => new(name, MoveKind.Item) { Heals = true, FromAfar = true, Hp = k.Hp, Mp = k.Mp, Wakes = k.Wakes, Area = k.All, Base = k.Cures };
+
+    /// <summary>A medicine's name in the language of your game.</summary>
+    public static string NameOf(string item) { try { return Ids().TryGetValue(item, out var id) ? Local(id, item) : item; } catch { return item; } }
 
     private static Dictionary<string, uint>? ids;
 
     /// <summary>One kind of thing you have, how many are left, and where it's kept: a medicine's name, or its place in your Commsphere bag.</summary>
-    public sealed record Stock(Move Move, int Count, string Key, BagEntry? Entry);
+    public sealed record Stock(Move Move, int Count, string Key, BagEntry? Entry, int Limit = Most);
 
     private static Dictionary<string, uint> Ids()
     {
@@ -37,15 +53,10 @@ public static class BattleItems
     }
 
     /// <summary>Everything you could use. The ones given for testing are left out of battles against other players.</summary>
-    public static List<Stock> All(bool testing = true)
+    public static List<Stock> Have(bool testing = true)
     {
         var list = new List<Stock>();
-        void Add(string name, int hp, int mp, int wakes, int hurts, int count, string key, BagEntry? e)
-        {
-            name = name.Trim();
-            if (name == "" || count <= 0 || list.Any(s => s.Move.Name == name)) return;
-            list.Add(new Stock(new Move(name, MoveKind.Item) { Heals = hurts == 0, FromAfar = true, Hp = hp, Mp = mp, Wakes = wakes, Hurts = hurts }, count, key, e));
-        }
+        void Add(Stock s) { if (s.Move.Name != "" && s.Count > 0 && list.All(x => x.Move.Name != s.Move.Name)) list.Add(s); }
         try
         {
             var v = Vitals.Mine;
@@ -56,7 +67,7 @@ public static class BattleItems
                 var gone = v.Used.GetValueOrDefault(k.Name);
                 // sold or drunk since: there's no more to be gone than there is
                 if (have > 0 && gone > have) v.Used[k.Name] = gone = have;
-                Add(Local(id, k.Name), k.Hp, k.Mp, k.Wakes ? 25 : 0, 0, Math.Max(0, have - gone) + (testing ? v.Given.GetValueOrDefault(k.Name) : 0), k.Name, null);
+                Add(new(Of(k, Local(id, k.Name)), Math.Max(0, have - gone) + v.Found.GetValueOrDefault(k.Name) + (testing ? v.Given.GetValueOrDefault(k.Name) : 0), k.Name, null, k.Limit));
             }
         }
         catch (Exception e) { Plugin.Log.Warning(e, "Commsphere battle: couldn't look in your bags"); }
@@ -66,31 +77,35 @@ public static class BattleItems
             var p = Math.Clamp(e.Item.Data.BattlePower, 0, 2);
             var (hp, mp, wakes, hurts) = e.Item.Data.Battle switch { "hp" => (HpOf[p], 0, 0, 0), "mp" => (0, MpOf[p], 0, 0), "both" => (HpOf[p], MpOf[p], 0, 0), "wake" => (0, 0, WakeOf[p], 0), "hurt" => (0, 0, 0, HurtOf[p]), _ => default };
             // one with a few uses in it is that many
-            if (hp + mp + wakes + hurts > 0) Add(e.Item.Name, hp, mp, wakes, hurts, e.Item.Data.Consumable ? e.Count * Math.Max(1, e.Item.Data.Uses) - e.Spent : Math.Max(1, e.Count), "", e);
+            if (hp + mp + wakes + hurts > 0) Add(new(new Move(e.Item.Name.Trim(), MoveKind.Item) { Heals = hurts == 0, FromAfar = true, Hp = hp, Mp = mp, Wakes = wakes, Hurts = hurts }, e.Item.Data.Consumable ? e.Count * Math.Max(1, e.Item.Data.Uses) - e.Spent : Math.Max(1, e.Count), "", e));
         }
         return list;
     }
 
     public static void Pack(Fighter f, bool testing)
     {
-        foreach (var s in All(testing))
+        foreach (var s in Have(testing))
         {
             if (f.Moves.Any(m => m.Name == s.Move.Name)) continue;
             f.Moves.Add(s.Move);
-            f.Bag[s.Move.Name] = f.Packed[s.Move.Name] = Math.Min(Most, s.Count);
+            f.Bag[s.Move.Name] = f.Packed[s.Move.Name] = Math.Min(s.Limit, s.Count);
         }
     }
 
     /// <summary>So many of them have been used, for good.</summary>
     public static void Took(string name, int n, bool testing = true)
     {
-        if (All(testing).FirstOrDefault(s => s.Move.Name == name) is not { } s) return;
+        if (Have(testing).FirstOrDefault(s => s.Move.Name == name) is not { } s) return;
         if (s.Entry is not { } e)
         {
             var v = Vitals.Mine;
             var free = testing ? Math.Min(n, v.Given.GetValueOrDefault(s.Key)) : 0;
             if (free > 0) v.Given[s.Key] -= free;
-            if (n > free) v.Used[s.Key] = v.Used.GetValueOrDefault(s.Key) + n - free;
+            n -= free;
+            // what you've found goes before what you really carry
+            var found = Math.Min(n, v.Found.GetValueOrDefault(s.Key));
+            if (found > 0) v.Found[s.Key] -= found;
+            if (n > found) v.Used[s.Key] = v.Used.GetValueOrDefault(s.Key) + n - found;
             return;
         }
         // its maker decided whether it's used up
@@ -106,11 +121,14 @@ public static class BattleItems
         });
     }
 
+    /// <summary>What somebody's cure is for, when it's a medicine by that name. Anything else is Esuna, which is for all of them.</summary>
+    public static Ail[] CuresOf(string name) => Medicine.FirstOrDefault(k => k.Cures != 0 && (k.Name == name || NameOf(k.Name) == name)) is { } k ? Of(k, k.Name).Cures : Vitals.Lasting;
+
     /// <summary>One of the game's medicines, by its number.</summary>
     public static Move? Known(uint item)
     {
         foreach (var k in Medicine)
-            if (Ids().TryGetValue(k.Name, out var id) && id == item) return new Move(Local(id, k.Name), MoveKind.Item) { Heals = true, FromAfar = true, Hp = k.Hp, Mp = k.Mp, Wakes = k.Wakes ? 25 : 0 };
+            if (Ids().TryGetValue(k.Name, out var id) && id == item) return Of(k, Local(id, k.Name));
         return null;
     }
 

@@ -332,6 +332,16 @@ public sealed class BattleSetupWindow : Window
             ImGui.TextColored(Gold, eight[i].Bonus.ToString());
         }
 
+        if (BattleItems.Have() is { Count: > 0 } items)
+        {
+            Head("Your items");
+            for (var i = 0; i < items.Count; i++)
+            {
+                if (i % 2 == 1) ImGui.SameLine(330 * S);
+                ImGui.TextColored(Gold, $"{items[i].Count}x"); ImGui.SameLine(0, 6 * S); ImGui.TextColored(White, items[i].Move.Name); ImGui.SameLine(0, 8 * S); ImGui.TextColored(Soft, items[i].Move.Hurts > 0 ? $"{items[i].Move.Hurts} damage" : items[i].Move.Gives);
+            }
+        }
+
         Portrait(ref save);
         var job = JobMoves.Mine();
         var jobName = Plugin.Ot.LocalPlayer?.ClassJob.Value.Name.ExtractText() ?? "";
@@ -385,7 +395,7 @@ public sealed class BattleSetupWindow : Window
         var a7 = Cfg.FullOverdrive;
         if (ImGui.Checkbox("Start with a full overdrive", ref a7)) { Cfg.FullOverdrive = a7; save = true; }
         var v = Vitals.Mine;
-        foreach (var (label, item) in new[] { ("5 Potions", "Potion"), ("5 Hi-Potions", "Hi-Potion"), ("5 Ethers", "Ether"), ("5 Phoenix Downs", "Phoenix Down") })
+        foreach (var (label, item) in new[] { ("5 Potions", "Potion"), ("5 Hi-Potions", "Hi-Potion"), ("5 Ethers", "Ether"), ("5 Phoenix Downs", "Phoenix Down"), ("5 Antidotes", "Antidote") })
         {
             if (Options.SmallBtn($"{label}##give")) { v.Given[item] = Math.Min(99, v.Given.GetValueOrDefault(item) + 5); save = true; }
             ImGui.SameLine();
@@ -395,6 +405,8 @@ public sealed class BattleSetupWindow : Window
         if (Options.SmallBtn("Halve my HP and MP")) { (v.Hp, v.Mp) = (Math.Max(1, v.Hp / 2), v.Mp / 2); save = true; }
         ImGui.SameLine();
         if (Options.SmallBtn("Poison me")) { v.Ails[nameof(Ail.Poison)] = DateTime.UtcNow.AddMinutes(3); v.Bitten = DateTime.UtcNow; save = true; }
+        ImGui.SameLine();
+        if (Options.SmallBtn("Random battle now")) Wander.Now();
         ImGui.SameLine();
         if (Options.SmallBtn("Fill my overdrive")) { v.Od = 1000; save = true; }
         ImGui.SameLine();
@@ -460,8 +472,8 @@ public sealed class BattleSetupWindow : Window
         }
     }
 
-    private static readonly string[] Groups = ["Skill", "Special", "White Magic", "Black Magic", "Overdrive"];     // the first four as on your profile
-    private static readonly string[] HitCounts = ["Hits: auto", "1 hit", "2 hits", "3 hits", "4 hits", "5 hits", "6 hits", "7 hits", "8 hits"];
+    internal static readonly string[] Groups = ["Skill", "Special", "White Magic", "Black Magic", "Overdrive"];     // the first four as on your profile
+    internal static readonly string[] HitCounts = ["Hits: auto", "1 hit", "2 hits", "3 hits", "4 hits", "5 hits", "6 hits", "7 hits", "8 hits"];
 
     /// <summary>One move: on or off, your name for it, its menu, its looks; and underneath, what it is and does.</summary>
     private bool MoveRow(FightSheet sheet, string name, string does, float w, JobMove? job = null)
@@ -494,10 +506,10 @@ public sealed class BattleSetupWindow : Window
             if (Options.Dropdown("##group", "The menu it's under", ref g, Groups, w * 0.16f)) { m.Group = g; save = true; }
         }
         ImGui.SameLine(w * 0.51f);
-        if (Options.SmallBtn($"{Fit(m.Action == 0 ? "Animation" : LookName(m.Action), w * 0.15f)}##an")) { pickFor = m; pickName = name; pickEffects = pickVictory = false; search = ""; openAnim = true; }
+        if (Options.SmallBtn($"{Fit(m.Action == 0 ? "Animation" : LookName(m.Action), w * 0.15f)}##an")) { pickFor = m; pickName = name; pickEffects = pickVictory = pickMain = false; search = ""; openAnim = true; }
         if (ImGui.IsItemHovered()) ImGui.SetTooltip("The movement: any action, or an emote");
         ImGui.SameLine(w * 0.69f);
-        if (Options.SmallBtn($"{Fit(m.Effects == 0 ? "Effects" : LookName(m.Effects), w * 0.14f)}##fx")) { pickFor = m; pickName = name; pickEffects = true; pickVictory = false; search = ""; openAnim = true; }
+        if (Options.SmallBtn($"{Fit(m.Effects == 0 ? "Effects" : LookName(m.Effects), w * 0.14f)}##fx")) { pickFor = m; pickName = name; pickEffects = true; pickVictory = pickMain = false; search = ""; openAnim = true; }
         if (ImGui.IsItemHovered()) ImGui.SetTooltip("The VFX and sounds: its own, or another action's");
         ImGui.SameLine(w * 0.86f);
         var seen = CombatStage.Seen(m.Effects != 0 ? m.Effects : m.Action != 0 ? m.Action : job?.Id ?? 0);
@@ -522,7 +534,7 @@ public sealed class BattleSetupWindow : Window
         var x = ImGui.GetCursorPosX();
         ImGui.TextColored(White, "Victory pose");
         ImGui.SameLine(w * 0.51f);
-        if (Options.SmallBtn($"{Fit(WinPoses.NameOf(m.Action), w * 0.24f)}##victory")) { pickFor = m; pickName = "Victory pose"; pickEffects = false; pickVictory = true; search = ""; poseNote = ""; openAnim = true; }
+        if (Options.SmallBtn($"{Fit(WinPoses.NameOf(m.Action), w * 0.24f)}##victory")) { pickFor = m; pickName = "Victory pose"; pickEffects = pickMain = false; pickVictory = true; search = ""; poseNote = ""; openAnim = true; }
         ImGui.SameLine(w * 0.78f);
         if (Options.SmallBtn("Try it##victory")) poseNote = CombatStage.Try(m.Action) ? "" : m.Action >= WinPoses.Class && !WinPoses.Penumbra ? "Another class's movements need Penumbra." : "Can't play it right now.";
         ImGui.SetCursorPosX(x);
@@ -558,7 +570,31 @@ public sealed class BattleSetupWindow : Window
     private string pickName = "";
     private bool pickEffects, pickEmotes, pickVictory;
 
-    private void AnimPicker(ref bool save)
+    /// <summary>Everything about you that can be given another look: your plain attack, your class's actions and your Overdrive.</summary>
+    public static List<(string Name, JobMove? Job, MoveSetup Set, Move Move)> Looks()
+    {
+        if (Plugin.Ot.LocalPlayer == null) return [];
+        var sheet = MySheet();
+        var (hit, own) = (Setup(sheet, "Attack"), Setup(sheet, "Overdrive"));
+        return
+        [
+            ("Attack", null, hit, Move.Attack with { Action = hit.Action }),
+            .. JobMoves.Mine().Select(j => (j.Name, (JobMove?)j, Set: Setup(sheet, j))).Select(x => (x.Name, x.Item2, x.Set, Move.From(x.Item2!, x.Set))),
+            ("Overdrive", null, own, new Move(own.Called.Trim() is { Length: > 0 } n ? n : "Overdrive", MoveKind.Overdrive) { Action = own.Action }),
+        ];
+    }
+
+    internal static string LookOf(uint id, string none) => id == 0 ? none : LookName(id);
+
+    private bool pickMain;          // it was asked for from the main window, so that's where it opens
+
+    internal void Pick(MoveSetup m, string name, bool effects) => (pickFor, pickName, pickEffects, pickVictory, search, openAnim, pickMain) = (m, name, effects, false, "", true, true);
+
+    internal void Picker(ref bool save) { if (pickMain) Choose(ref save); }
+
+    private void AnimPicker(ref bool save) { if (!pickMain) Choose(ref save); }
+
+    private void Choose(ref bool save)
     {
         if (openAnim) { ImGui.OpenPopup("##animpick"); openAnim = false; pickEmotes = !pickEffects && pickFor?.Action is >= Move.Emote and < WinPoses.Class; }
         ImGui.SetNextWindowSize(new Vector2(320, 380) * S);

@@ -57,6 +57,9 @@ public sealed class CombatConfig
     public bool WithParty { get; set; } = true;   // against NPCs, your party's asked along
     public bool TheirsAuto { get; set; } = true;  // the other side picks its own moves
     public bool FullOverdrive { get; set; }       // for testing: you start with it full, except against other players
+    public bool Random { get; set; }              // battles find you as you travel
+    public int RandomOften { get; set; } = 1;     // Wander.Often
+    public bool HideFoes { get; set; }            // enemies out in the world aren't drawn, on this screen only
     public bool HideName { get; set; }            // for recording: your names are drawn as something else, on your screen only
     public string HideNameAs { get; set; } = "Hero";
     public Dictionary<string, float> Lunges { get; set; } = [];   // how far each of your animations carries you forward by itself
@@ -114,6 +117,10 @@ public sealed record Move(string Name, MoveKind Kind)
     public string Text { get; init; } = "";
 
     public bool Spell => Kind is MoveKind.White or MoveKind.Black;
+    /// <summary>What a medicine gives, in a word or two.</summary>
+    public string Gives => Cures is [var c] ? $"Cures {c}" : Hp >= BattleItems.All ? Mp > 0 ? "All HP and MP" : "All HP" : string.Join(", ", new[] { Hp > 0 ? $"{Hp} HP" : "", Mp > 0 ? $"{Mp} MP" : "", Wakes > 0 ? "Revives" : "" }.Where(x => x != ""));
+    /// <summary>Which of the lasting ailments it takes away: Esuna all of them, each medicine its own.</summary>
+    public Ail[] Cures => Kind == MoveKind.Item ? Base switch { BattleItems.CuresPoison => [Ail.Poison], BattleItems.CuresDarkness => [Ail.Darkness], BattleItems.CuresSilence => [Ail.Silence], _ => [] } : Fx?.Has("esu") == true ? Vitals.Lasting : [];
     /// <summary>How long until your next turn, FFX's ranks: item/Defend 2, attack 3, the big ones more.</summary>
     public int Rank => Kind switch { MoveKind.Defend or MoveKind.Item => 2, MoveKind.Overdrive => Friendly ? 3 : 5, _ => Weight switch { 0 => 2, 2 => 4, _ => 3 } };
     public int Power => (int)((Kind == MoveKind.Overdrive ? 120 : Weight switch { 0 => 42, 2 => 84, _ => 60 }) * (Area ? 0.65f : 1));
@@ -142,7 +149,7 @@ public sealed record Move(string Name, MoveKind Kind)
                 return od + does + soon;
                 static string Up(string s) => s == "" ? s : char.ToUpperInvariant(s[0]) + s[1..];
             }
-            if (Area)
+            if (Area && Kind != MoveKind.Item)
             {
                 var all = Evades ? "All allies dodge far better until their next turns." : Shields ? "Protect and Shell on all allies." : Boosts ? "Cheer on all allies."
                     : Heals ? $"Restores {(Kind == MoveKind.Overdrive ? "a lot of" : Weight == 2 ? "some" : "a little")} HP to all allies."
@@ -160,6 +167,9 @@ public sealed record Move(string Name, MoveKind Kind)
                 MoveKind.Overdrive when Heals => $"Overdrive. Restores a great deal of HP to {(SelfOnly ? "you" : "an ally")}.",
                 MoveKind.Overdrive => "Overdrive. Very heavy damage to an enemy. It can't be dodged." + soon,
                 MoveKind.Item when Hurts > 0 => $"{Hurts} damage to an enemy." + soon,
+                MoveKind.Item when Cures is [var c] => $"Cures {c}." + soon,
+                MoveKind.Item when Hp >= BattleItems.All => $"Fully restores {(Mp > 0 ? "HP and MP" : "HP")}{(Area ? " to all allies" : "")}." + soon,
+                MoveKind.Item when Area => $"Restores {Hp} HP to all allies." + soon,
                 MoveKind.Item when Wakes > 0 => $"Revives an ally with {Wakes}% of their HP." + soon,
                 MoveKind.Item => $"Restores {(Hp > 0 ? Hp + " HP" : "")}{(Hp > 0 && Mp > 0 ? " and " : "")}{(Mp > 0 ? Mp + " MP" : "")}." + soon,
                 _ when Evades => $"Makes {(SelfOnly ? "you" : "an ally")} much harder to hit until {(SelfOnly ? "your" : "their")} next turn. Spells still land." + soon,
@@ -330,7 +340,7 @@ public sealed record Blow(int Number, Fighter By, Fighter To, Move Move, Outcome
     {
         Outcome.Miss => "Miss",
         Outcome.Defend => Move.Kind == MoveKind.Defend ? "Defending" : Move.Evades ? "Reflex" : Move.Fx is { } fx ? fx.Has("grd") || fx.Has("sen") ? "Guarding" : Arts.Say(fx) is { Length: > 0 } s ? char.ToUpperInvariant(s[0]) + s[1..] : "Done" : Move.Boosts ? "Cheer" : "Protect, Shell",
-        Outcome.Heal => Move.Wakes > 0 ? "Revived" : Amount > 0 && Gain > 0 ? $"{Amount} HP, {Gain} MP" : Gain > 0 ? $"{Gain} MP back" : $"Healed {Amount}",
+        Outcome.Heal => Move.Wakes > 0 ? "Revived" : Move is { Kind: MoveKind.Item, Cures: [var c] } ? $"{c} cured" : Amount > 0 && Gain > 0 ? $"{Amount} HP, {Gain} MP" : Gain > 0 ? $"{Gain} MP back" : $"Healed {Amount}",
         Outcome.Graze => $"Grazed, {Amount}",
         Outcome.Critical => $"Critical, {Amount}",
         _ => $"Hit, {Amount}",
@@ -340,7 +350,7 @@ public sealed record Blow(int Number, Fighter By, Fighter To, Move Move, Outcome
 public sealed class Fight(Func<int, int>? roll = null)
 {
     /// <summary>Goes up whenever a change here would make the same battle come out differently. Only the same ones can play together.</summary>
-    public const int Rules = 7;
+    public const int Rules = 8;
 
     /// <summary>How many players a side has on the field at once, as in FFX. The others wait and are switched in.</summary>
     public const int Front = 3;
@@ -491,6 +501,7 @@ public sealed class Fight(Func<int, int>? roll = null)
         var by = Now ?? throw new InvalidOperationException("nobody's turn");
         by.Mp = Math.Max(0, by.Mp - m.Cost);        // once, however many it's for
         if (m.Kind == MoveKind.Overdrive) by.Overdrive = 0;
+        if (m.Kind == MoveKind.Item) by.Bag[m.Name] = Math.Max(0, by.Bag.GetValueOrDefault(m.Name) - 1);
         Ticks.Clear();
         to = Shielded(m, to);
         var others = m.Area ? Targets(by, m).Where(f => f != to).ToList() : [];
@@ -503,7 +514,6 @@ public sealed class Fight(Func<int, int>? roll = null)
         var n = Log.Count + 1;
         if (m.Kind == MoveKind.Item)
         {
-            by.Bag[m.Name] = Math.Max(0, by.Bag.GetValueOrDefault(m.Name) - 1);
             if (m.Hurts > 0) return new Blow(n, by, to, m, Outcome.Hit, m.Hurts, 0, 0, m.Hurts - to.Hp >= to.MaxHp / 4, m.Hurts >= to.Hp, post);
             var back = m.Wakes > 0 ? Math.Max(1, to.MaxHp * m.Wakes / 100) : Math.Min(m.Hp, to.MaxHp - to.Hp);
             return new Blow(n, by, to, m, Outcome.Heal, back, 0, 0, false, false, post, Math.Min(m.Mp, to.MaxMp - to.Mp));
@@ -623,6 +633,7 @@ public sealed class Fight(Func<int, int>? roll = null)
                 if (!b.To.Up) b.To.Clock = Math.Max(b.To.Clock, b.By.Clock + b.To.Tick * 3);
                 b.To.Hp = Math.Min(b.To.MaxHp, b.To.Hp + b.Amount); b.To.Mp = Math.Min(b.To.MaxMp, b.To.Mp + b.Gain);
                 if (fx != null) Leaves(b, fx);
+                if (b.Move.Kind == MoveKind.Item) foreach (var a in b.Move.Cures) b.To.On.Remove(a);
                 break;
             case Outcome.Miss: break;
             default:

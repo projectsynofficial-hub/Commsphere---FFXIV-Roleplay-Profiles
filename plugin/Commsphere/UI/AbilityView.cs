@@ -41,6 +41,7 @@ public sealed partial class MainWindow
             var pitch = 48 * S;
             var room = card.Characteristics.Abilities.Count(x => !set || x.Kind == 4) < MaxCharAbilities;
             var top = o.Y + 8 * S;
+            var craft = worn && set;      // your own, set by your class: how they look is yours to change
             // what they do in a fight, then what they do with a ball
             foreach (var ball in new[] { false, true })
             {
@@ -62,7 +63,7 @@ public sealed partial class MainWindow
                     if (hov) abilityHelp = a.Text.Trim() != "" ? a.Text.Trim() : AbilityKinds[Math.Clamp(a.Kind, 0, AbilityKinds.Length - 1)];
                     StatBar(p, size, a.Name.Trim(), a.Cost.Trim(), hov && mine, Math.Clamp(a.Kind, 0, AbilityKinds.Length - 1));
                     if (click && mine && idx >= 0) QuickCharAbility(p, p + size, card, idx, worn);
-                    else if (click && worn && HealPicks(a) is var heals) OpenQuick(p, p + size, a.Name.Trim(), null, null, [.. heals, new(heals.Count > 0 ? "Say it in chat" : $"Use {a.Name.Trim()}", () => RollCommand.UseAbility(a), Right: a.Rolls != "" ? $"rolls {a.Rolls}" : "")]);
+                    else if (click && worn && HealPicks(a) is var heals) OpenQuick(p, p + size, a.Name.Trim(), null, null, [.. heals, .. SynthPick(a), new(heals.Count > 0 ? "Say it in chat" : $"Use {a.Name.Trim()}", () => RollCommand.UseAbility(a), Right: a.Rolls != "" ? $"rolls {a.Rolls}" : "")]);
                 }
                 if (add)
                 {
@@ -71,13 +72,24 @@ public sealed partial class MainWindow
                     StatBar(p, size, ball ? "Add a blitzball technique" : "Add an ability", "+", hov, -1, 0.45f);
                     if (click) { if (ball) AddOf(p, p + size, card, 4); else QuickAddAbility(p, p + size, card); }
                 }
-                top += (part.Count + (add ? 1 : 0) + 1) / 2 * pitch + 8 * S;
+                var extra = add ? 1 : 0;
+                if (!ball && craft)
+                {
+                    var p = At(part.Count + extra++);
+                    var (click, hov) = Hit("##cabsynth", p, size);
+                    if (hov) abilityHelp = "Change the name, category, animation, VFX and hits of your abilities.";
+                    StatBar(p, size, "Ability Synthesis", "\u203A", hov, -1, 0.45f);
+                    if (click) OpenSynthesis();
+                }
+                top += (part.Count + extra + 1) / 2 * pitch + 8 * S;
             }
             ImGui.SetCursorScreenPos(new Vector2(o.X, top + 6 * S));
             ImGui.Dummy(new Vector2(1, 1));
         }
         ImGui.EndChild();
     }
+
+    private List<QuickPick> SynthPick(CharAbility a) => a.Action == 0 && a.Kind != 5 ? [] : [new("Ability Synthesis", () => OpenSynthesis(a.Action, a.Action == 0), Right: "name and looks")];
 
     /// <summary>The game's order, with the Overdrive before anything FFX hasn't got.</summary>
     private static int Order(int kind) => kind switch { 5 => 4, 4 => 5, _ => Math.Clamp(kind, 0, 3) };

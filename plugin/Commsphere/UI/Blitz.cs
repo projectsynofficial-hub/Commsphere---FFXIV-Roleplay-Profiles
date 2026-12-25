@@ -163,7 +163,10 @@ public static class Blitz
     public static void Text(Vector2 pos, string s, Vector4 col, bool shadow = true)
     {
         s = Disguise.Of(s);
-        if (shadow)
+        // the font keeps more room above its letters than below, so centred on its height they'd sit a little low
+        pos.Y -= MathF.Round(ImGui.GetFontSize() * 0.06f);
+        // dark words are for bright plates, where a dark shadow only smears them
+        if (shadow && col.X + col.Y + col.Z > 0.9f)
             DL.AddText(pos + new Vector2(1.5f, 1.7f) * S, U(Shadow), s);
         DL.AddText(pos, U(col), s);
     }

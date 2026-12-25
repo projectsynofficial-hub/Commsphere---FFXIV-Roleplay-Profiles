@@ -16,6 +16,7 @@ public sealed class Vital
     public Dictionary<string, DateTime> Ails { get; set; } = [];    // what's still on you, and when it wears off
     public DateTime Bitten { get; set; }                            // when poison last took something
     public Dictionary<string, int> Used { get; set; } = [];         // the game's medicines: how many of those you carry have been used in battles
+    public Dictionary<string, int> Found { get; set; } = [];        // left behind by enemies in random battles
     public Dictionary<string, int> Given { get; set; } = [];        // for testing: ones you don't really carry
 }
 
@@ -104,18 +105,18 @@ public static class Vitals
     // ---------- healing between battles ----------
 
     /// <summary>What FFX lets you use from its menu: what gives HP back, and Esuna. Not the ones for in the thick of it.</summary>
-    public static bool Outside(Move m) => m.Kind == MoveKind.Item ? m.Hurts == 0 && m.Wakes == 0 && (m.Hp > 0 || m.Mp > 0)
-        : m.Kind != MoveKind.Overdrive && m.Wakes == 0 && (m.Heals || m.Fx?.Has("esu") == true) && m.Fx?.Has("kos") != true;
+    public static bool Outside(Move m) => m.Kind == MoveKind.Item ? m.Hurts == 0 && m.Wakes == 0 && (m.Hp > 0 || m.Mp > 0 || m.Cures.Length > 0)
+        : m.Kind != MoveKind.Overdrive && m.Wakes == 0 && (m.Heals || m.Cures.Length > 0) && m.Fx?.Has("kos") != true;
 
     /// <summary>What it gives, rolled: as much as it would in a battle.</summary>
-    public static (int Hp, int Mp, bool Cure) Gives(Move m, Fighter by, Func<int, int>? roll = null)
+    public static (int Hp, int Mp, Ail[] Cure) Gives(Move m, Fighter by, Func<int, int>? roll = null)
     {
-        if (m.Kind == MoveKind.Item) return (m.Hp, m.Mp, false);
+        if (m.Kind == MoveKind.Item) return (m.Hp, m.Mp, m.Cures);
         var r = roll?.Invoke(21) ?? Random.Shared.Next(1, 22);
         var hp = m.Heals ? m.Power * (1 + 0.1 * (by.Stats.Magic - 5)) * (0.89 + r * 0.01) * Arts.Build(by.Job).Hit : 0;
         // what would have come back over the next few turns comes now
         if (m.Heals && m.Fx?.Has("rgn") == true) hp += by.MaxHp / 12 * 3;
-        return ((int)Math.Round(hp), 0, m.Fx?.Has("esu") == true);
+        return ((int)Math.Round(hp), 0, m.Cures);
     }
 
     /// <summary>Why nothing can be used right now, or "".</summary>
@@ -131,10 +132,10 @@ public static class Vitals
 
     private static bool Ailing(Vital v, Ail a) => v.Ails.TryGetValue(a.ToString(), out var until) && until > DateTime.UtcNow;
 
-    public static bool Needs(Vital v, int hp, int mp, bool cure) => hp > 0 && v.Hp < 1000 || mp > 0 && v.Mp < 1000 || cure && v.Ails.Count > 0;
+    public static bool Needs(Vital v, int hp, int mp, Ail[] cure) => hp > 0 && v.Hp < 1000 || mp > 0 && v.Mp < 1000 || cure.Any(a => v.Ails.ContainsKey(a.ToString()));
 
     /// <summary>Gives it to somebody. What it did, in words.</summary>
-    public static string Give(Vital v, Fighter who, int hp, int mp, bool cure)
+    public static string Give(Vital v, Fighter who, int hp, int mp, Ail[] cure)
     {
         int h0 = Of(v.Hp, who.MaxHp), m0 = Of(v.Mp, who.MaxMp), h = Math.Min(who.MaxHp, h0 + hp), m = Math.Min(who.MaxMp, m0 + mp);
         if (h > h0) v.Hp = Part(h, who.MaxHp);
@@ -142,7 +143,8 @@ public static class Vitals
         var said = new List<string>();
         if (h > h0) said.Add($"{h - h0} HP");
         if (m > m0) said.Add($"{m - m0} MP");
-        if (cure && v.Ails.Count > 0) { said.Add(string.Join(" and ", v.Ails.Keys) + " cured"); v.Ails.Clear(); }
+        var gone = cure.Select(a => a.ToString()).Where(v.Ails.Remove).ToList();
+        if (gone.Count > 0) said.Add(string.Join(" and ", gone) + " cured");
         return said.Count == 0 ? "" : string.Join(", ", said);
     }
 
@@ -166,8 +168,8 @@ public static class Vitals
     public static void Use(Move m, bool me, List<(string Name, string World)> others, bool quiet = false, bool free = false)
     {
         if (!Outside(m)) return;
-        if (WhyNot(m) is { Length: > 0 } why) { if (!quiet || (Needs(Mine, m.Hp + (m.Heals ? 1 : 0), m.Mp, true) && me) || others.Count > 0) Say(why, quiet); return; }
-        if (m.Kind == MoveKind.Item && !free && !BattleItems.All().Any(s => s.Move.Name == m.Name && s.Count > 0)) { Say($"You've no {m.Name} left.", quiet); return; }
+        if (WhyNot(m) is { Length: > 0 } why) { if (!quiet || (Needs(Mine, m.Hp + (m.Heals && m.Kind != MoveKind.Item ? 1 : 0), m.Mp, m.Cures) && me) || others.Count > 0) Say(why, quiet); return; }
+        if (m.Kind == MoveKind.Item && !free && !BattleItems.Have().Any(s => s.Move.Name == m.Name && s.Count > 0)) { Say($"You've no {m.Name} left.", quiet); return; }
         var (hp, mp, cure) = Gives(m, Self);
         var paid = false;
         void Once()
@@ -187,7 +189,7 @@ public static class Vitals
         if (others.Count == 0 || paying || Plugin.Session.Current is not { } c) return;
         paying = true;
         var to = others.Select(o => (object)new { name = o.Name, world = o.World }).ToList();
-        var ask = Plugin.Api.BattleAid(c.Id, to, m.Name, hp, mp, cure);
+        var ask = Plugin.Api.BattleAid(c.Id, to, m.Name, Math.Min(Full, hp), Math.Min(100, mp), cure.Length > 0);
         Task.Run(async () =>
         {
             List<DuelPerson> took = [];
@@ -218,11 +220,14 @@ public static class Vitals
         Plugin.Chat.Print(Disguise.Of("[Commsphere] " + what));
     }
 
+    /// <summary>As much as is ever sent, which means all of it: nothing but an X-Potion or an Elixir gives that much.</summary>
+    private const int Full = 400;
+
     /// <summary>Somebody healed you.</summary>
     public static void Got(List<DuelAid> aid)
     {
         foreach (var a in aid)
-            if (Give(Mine, Self, Math.Clamp(a.Hp, 0, 400), Math.Clamp(a.Mp, 0, 100), a.Cure) is { Length: > 0 } did)
+            if (Give(Mine, Self, a.Hp >= Full ? BattleItems.All : Math.Max(0, a.Hp), Math.Clamp(a.Mp, 0, 100), a.Cure ? BattleItems.CuresOf(a.Label) : []) is { Length: > 0 } did)
                 Plugin.Chat.Print(Disguise.Of($"[Commsphere] {a.From} used {a.Label} on you: {did}. You're at {State()}."));
         if (aid.Count > 0) Plugin.Config.Save();
     }

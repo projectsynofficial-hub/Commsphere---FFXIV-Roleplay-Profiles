@@ -78,16 +78,16 @@ public sealed partial class MainWindow
 
         var giving = giveTo is { } gt ? $"Pick something to give {Short(gt.Name)}." : null;
         var ws = Page == Page.Workshop;
-        var y = HelpStrip(x0, x1, top - 6 * S, giving != null && itemsHelp == "" ? giving : itemsHelp == "" ? (ws ? "Make items, documents and quests." : "Your bag.") : itemsHelp, "");
+        var y = HelpStrip(x0, x1, top - 6 * S, giving != null && itemsHelp == "" ? giving : itemsHelp == "" ? (ws ? wsTab == 1 ? "Change the look and name of your class's abilities." : "Make items, documents and quests." : "Your bag.") : itemsHelp, "");
         itemsHelp = "";
-        if (!ws) y = ItemTabBar(x0, x1, y);
+        y = ws ? WorkshopTabs(x0, x1, y) : ItemTabBar(x0, x1, y);
         var bottom = ItemsBottom(pMax);
         switch (itemsTab)
         {
             case 0: BagTab(x0, x1, y, bottom, max); break;
             case 1: GiftsTab(x0, x1, y, bottom, max); break;
             case 2: StashesTab(x0, x1, y, bottom, max); break;
-            default: WorkshopTab(x0, x1, y, bottom, max); break;
+            default: if (wsTab == 1) SynthesisTab(x0, x1, y, bottom, max); else WorkshopTab(x0, x1, y, bottom, max); break;
         }
         GivePopup();
         NotePopup();
@@ -1007,6 +1007,7 @@ public sealed partial class MainWindow
     private void EditCreation(WsItem it)
     {
         itemsTab = 3;
+        wsTab = 0;
         Page = Page.Workshop;
         bagOpen = null;
         wsEdit = it.Clone();
