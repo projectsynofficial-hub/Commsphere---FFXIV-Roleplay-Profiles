@@ -173,6 +173,12 @@ public sealed partial class MainWindow
             using (Use(Menu)) Text(new Vector2(x0 + 10 * S, y + 10 * S), Workshop.Note != "" ? Workshop.Note : "Opening your bag...", Soft);
             return;
         }
+        if (use is { Where: "bag" })
+        {
+            itemsHelp = UsePage(x0, x1, y, bottom);
+            Hints(new Vector2(x0, 0), max, ("X", "Back", CloseUse));
+            return;
+        }
         var open = bagOpen is { } id ? bag.Results.FirstOrDefault(e => e.Id == id) : null;
         if (bagOpen != null && open == null) bagOpen = null;
         if (open != null)
@@ -181,7 +187,7 @@ public sealed partial class MainWindow
             return;
         }
 
-        var list = bag.Results;
+        var list = BattleItems.Shelf().Concat(bag.Results).ToList();         // potions and the like first, as in FFX
         var listBottom = bottom - 34 * S;
         Panel(new Vector2(x0, y), new Vector2(x1, listBottom));
         var rh = 42 * S;
@@ -213,6 +219,11 @@ public sealed partial class MainWindow
                     itemsHelp = HelpFor(e.Item);
                     if (e.Note != "") itemsHelp += $"  ({e.Note})";
                 }
+                if (e.Id < 0)
+                {
+                    if (giveTo == null && (clicked || hov && ImGui.IsMouseClicked(ImGuiMouseButton.Right))) OpenMedicine(e, "bag");
+                    continue;
+                }
                 if (clicked && giveTo != null) StartGive(e);
                 else if (clicked) { bagOpen = e.Id; Sfx.Request(Sfx.Kind.Open); }
                 var ee = e;
@@ -229,7 +240,7 @@ public sealed partial class MainWindow
         DL.AddRect(new Vector2(x0, fy), new Vector2(x1, fy + 28 * S), U(BarEdge with { W = 0.6f }), 0, ImDrawFlags.None, 1.2f * S);
         using (Use(Small))
         {
-            Text(new Vector2(x0 + 10 * S, fy + 6 * S), $"Bag  {list.Count} / {bag.Size}", Aqua);
+            Text(new Vector2(x0 + 10 * S, fy + 6 * S), $"Bag  {bag.Results.Count} / {bag.Size}", Aqua);
             var waiting = Workshop.Gifts.Count(g => g.Incoming && g.Status == "open");
             var t = waiting > 0 ? $"{waiting} gift{(waiting == 1 ? "" : "s")} waiting in Gifts" : "";
             Text(new Vector2(x1 - 10 * S - Measure(t).X, fy + 6 * S), t, waiting > 0 ? Gold : Soft);
@@ -256,30 +267,29 @@ public sealed partial class MainWindow
         return d.Length > 140 ? d[..137] + "..." : d;
     }
 
-    /// <summary>One line of the item list: icon, name in its quality colour, count on the right.</summary>
-    private static void ItemRow(Vector2 a, Vector2 b, WsItem it, int count, bool hov, bool shown = false, bool equipped = false)
+    /// <summary>
+    /// One line of the item list, as FFX has it: a pale blue bar that fades away at both ends with a light edge above and a dark one
+    /// below, the icon and name on it, and how many in a black disc at the end.
+    /// </summary>
+    private static void ItemRow(Vector2 a, Vector2 b, WsItem it, int count, bool hov, bool shown = false, bool equipped = false, bool dim = false)
     {
         var h = b.Y - a.Y;
-        if (hov)
-        {
-            GlowBar(a, b);
-            Cursor(new Vector2(a.X - 2 * S, a.Y + h / 2));
-        }
-        var isz = h - 8 * S;
-        var ip = new Vector2(a.X + 34 * S, a.Y + 4 * S);
-        DL.AddRectFilled(ip - new Vector2(1 * S), ip + new Vector2(isz + 1 * S), U(0.6f, 0.85f, 1f, 0.5f));
+        var isz = h - 10 * S;
+        var ip = new Vector2(a.X + 46 * S, a.Y + 5 * S);
+        var r = h * 0.46f;
+        var bc = new Vector2(b.X - r - 12 * S, a.Y + h / 2);
+        FadeBar(a with { Y = a.Y + 2 * S }, b with { Y = b.Y - 3 * S }, hov ? new Vector4(0.42f, 0.66f, 1f, 0.62f) : new Vector4(0.28f, 0.48f, 0.90f, 0.46f));
+        FadeBar(a with { Y = a.Y + 2 * S }, new Vector2(b.X, a.Y + 3.4f * S), new Vector4(0.85f, 0.94f, 1f, 0.85f));
+        FadeBar(a with { Y = b.Y - 3 * S }, new Vector2(b.X, b.Y - 1 * S), new Vector4(0.01f, 0.03f, 0.12f, 0.9f));
         if (it.Icon > 0) GameIcon(it.Icon, ip, isz);
         else DL.AddRectFilled(ip, ip + new Vector2(isz), U(0.05f, 0.2f, 0.4f, 1));
         using (Use(Menu))
         {
-            var cs = count > 1 ? count.ToString() : "";
-            float cw = 0;
-            using (Use(Num)) { if (cs != "") { cw = Measure(cs).X; Text(new Vector2(b.X - 10 * S - cw, a.Y + (h - Measure(cs).Y) / 2), cs, White); } }
-            var nx = ip.X + isz + 12 * S;
-            var name = Fit(it.Name, b.X - 20 * S - cw - nx);
-            Text(new Vector2(nx, a.Y + (h - Measure(name).Y) / 2), name, Workshop.QualityColour(it.Quality));
+            var nx = ip.X + isz + 14 * S;
+            var name = Fit(it.Name, bc.X - r - 10 * S - nx);
+            Text(new Vector2(nx, a.Y + (h - Measure(name).Y) / 2), name, dim ? Soft with { W = 0.6f } : Workshop.QualityColour(it.Quality));
+            if (count > 0) CountBall(bc, r, count.ToString());
             if (it.IsQuest) Diamond(new Vector2(ip.X + isz - 2 * S, ip.Y + 4 * S), 4, Gold);
-            // shown to others: a small teal eye-dot in the icon's corner
             // equipped: a small gold E in the icon's top corner, like the game's equipped mark
             if (equipped)
                 using (Use(Small))
@@ -289,8 +299,10 @@ public sealed partial class MainWindow
                     DL.AddRect(ep, ep + new Vector2(14 * S), U(Gold), 3 * S, ImDrawFlags.None, 1f * S);
                     Text(ep + new Vector2(7 * S - Measure("E").X / 2, 7 * S - Measure("E").Y / 2), "E", Gold, false);
                 }
+            // shown to others: a small teal dot in the icon's corner
             if (shown) { DL.AddCircleFilled(new Vector2(ip.X + isz - 3 * S, ip.Y + isz - 3 * S), 5 * S, U(0.02f, 0.1f, 0.12f, 1f), 12); DL.AddCircleFilled(new Vector2(ip.X + isz - 3 * S, ip.Y + isz - 3 * S), 3.5f * S, U(Teal), 12); }
         }
+        if (hov) Cursor(new Vector2(a.X + 6 * S, a.Y + h / 2));
     }
 
     private List<MenuItem> BagMenu(BagEntry e)
@@ -298,7 +310,7 @@ public sealed partial class MainWindow
         var it = e.Item;
         var list = new List<MenuItem>();
         if (it.UseLabel != "") list.Add(new MenuItem(it.UseLabel, () => UseEntry(e)));
-        AddHeal(list, e);
+        AddHeal(list, e, "bag");
         list.Add(new MenuItem("Inspect", () => { itemsTab = 0; bagOpen = e.Id; }));
         list.Add(new MenuItem("Give...", () => StartGive(e)));
         list.Add(new MenuItem("Put in a stash...", () => { putEntry = e; pendingPopup = "putpop"; Workshop.LookAround(true); }));

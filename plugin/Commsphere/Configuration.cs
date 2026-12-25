@@ -5,6 +5,7 @@ namespace Commsphere;
 [Serializable]
 public class Configuration : IPluginConfiguration
 {
+    public int SortItems { get; set; }      // your inventory: 0 by kind, 1 by name, 2 most first
     public int Version { get; set; } = 2;
 
     // Server

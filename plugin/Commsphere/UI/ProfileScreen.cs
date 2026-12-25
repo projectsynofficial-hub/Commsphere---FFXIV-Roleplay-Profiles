@@ -54,7 +54,9 @@ public sealed partial class MainWindow
         TabBar(x0, x1, top - 14 * S);
 
         var y = top - 14 * S + 34 * S + 10 * S;
-        HelpStrip(x0, x1, y, show == Show.Abilities && abilityHelp != "" ? abilityHelp : show == Show.Equipment && prof != null && MyChar(prof) ? "Change equipment." : ReadingStory ? "View character info: Story." : show == Show.About ? "View character info." : $"View character info: {CardPanel.ShowNames[(int)show]}.");
+        HelpStrip(x0, x1, y, pageHelp != "" && show is Show.Inventory or Show.Abilities && pageHelp != "" ? pageHelp : show == Show.Abilities && abilityHelp != "" ? abilityHelp : show == Show.Equipment && prof != null && MyChar(prof) ? "Change equipment." : ReadingStory ? "View character info: Story." : show == Show.About ? "View character info." : $"View character info: {CardPanel.ShowNames[(int)show]}.");
+
+        pageHelp = "";
 
         // states where there's nothing to show yet
         string? message = null;
@@ -85,10 +87,14 @@ public sealed partial class MainWindow
             PetScreen(x0, x1, y, tabsY - 14 * S, openPet, prof);
         var pageTop = y;
         var covered = StoryCovers(card);   // the story has slid up over everything, name bar included
-        if (openPet == null && !covered)
+        var mineToUse = use != null && openPet == null && MyChar(prof) && use.Where == (show == Show.Inventory ? "inventory" : show == Show.Abilities ? "abilities" : "");
+        if (use != null && !mineToUse) use = null;
+        // the item screen is only items, as in FFX
+        if (openPet == null && !covered && !mineToUse && show != Show.Inventory)
             y = NameBar(x0, x1, y, card, status, prof.Name, prof.World) + 10 * S;
 
         if (openPet != null) { }
+        else if (mineToUse) pageHelp = UsePage(x0, x1, y, tabsY - 14 * S);
         else if (show == Show.About)
         {
             if (!covered) AboutBody(x0, x1, y, tabsY - 14 * S, card, status, prof);
@@ -103,7 +109,7 @@ public sealed partial class MainWindow
         else if (show == Show.Equipment)
             EquipmentPage(x0, x1, y, tabsY - 14 * S, card, status, prof);
         else if (show == Show.Inventory)
-            InventoryPage(x0, x1, SectionBar(x0, x1, y, "Inventory"), tabsY - 14 * S, prof);
+            InventoryPage(x0, x1, y, tabsY - 14 * S, prof);
         else
         {
             y = SectionBar(x0, x1, y, CardPanel.ShowNames[(int)show]);
@@ -124,7 +130,9 @@ public sealed partial class MainWindow
         }
 
         ReportPopup(prof);
-        if (MyChar(prof))
+        if (mineToUse)
+            Hints(new Vector2(x0, 0), max, ("X", "Back", CloseUse));
+        else if (MyChar(prof))
             Hints(new Vector2(x0, 0), max,
                 ("E", ReadingStory ? "Edit story" : "Edit profile", () => EditMine(card, ReadingStory ? 1 : 0)),
                 ("M", card.Misc.Adult ? "Unmark 18+" : "Mark 18+", () => { var on = !card.Misc.Adult; EditCard(card, c => c.Misc.Adult = on); }),
@@ -332,7 +340,7 @@ public sealed partial class MainWindow
     /// Character, grey not online), the name, HP and MP, the level in the round badge, and Next (experience to the
     /// next level). The numbers are the real in-game ones when they're known, unless the profile sets its own.
     /// </summary>
-    private float NameBar(float x0, float x1, float y, Card? card, Status? status, string name, string world)
+    private float NameBar(float x0, float x1, float y, Card? card, Status? status, string name, string world, bool plain = false)
     {
         var h = 50 * S;
         var a = new Vector2(x0, y);
@@ -358,7 +366,8 @@ public sealed partial class MainWindow
         DL.AddCircleFilled(lc, 5.5f * S, U(lamp), 20);
         DL.AddCircleFilled(lc - new Vector2(1.8f * S), 1.8f * S, U(1, 1, 1, lit ? 0.7f : 0.25f), 10);
         if (adult && self && status?.Ic == 1) DL.AddCircle(lc, 9.5f * S, U(0.35f, 1f, 0.45f, 1f), 20, 1.6f * S);   // red already says 18+, so a green ring says IC
-        if (self)
+        if (plain) { }
+        else if (self)
         {
             var back = ImGui.GetCursorScreenPos();
             var (flip, over) = Hit("##lamp_ic", lc - new Vector2(13 * S), new Vector2(26 * S));
@@ -393,7 +402,7 @@ public sealed partial class MainWindow
             new Vector2(0.5f / 256f, 0.5f / 96f), new Vector2(1f - 0.5f / 256f, 1f - 0.5f / 96f), U(1, 1, 1, 1));
         // Next's dark band along the top, behind the badge to the end
         var band = h * 0.44f;
-        DL.AddRectFilledMultiColor(new Vector2(badgeX, y + 2 * S), new Vector2(x1 - 2 * S, y + band), U(0.03f, 0.06f, 0.18f, 0.95f), U(0.06f, 0.1f, 0.26f, 0.95f), U(0.06f, 0.1f, 0.26f, 0.95f), U(0.03f, 0.06f, 0.18f, 0.95f));
+        if (!plain) DL.AddRectFilledMultiColor(new Vector2(badgeX, y + 2 * S), new Vector2(x1 - 2 * S, y + band), U(0.03f, 0.06f, 0.18f, 0.95f), U(0.06f, 0.1f, 0.26f, 0.95f), U(0.06f, 0.1f, 0.26f, 0.95f), U(0.03f, 0.06f, 0.18f, 0.95f));
 
         var display = card?.DisplayName(name) ?? name;
         var nx = x0 + 38 * S;
@@ -424,7 +433,7 @@ public sealed partial class MainWindow
         }
 
         // Next: "Next" on the dark band, the number and XP below it, both right-aligned near the end
-        using (Use(Small))
+        if (!plain) using (Use(Small))
         {
             const string xp = "XP";
             var xw = Measure(xp).X;
@@ -447,7 +456,7 @@ public sealed partial class MainWindow
         DL.AddCircle(bc, r - 2 * S, U(1, 1, 1, 0.15f), 32, 1f);
         using (Use(Menu)) { var ls = Measure(lv); Text(bc - ls / 2, lv, White); }
         var (na, nb) = (new Vector2(clearX - 8 * S, y), new Vector2(x1, y + h));
-        if (card != null && QuickRow("##qbar", na, nb, Mine(card))) QuickNumbers(na, nb, card, name, world);
+        if (!plain && card != null && QuickRow("##qbar", na, nb, Mine(card))) QuickNumbers(na, nb, card, name, world);
         return y + h;
     }
 
@@ -1286,11 +1295,12 @@ public sealed partial class MainWindow
     }
 
     private int invTab;   // 0 items, 1 key items (documents and quests)
+    private string pageHelp = "";
 
     /// <summary>
-    /// What they carry openly, like the game's Items screen: Items and Key Items along the top, then the list
-    /// in two columns with counts at the right, and the pointed-at item's description in the box below.
-    /// Only the things they ticked "Show to others" on are here, unless they opened their whole bag.
+    /// What they carry, laid out as FFX's own Items screen: Use, Sort, Equipment and Key Items along the top, then the list in two
+    /// columns with the scroll bar down the middle, and whatever's pointed at described in the help line. On somebody else's it's only
+    /// what they ticked "Show to others" on, unless they opened their whole bag.
     /// </summary>
     private void InventoryPage(float x0, float x1, float y, float bottom, PublicProfile prof)
     {
@@ -1304,71 +1314,83 @@ public sealed partial class MainWindow
         var shown = all.Where(e => own || e.Shown).ToList();
         var items = shown.Where(e => e.Item.Kind == "item").ToList();
         var keys = shown.Where(e => e.Item.Kind != "item").ToList();
+        if (own) items.InsertRange(0, BattleItems.Shelf());         // potions and the like first
+        items = Cfg.SortItems switch { 1 => items.OrderBy(e => e.Item.Name, StringComparer.CurrentCultureIgnoreCase).ToList(), 2 => items.OrderByDescending(e => e.Count).ToList(), _ => items };
 
-        // Items / Key Items, as gold-on-blue command words
-        var tabH = 32 * S;
-        BlueBar(new Vector2(x0, y), new Vector2(x1, y + tabH));
+        var tabH = 38 * S;
+        FadeBar(new Vector2(x0, y), new Vector2(x1, y + tabH), new Vector4(0.02f, 0.04f, 0.10f, 0.88f));
+        FadeBar(new Vector2(x0, y), new Vector2(x1, y + 1.4f * S), new Vector4(0.8f, 0.9f, 1f, 0.7f));
         using (Use(Menu))
         {
-            var tx = x0 + 20 * S;
-            foreach (var (i, label, n) in new[] { (0, "Items", items.Count), (1, "Key Items", keys.Count) })
+            string[] tabs = own ? ["Use", "Sort", "Equipment", "Key Items"] : ["Items", "Equipment", "Key Items"];
+            var step = (x1 - x0) * 0.8f / tabs.Length;
+            for (var i = 0; i < tabs.Length; i++)
             {
-                var t = $"{label}  {n}";
+                var t = tabs[i];
+                var on = t is "Use" or "Items" ? invTab == 0 : t == "Key Items" && invTab == 1;
                 var ts = Measure(t);
-                var a = new Vector2(tx - 8 * S, y + 3 * S);
-                var (clicked, hov) = Hit($"##invtab{i}", a, new Vector2(ts.X + 16 * S, tabH - 6 * S));
-                if (invTab == i) DL.AddRectFilled(new Vector2(tx, y + tabH - 6 * S), new Vector2(tx + ts.X, y + tabH - 4 * S), U(Gold with { W = Pulse }));
-                if (hov) Cursor(new Vector2(tx - 22 * S, y + tabH / 2));
-                Text(new Vector2(tx, y + (tabH - ts.Y) / 2), t, invTab == i ? White : hov ? Gold : LightAqua);
-                if (clicked && invTab != i) { invTab = i; Sfx.Request(Sfx.Kind.Move); }
-                tx += ts.X + 60 * S;
+                var mid = x0 + (x1 - x0) * 0.1f + step * (i + 0.5f);
+                var a = new Vector2(mid - step * 0.42f, y + 2 * S);
+                var (clicked, hov) = Hit($"##invtab{i}", a, new Vector2(step * 0.84f, tabH - 4 * S));
+                Text(new Vector2(mid - ts.X / 2, y + (tabH - ts.Y) / 2), t, on ? White : hov ? Gold : LightAqua);
+                if (on) FadeBar(new Vector2(mid - ts.X / 2 - 14 * S, y + tabH - 5 * S), new Vector2(mid + ts.X / 2 + 14 * S, y + tabH - 3 * S), Gold with { W = Pulse });
+                if (hov) { Cursor(new Vector2(mid - ts.X / 2 - 44 * S, y + tabH / 2)); pageHelp = t switch { "Use" => "Use item.", "Sort" => "Change the order they're in.", "Equipment" => "View equipment.", "Key Items" => "View key items.", _ => "View items." }; }
+                if (i > 0) DL.AddLine(new Vector2(mid - step / 2 - 7 * S, y + 9 * S), new Vector2(mid - step / 2 + 7 * S, y + tabH - 9 * S), U(0.6f, 0.7f, 0.85f, 0.5f), 1.6f * S);
+                if (!clicked) continue;
+                Sfx.Request(Sfx.Kind.Move);
+                if (t == "Sort")
+                    OpenQuick(a, a + new Vector2(300 * S, tabH), "Sort", null, null, new[] { "By kind", "By name", "Most first" }.Select((n, k) => new QuickPick(n, () => { Cfg.SortItems = k; Cfg.Save(); }, On: Cfg.SortItems == k)).ToList());
+                else if (t == "Equipment") show = Show.Equipment;
+                else invTab = t == "Key Items" ? 1 : 0;
             }
-            var note = own ? $"{shown.Count} / {Workshop.Bag!.Size}" : theirs!.Open ? "Their whole bag" : "Only what they show";
-            using (Use(Small))
-                Text(new Vector2(x1 - 14 * S - Measure(note).X, y + (tabH - Measure(note).Y) / 2), note, Soft);
         }
-        y += tabH + 12 * S;
+        y += tabH + 14 * S;
 
         var list = invTab == 0 ? items : keys;
-        var boxH = 96 * S;
-        var listBottom = bottom - boxH - 10 * S;
-        BagEntry? hovered = null;
         if (list.Count == 0)
-            using (Use(Menu))
-                Text(new Vector2(x0 + 12 * S, y + 6 * S), invTab == 0 ? "Nothing on show." : "No key items on show.", Soft);
-        else
         {
-            ImGui.SetCursorScreenPos(new Vector2(x0 - 6 * S, y));
-            Options.PushFieldStyle();
-            if (ImGui.BeginChild("##theirinv", new Vector2(x1 - x0 + 12 * S, MathF.Max(60 * S, listBottom - y))))
-            {
-                ImGui.SetWindowFontScale(Blitz.Fs);
-                var o = ImGui.GetCursorScreenPos();
-                var cw = (x1 - x0 - 30 * S) / 2;
-                var rh = 40 * S;
-                for (var i = 0; i < list.Count; i++)
-                {
-                    var e = list[i];
-                    var a = new Vector2(o.X + 6 * S + (i % 2) * (cw + 18 * S), o.Y + (i / 2) * rh);
-                    var b = a + new Vector2(cw, rh - 4 * S);
-                    var (clicked, hov) = Hit($"##inv{e.Id}", a, b - a);
-                    ItemRow(a, b, e.Item, e.Count, hov, own && e.Shown, e.Slot != "");
-                    if (hov) hovered = e;
-                    if (own)
-                    {
-                        if (clicked) Plugin.Menu.Open(e.Item.Name, MyItemMenu(e), ImGui.GetMousePos());
-                        else RightClickMenu(a, b, e.Item.Name, () => MyItemMenu(e));
-                    }
-                    else if (clicked) { OpenTheirBag(prof.Name, prof.World, Page); theirOpen = e.Id; Sfx.Request(Sfx.Kind.Open); }
-                }
-                ImGui.SetCursorScreenPos(new Vector2(o.X, o.Y + (list.Count + 1) / 2 * rh));
-                ImGui.Dummy(new Vector2(1, 1));
-            }
-            ImGui.EndChild();
-            Options.PopFieldStyle();
+            using (Use(Menu)) Text(new Vector2(x0 + 12 * S, y + 6 * S), own ? invTab == 0 ? "You have no items." : "You have no key items." : invTab == 0 ? "No items on show." : "No key items on show.", Soft);
+            return;
         }
-        DetailBox(x0, x1, listBottom + 10 * S, bottom, hovered,
-            own ? (shown.Count == 0 ? "Your bag is empty." : "") : shown.Count == 0 ? $"{prof.Card?.DisplayName(prof.Name) ?? prof.Name} isn't showing anything they carry." : "");
+        ImGui.SetCursorScreenPos(new Vector2(x0 - 6 * S, y));
+        float at = 0, most = 0;
+        var mid2 = (x0 + x1) / 2;
+        if (ImGui.BeginChild("##theirinv", new Vector2(x1 - x0 + 12 * S, MathF.Max(60 * S, bottom - y)), false, ImGuiWindowFlags.NoScrollbar))
+        {
+            ImGui.SetWindowFontScale(Blitz.Fs);
+            var o = ImGui.GetCursorScreenPos();
+            var cw = (x1 - x0) / 2 - 22 * S;
+            var rh = 48 * S;
+            for (var i = 0; i < list.Count; i++)
+            {
+                var e = list[i];
+                var a = new Vector2(i % 2 == 0 ? x0 : mid2 + 22 * S, o.Y + i / 2 * rh);
+                var b = a + new Vector2(cw, 42 * S);
+                var (clicked, hov) = Hit($"##inv{e.Id}", a, b - a);
+                ItemRow(a, b, e.Item, e.Count, hov, own && e.Shown, e.Slot != "", e.Id < 0 && BattleItems.Behind(e) is { } s && !Vitals.Outside(s.Move));
+                if (hov) pageHelp = HelpFor(e.Item) + (e.Slot != "" ? $"  Equipped: {Workshop.SlotLabel(e.Slot)}." : "") + (e.Item.Maker != "" ? $"  Made by {e.Item.Maker}." : "");
+                if (own && e.Id < 0)
+                {
+                    if (clicked || hov && ImGui.IsMouseClicked(ImGuiMouseButton.Right)) OpenMedicine(e, "inventory");
+                }
+                else if (own)
+                {
+                    if (clicked) Plugin.Menu.Open(e.Item.Name, MyItemMenu(e), ImGui.GetMousePos());
+                    else RightClickMenu(a, b, e.Item.Name, () => MyItemMenu(e));
+                }
+                else if (clicked) { OpenTheirBag(prof.Name, prof.World, Page); theirOpen = e.Id; Sfx.Request(Sfx.Kind.Open); }
+            }
+            ImGui.SetCursorScreenPos(new Vector2(o.X, o.Y + (list.Count + 1) / 2 * rh));
+            ImGui.Dummy(new Vector2(1, 1));
+            (at, most) = (ImGui.GetScrollY(), ImGui.GetScrollMaxY());
+        }
+        ImGui.EndChild();
+        // the bar between the columns, black with the part you're at in silver
+        DL.AddRectFilled(new Vector2(mid2 - 3 * S, y), new Vector2(mid2 + 3 * S, bottom), U(0.01f, 0.02f, 0.08f, 0.9f));
+        var tall = bottom - y;
+        var part = most <= 0 ? tall : tall * tall / (tall + most);
+        var from = most <= 0 ? y : y + (tall - part) * at / most;
+        DL.AddRectFilled(new Vector2(mid2 - 2 * S, from), new Vector2(mid2 + 2 * S, from + part), U(0.72f, 0.80f, 0.94f, 0.9f));
     }
 
     /// <summary>The menu on your own things, on your profile. Giving, stashing and notes are on the Items page.</summary>
@@ -1376,7 +1398,7 @@ public sealed partial class MainWindow
     {
         var list = new List<MenuItem>();
         if (e.Item.UseLabel != "") list.Add(new MenuItem(e.Item.UseLabel, () => UseEntry(e)));
-        AddHeal(list, e);
+        AddHeal(list, e, "inventory");
         AddEquip(list, e);
         list.Add(new MenuItem(e.Shown ? "Stop showing" : "Show to others", () => ToggleShown(e)));
         list.Add(new MenuItem("Open in Items", () => { itemsFor = null; bankFor = null; giveTo = null; Page = Page.Items; itemsTab = 0; bagOpen = e.Id; }, Gap: true));

@@ -40,7 +40,7 @@ public static class BattleItems
     private static Dictionary<string, uint>? ids;
 
     /// <summary>One kind of thing you have, how many are left, and where it's kept: a medicine's name, or its place in your Commsphere bag.</summary>
-    public sealed record Stock(Move Move, int Count, string Key, BagEntry? Entry, int Limit = Most);
+    public sealed record Stock(Move Move, int Count, string Key, BagEntry? Entry, int Limit = Most, uint Id = 0);
 
     private static Dictionary<string, uint> Ids()
     {
@@ -67,7 +67,7 @@ public static class BattleItems
                 var gone = v.Used.GetValueOrDefault(k.Name);
                 // sold or drunk since: there's no more to be gone than there is
                 if (have > 0 && gone > have) v.Used[k.Name] = gone = have;
-                Add(new(Of(k, Local(id, k.Name)), Math.Max(0, have - gone) + v.Found.GetValueOrDefault(k.Name) + (testing ? v.Given.GetValueOrDefault(k.Name) : 0), k.Name, null, k.Limit));
+                Add(new(Of(k, Local(id, k.Name)), Math.Max(0, have - gone) + v.Found.GetValueOrDefault(k.Name) + (testing ? v.Given.GetValueOrDefault(k.Name) : 0), k.Name, null, k.Limit, id));
             }
         }
         catch (Exception e) { Plugin.Log.Warning(e, "Commsphere battle: couldn't look in your bags"); }
@@ -80,6 +80,28 @@ public static class BattleItems
             if (hp + mp + wakes + hurts > 0) Add(new(new Move(e.Item.Name.Trim(), MoveKind.Item) { Heals = hurts == 0, FromAfar = true, Hp = hp, Mp = mp, Wakes = wakes, Hurts = hurts }, e.Item.Data.Consumable ? e.Count * Math.Max(1, e.Item.Data.Uses) - e.Spent : Math.Max(1, e.Count), "", e));
         }
         return list;
+    }
+
+    private static readonly Dictionary<uint, uint> icons = [];
+
+    /// <summary>
+    /// The medicines you have, to go in your inventory with everything else: the game's own icon, what they do here, and how many.
+    /// They aren't kept on the server, so they're numbered below zero.
+    /// </summary>
+    public static List<BagEntry> Shelf() => !Plugin.Config.Combat.On ? [] : Have().Where(s => s.Entry == null).Select(s => new BagEntry
+    {
+        Id = -(long)s.Id, Count = s.Count,
+        Item = new WsItem { Kind = "item", Name = s.Move.Name, Icon = IconOf(s.Id), Data = new ItemData { Category = "Battle item", Description = s.Move.Does.Replace(" Your next turn comes sooner.", "") + (s.Move.Wakes > 0 ? " For use in battle." : "") } },
+    }).ToList();
+
+    /// <summary>The medicine behind one of those.</summary>
+    public static Stock? Behind(BagEntry e) => e.Id >= 0 ? null : Have().FirstOrDefault(s => s.Id == -e.Id);
+
+    private static uint IconOf(uint id)
+    {
+        if (icons.TryGetValue(id, out var i)) return i;
+        try { i = Plugin.Dm.GetExcelSheet<ItemRow>().TryGetRow(id, out var r) ? r.Icon : 0u; } catch { i = 0; }
+        return icons[id] = i;
     }
 
     public static void Pack(Fighter f, bool testing)

@@ -205,6 +205,10 @@ public static class Vitals
                     Once();
                     Plugin.Config.Save();
                     Plugin.Chat.Print(Disguise.Of($"[Commsphere] {m.Name} on {string.Join(", ", took.Select(t => t.Name))}."));
+                    // their profile says so by itself in a while; until it does, it's worked out here
+                    foreach (var t in took)
+                        if (Plugin.Cache.Get(t.Name, t.World)?.Card?.Characteristics is { Kit: Kit.Battle, Vital.Length: 3 } k && BattleStats.Pools(k) is { Hp: > 0 } full)
+                            k.Vital = [Part(Math.Min(full.Hp, Of(k.Vital[0], full.Hp) + hp), full.Hp), Part(Math.Min(full.Mp, Of(k.Vital[1], full.Mp) + mp), full.Mp), k.Vital[2]];
                 }
                 else if (!quiet) Say(error != "" ? error : $"It wouldn't do anything for {others[0].Name} right now.");
             });
