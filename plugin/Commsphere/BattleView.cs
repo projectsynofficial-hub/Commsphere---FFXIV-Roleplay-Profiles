@@ -34,9 +34,46 @@ public sealed class BattleView(Func<Vector3, Vector3, float, float?> hit, float 
         return null;
     }
 
+    /// <summary>
+    /// The nearest thing to an angle that there's room for, somewhere cramped: turned as little as it takes, then from closer in,
+    /// then from higher up. Heads and shoulders in the picture is enough.
+    /// </summary>
+    public (float H, float V, float D)? Find(Vector3 focus, float h, float v, float d, float least, IReadOnlyList<Figure> about, IReadOnlyList<Figure> all)
+    {
+        // which ways are open at all, so the closer look is only taken where it could work
+        var ways = new[] { 0f, 0.3f, -0.3f, 0.65f, -0.65f, 1.05f, -1.05f, 1.5f, -1.5f, 2.05f, -2.05f, 2.7f, -2.7f }
+            .Select(t => (Turn: t, Room: Math.Min(d, Clear(hit, focus, h + t, v, d)))).Where(x => x.Room >= least).ToList();
+        foreach (var part in new[] { 0.95f, 0.72f, 0.52f })
+            foreach (var (turn, room) in ways.Where(x => x.Room >= d * part || x.Room >= 7))
+                foreach (var up in new[] { 0f, 0.22f })
+                {
+                    var far = Math.Max(least, Math.Min(room, d * Math.Max(part, 0.6f)) - 0.05f);
+                    if (Good(focus, h + turn, v - up, far, about, all, true) == Verdict.Yes) return (h + turn, v - up, far);
+                }
+        return null;
+    }
+
+    /// <summary>How far back a camera can go this way before it, or the edges of its picture, meet something.</summary>
+    public static float Clear(Func<Vector3, Vector3, float, float?> hit, Vector3 focus, float h, float v, float d)
+    {
+        var way = Way(h, v);
+        var side = Vector3.Normalize(new Vector3(way.Z, 0, -way.X));
+        var over = Vector3.Cross(way, side);
+        var free = d;
+        if (hit(focus, way, d + 0.45f) is { } mid) free = Math.Min(free, mid - 0.45f);
+        foreach (var off in new[] { side, -side, over, -over })
+        {
+            // from the middle outward, as the picture opens out
+            var to = way * d + off * 0.32f;
+            var len = to.Length();
+            if (hit(focus, to / len, len + 0.15f) is { } at) free = Math.Min(free, at * d / len - 0.25f);
+        }
+        return Math.Max(0.3f, free);
+    }
+
     public enum Verdict { Yes, Low, Blocked, Cropped, Hidden, Close }
 
-    public Verdict Good(Vector3 focus, float h, float v, float d, IReadOnlyList<Figure> about, IReadOnlyList<Figure> all)
+    public Verdict Good(Vector3 focus, float h, float v, float d, IReadOnlyList<Figure> about, IReadOnlyList<Figure> all, bool loose = false)
     {
         var way = Way(h, v);
         var eye = focus + way * d;
@@ -46,6 +83,11 @@ public sealed class BattleView(Func<Vector3, Vector3, float, float?> hit, float 
         // and a little to each side, so it isn't grazing a wall
         var side = Vector3.Normalize(new Vector3(way.Z, 0, -way.X)) * 0.35f;
         if (hit(focus, Vector3.Normalize(eye + side - focus), d) != null || hit(focus, Vector3.Normalize(eye - side - focus), d) != null) return Verdict.Blocked;
+
+        // from inside a wall, or the wrong side of one, there's nothing in the way until you look back
+        if (hit(eye, -way, d - 0.7f) != null) return Verdict.Blocked;
+        foreach (var off in new[] { side, -side, new Vector3(0, 0.35f, 0) })
+            if (hit(eye, off / 0.35f, 0.4f) != null) return Verdict.Blocked;
 
         foreach (var b in all)
         {
@@ -57,6 +99,7 @@ public sealed class BattleView(Func<Vector3, Vector3, float, float?> hit, float 
         {
             var across = side / 0.35f * b.Wide * 0.8f;
             Vector3[] edges = [b.Up(0.02f), b.Up(1.04f), b.Up(0.5f) + across, b.Up(0.5f) - across];
+            if (loose) edges = [b.Up(0.95f), b.Up(0.45f)];
             if (edges.Any(p => !InFrame(eye, focus, p))) return Verdict.Cropped;
             // hidden unless a good part of them shows: head, middle, legs and both sides
             Vector3[] parts = [b.Up(0.92f), b.Up(0.6f), b.Up(0.2f), b.Up(0.6f) + across * 0.8f, b.Up(0.6f) - across * 0.8f];

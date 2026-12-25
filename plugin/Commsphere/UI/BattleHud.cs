@@ -363,6 +363,7 @@ public static class BattleHud
 
     private static string About(Move m)
     {
+        if (CombatStage.Fight?.Now is { } who && Gems.Needs(who, m) is { Length: > 0 } first) return first;
         return m.Text == "" ? m.Does : m.Does + "  " + m.Text.Replace('\n', ' ');
     }
 
@@ -371,7 +372,7 @@ public static class BattleHud
     private static void TurnOrder(Fight fight)
     {
         // pointing at a move shows the order it would leave, and picking it keeps that
-        var rank = (pointed ?? CombatStage.Picked ?? aiming ?? CombatStage.Acting?.Move)?.Rank ?? 3;
+        var rank = (pointed ?? CombatStage.Picked ?? aiming ?? CombatStage.Acting?.Move) is { } next ? Gems.Rank(fight.Now, next) : 3;
         var up = (screen.Y - 1080 * u);             // R() is measured from the foot of the screen; this frame hangs from the top
         Vector2 T(float x, float y) => R(x, y) - new Vector2(0, up);
         Vector2 a = T(1637, 187), b = T(1778, 488);
@@ -965,6 +966,7 @@ public static class BattleHud
         if (f.Defending) list.Add(("DEF", false));
         if (f.Evasive) list.Add(("EVA", false));
         if (f.Covers || f.Covering != null) list.Add(("GRD", false));
+        if (f.Tuned != 0) list.Add((Gems.Tag(f), false));
         foreach (var s in f.On.Keys) list.Add((Arts.Tag(s), Arts.Bad(s) || s == Ail.Berserk));
         return list;
     }

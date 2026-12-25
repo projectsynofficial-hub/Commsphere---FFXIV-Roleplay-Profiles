@@ -147,7 +147,7 @@ public sealed record Move(string Name, MoveKind Kind)
                     : Heals ? $"Restores {(Kind == MoveKind.Overdrive ? "a great deal of" : Weight switch { 0 => "a little", 2 => "a lot of", _ => "some" })} HP to {who}." + (also != "" ? $" {Up(also)}." : "")
                     : Friendly || Afflicts ? $"{Up(also)}{(SelfOnly || fx.Has("grd") || fx.Has("avl") ? "" : ", on " + who)}."
                     : $"{(Kind == MoveKind.Overdrive ? "Very heavy" : Up(size))} damage to {who}." + (also != "" ? $" {Up(also)}." : "") + (Spell || Kind == MoveKind.Overdrive ? " It can't be dodged." : "");
-                return od + does + soon;
+                return od + does + soon + Gems.Says(Base);
                 static string Up(string s) => s == "" ? s : char.ToUpperInvariant(s[0]) + s[1..];
             }
             if (Area && Kind != MoveKind.Item)
@@ -264,6 +264,9 @@ public sealed class Fighter
     public bool Covers;           // that, for everyone on their side
     public int Loud;              // how much they've drawn attention since their last turn: 1 healed, 2 made a point of it
     public bool Spent;            // it cost them everything they had
+    public uint Pet;              // what called whoever's at their side: Carbuncle or a faerie
+    public int Gems;              // the gems that are ready, a bit each
+    public int Tuned, Stacks;     // the one that came last, and how many more Ruins it changes
     private readonly Dictionary<Ail, int> worn = [];
 
     private static bool Tires(Ail s) => s is Ail.Sleep or Ail.Threaten or Ail.Silence or Ail.Slow;
@@ -294,7 +297,8 @@ public sealed class Fighter
         if (stance) On[Ail.Stance] = 99;
         Provoker = Covering = null;
         Covers = Defending = Evasive = Spent = false;
-        Loud = 0;
+        Loud = Gems = Tuned = Stacks = 0;
+        Pet = 0;
     }
 
     /// <summary>Asleep or stopped: their turn goes by.</summary>
@@ -316,6 +320,8 @@ public sealed class Fighter
     public void Ready()
     {
         Hp = MaxHp; Mp = MaxMp; Clock = Tick * 3;
+        Gems = Tuned = Stacks = 0;
+        Pet = 0;
         Carry();
     }
 
@@ -358,7 +364,7 @@ public sealed record Blow(int Number, Fighter By, Fighter To, Move Move, Outcome
 public sealed class Fight(Func<int, int>? roll = null)
 {
     /// <summary>Goes up whenever a change here would make the same battle come out differently. Only the same ones can play together.</summary>
-    public const int Rules = 9;
+    public const int Rules = 10;
 
     /// <summary>How many players a side has on the field at once, as in FFX. The others wait and are switched in.</summary>
     public const int Front = 3;
@@ -533,7 +539,7 @@ public sealed class Fight(Func<int, int>? roll = null)
     private Fighter Shielded(Move m, Fighter to) => m.Friendly || m.Afflicts || m.Area || m.Spell || m.Kind == MoveKind.Item ? to
         : Field.FirstOrDefault(f => f.Up && f != to && f.Ours == to.Ours && !f.Helpless && f.Covering == to) ?? Field.FirstOrDefault(f => f.Up && f != to && f.Ours == to.Ours && !f.Helpless && f.Covers && !to.Covers) ?? to;
 
-    public bool Can(Fighter f, Move m) => !(f.Has(Ail.Silence) && m.Spell) && !(f.Has(Ail.Berserk) && m.Kind != MoveKind.Attack) && Able(f, m);
+    public bool Can(Fighter f, Move m) => !(f.Has(Ail.Silence) && m.Spell) && !(f.Has(Ail.Berserk) && m.Kind != MoveKind.Attack) && Gems.Needs(f, m) == "" && Able(f, m);
 
     private bool Able(Fighter f, Move m) => m.Kind == MoveKind.Switch ? Bench(f.Ours).Any() : m.Kind == MoveKind.Item ? f.Bag.GetValueOrDefault(m.Name) > 0 && Targets(f, m).Any() : m.Kind == MoveKind.Overdrive ? f.Overdrive >= 1 : f.Mp >= m.Cost && (m.Wakes == 0 || Targets(f, m).Any());
 
@@ -580,7 +586,7 @@ public sealed class Fight(Func<int, int>? roll = null)
         var magic = m.Spell || m.Heals;
         // someone who fights with magic does with all but a plain swing of their staff
         var might = magic || Arts.Casts(by.Job) && m.Kind != MoveKind.Attack ? by.Stats.Magic : by.Stats.Strength;
-        double power = m.Power * (1 + 0.1 * (might - 5)) * (0.9 + roll(21) * 0.01 - 0.01) * Arts.Build(by.Job).Hit;
+        double power = m.Power * Gems.Power(by, m) * (1 + 0.1 * (might - 5)) * (0.9 + roll(21) * 0.01 - 0.01) * Arts.Build(by.Job).Hit;
         if (by.Has(Ail.Cheer)) power *= 1.2;
         if (by.Has(Ail.Focus) && magic) power *= 1.3;
         if (by.Has(magic ? Ail.MagicBreak : Ail.PowerBreak) && !m.Heals) power *= 0.7;
@@ -771,7 +777,8 @@ public sealed class Fight(Func<int, int>? roll = null)
         if (Now is { } f)
         {
             f.Turns++;
-            f.Clock += f.Tick * used.Rank;
+            f.Clock += f.Tick * Gems.Rank(f, used);
+            Gems.Used(f, used);
             row = f == last ? row + 1 : 1;
             last = f;
             if (f.Spent) { f.Spent = false; Hurt(f, Ail.Doom, f.Hp); }

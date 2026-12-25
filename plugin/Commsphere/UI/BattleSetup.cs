@@ -217,7 +217,8 @@ public sealed class BattleSetupWindow : Window
         Plugin.Config.Save();
         var me = Plugin.Ot.LocalPlayer!.Position;
         if (!CombatStage.CloseEnough(Plugin.Ot.Where(o => list.Any(f => !f.Ours && f.ObjectId == o.GameObjectId)).OrderBy(o => Vector3.Distance(o.Position, me)).FirstOrDefault())) { note = "Move closer to start."; return false; }
-        if (!Together) return CombatStage.Start(list);
+        // with a party it's always them that's asked, even before the list's had time to say who can come
+        if (!Cfg.WithParty || MainWindow.Together().Count <= 1 || matesAsked && !Together) return CombatStage.Start(list);
         // whoever's coming plays themselves
         list.RemoveAll(f => f.Me || mates.Any(m => m.Ready && Plugin.Ot.FirstOrDefault(o => o.GameObjectId == f.ObjectId) is Dalamud.Game.ClientState.Objects.SubKinds.IPlayerCharacter p && p.Name.TextValue == m.Name));
         Duel.AskParty(list);

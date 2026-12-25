@@ -1588,7 +1588,7 @@ public sealed partial class MainWindow : Window
             if (often != c.RandomOften) { c.RandomOften = often; save = true; }
         }
         var along = c.JoinRandom;
-        o.Toggle("Join your leader's", ref along, "In a party, your leader's random battles pull you in when you're near them.");
+        o.Toggle("Follow your leader", ref along, "In a party, any battle your leader starts or runs into against NPCs takes you in with it. When it's against other players you're asked first.");
         if (along != c.JoinRandom) { c.JoinRandom = along; save = true; }
         var hide = c.HideFoes;
         o.Toggle("Hide enemies", ref hide, "Enemies out in the world aren't shown, on your screen only. They're still there and can still attack you.");

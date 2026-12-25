@@ -104,6 +104,29 @@ public static unsafe class Wander
         return p.Length < 2 ? (1, true) : (p.Length, p[(int)p.PartyLeaderIndex]?.EntityId == Plugin.Ot.LocalPlayer?.EntityId);
     }
 
+    /// <summary>Whoever leads the party you're in, when that isn't you.</summary>
+    internal static UI.MainWindow.Member? Leader()
+    {
+        var with = UI.MainWindow.Together();
+        if (with.Count < 2) return null;
+        if (FFXIVClientStructs.FFXIV.Client.UI.Info.InfoProxyCrossRealm.IsCrossRealmParty())
+        {
+            var n = FFXIVClientStructs.FFXIV.Client.UI.Info.InfoProxyCrossRealm.GetPartyMemberCount();
+            for (uint i = 0; i < n; i++)
+            {
+                var m = FFXIVClientStructs.FFXIV.Client.UI.Info.InfoProxyCrossRealm.GetGroupMember(i);
+                if (m != null && m->IsPartyLeader) return with.Skip(1).FirstOrDefault(x => x.Name == m->NameString);
+            }
+            return null;
+        }
+        var p = Plugin.Party;
+        if (p.Length < 2 || p[(int)p.PartyLeaderIndex] is not { } l) return null;
+        return with.Skip(1).FirstOrDefault(x => x.Name == l.Name.TextValue && x.World == l.World.Value.Name.ExtractText());
+    }
+
+    /// <summary>You're the one leading a party.</summary>
+    public static bool Leads => Party() is { Size: > 1, Leader: true };
+
     public static void Tick()
     {
         if (!Cfg.On || !Cfg.Random && !forced || Plugin.Ot.LocalPlayer is not { } me) { due = -1; return; }

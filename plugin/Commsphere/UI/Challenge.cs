@@ -129,10 +129,11 @@ public sealed class ChallengeWindow : Window
         if (look.Ours.Count == 0) ImGui.TextColored(Soft, "Nobody who can battle here.");
         foreach (var p in look.Ours) ImGui.TextColored(White, "   " + Disguise.Of(p.Display));
         ImGui.Dummy(new Vector2(1, 6 * S));
-        if (look.Ours.Count > 0) Count("On your side, up to", ref mine, 1 + look.Ours.Count);
-        if (look.Party.Count > 0) Count("On theirs, up to", ref theirs, 1 + look.Party.Count);
+        // a leader's party goes where they do; anybody else can say how many of them to ask. Their side is all of them
+        if (Wander.Leads) mine = 1 + look.Ours.Count;
+        else if (look.Ours.Count > 0) Count("On your side, up to", ref mine, 1 + look.Ours.Count);
         mine = Math.Clamp(mine, 1, 1 + look.Ours.Count);
-        theirs = Math.Clamp(theirs, 1, 1 + look.Party.Count);
+        theirs = 1 + look.Party.Count;
 
         ImGui.Dummy(new Vector2(1, 6 * S));
         if (Button(mine == 1 && theirs == 1 ? "Battle" : $"Battle, {mine} on {theirs}", 190)) { if (CombatStage.CloseEnough(Duel.Here(name, world))) { Sfx.Request(Sfx.Kind.Confirm); Duel.Ask(name, world, mine, theirs); } }
@@ -208,7 +209,7 @@ public sealed class ChallengeWindow : Window
         Title(Duel.Now == Duel.Stage.Asking ? s.Party ? "Waiting for your party" : $"Waiting for {s.People.FirstOrDefault(p => p.Lead && p.Side == 1)?.Display}" : "Getting ready");
         Sides(s);
         Timer();
-        if (s.Party && Duel.Now == Duel.Stage.Asking && s.People.Any(p => !p.You && p.State == "in") && Button("Start now", 150)) { Sfx.Request(Sfx.Kind.Confirm); Duel.StartNow(); }
+        if (s.Party && Duel.Now == Duel.Stage.Asking && Button("Start now", 150)) { Sfx.Request(Sfx.Kind.Confirm); Duel.StartNow(); }
         if (Button(Duel.Now == Duel.Stage.Asking ? "Call it off" : "Flee", 150, true)) { Sfx.Request(Sfx.Kind.Back); Duel.Leave(); IsOpen = false; }
         EndButtons();
     }

@@ -209,18 +209,23 @@ public static class Duel
         var sent = npcs.Select(f => new { id = f.ObjectId.ToString("X"), name = f.Name, side = f.Ours ? 0 : 1, boss = f.Boss, points = f.Points }).ToList();
         // looking at them is how the others' plugins know to check for a battle
         if (npcs.FirstOrDefault(f => !f.Ours) is { } first && Plugin.Ot.FirstOrDefault(o => o.GameObjectId == first.ObjectId) is { } it) Plugin.Tm.Target = it;
-        alone = wild ? npcs : null;
+        (alone, aloneWild) = (npcs, wild);
         since = DateTime.UtcNow;
-        Go(() => Plugin.Api.BattleTogether(Me, Mates(wild ? 50 : 1000), sent, UI.BattleSetupWindow.Sheet(), wild), s => Take(s, Stage.Asking), e =>
+        Go(() => Plugin.Api.BattleTogether(Me, Mates(), sent, UI.BattleSetupWindow.Sheet(), wild), s =>
+        {
+            Plugin.Log.Information($"Commsphere battle: asked {s.People.Count(p => !p.You)} of your party of {UI.MainWindow.Together().Count}{(wild ? ", for a random battle" : "")}");
+            Take(s, Stage.Asking);
+        }, e =>
         {
             // nobody who could come: it's still a battle, just yours
-            if (wild) { Alone(); return; }
-            Note = e;
-            Plugin.Chat.Print("[Commsphere] " + e);
+            Plugin.Log.Information($"Commsphere battle: none of your party were asked: {e}");
+            if (!wild) Plugin.Chat.Print("[Commsphere] " + e);
+            Alone();
         });
     }
 
-    private static List<Fighter>? alone;                   // what a random battle's against, if it comes down to just you
+    private static List<Fighter>? alone;                   // who it's against, if it comes down to just you
+    private static bool aloneWild;
     private static DateTime since;
 
     private static void Alone()
@@ -228,8 +233,9 @@ public static class Duel
         if (alone is not { } foes) return;
         alone = null;
         if (Now != Stage.None || CombatStage.Fight != null || foes.Any(f => Plugin.Ot.All(o => o.GameObjectId != f.ObjectId))) return;
-        CombatStage.Wild = true;
-        foreach (var f in foes.Where(f => !f.Ours)) f.HpTimes = Fight.FoeHp(1, foes.Count, f.Boss) * Wander.Lighter(foes.Count);
+        CombatStage.Wild = aloneWild;
+        var many = foes.Count(f => !f.Ours);
+        foreach (var f in foes.Where(f => !f.Ours)) f.HpTimes = Fight.FoeHp(1, many, f.Boss) * (aloneWild ? Wander.Lighter(many) : 1);
         if (!CombatStage.Start([UI.BattleSetupWindow.Mine(), .. foes])) CombatStage.Wild = false;
     }
 
@@ -378,6 +384,7 @@ public static class Duel
         var id = s.Id;
         turnedDown.Add(id);
         Clear();
+        alone = null;
         var me = Me;
         if (me != 0) Task.Run(async () => { try { await Plugin.Api.BattleLeave(id, me, done); } catch (Exception e) { Plugin.Log.Debug("Commsphere battle: leaving: " + e.Message); } });
     }
@@ -484,7 +491,7 @@ public static class Duel
         if (todo != null && !busy && unsent.Count == 0) { var go = todo; todo = null; go(); return; }
         // a random battle doesn't wait long for anyone: it starts with whoever's in by then, even if that's only you. The server
         // decides who that is, so nobody who's just said yes is left in it without you
-        if (Now == Stage.Asking && alone != null && !busy && (t - since).TotalSeconds > 9) { since = t; StartNow(); return; }
+        if (Now == Stage.Asking && alone != null && aloneWild && !busy && (t - since).TotalSeconds > 9) { since = t; StartNow(); return; }
         if (Now == Stage.None)
         {
             // somebody in your party has just turned to something: worth a closer look for a few seconds
@@ -492,8 +499,10 @@ public static class Duel
             // your party's looking at something that isn't a player: that could be them asking you along
             if (t >= nextGlance) { nextGlance = t.AddSeconds(5); if (PartyLooking()) hinted = true; }
             if (busy || t < nextLook || CombatStage.Busy || Cfg.Requests == 2 && !Vitals.Hurt || Plugin.Cond[ConditionFlag.InCombat] || Plugin.Cond[ConditionFlag.BoundByDuty]) return;
-            nextLook = t.AddSeconds(t < eager ? 1.3 : 3);
-            if (t >= eager && !hinted && !Watched()) return;
+            // whatever your leader gets into, you're in too. There's nothing to see on them when that happens, so it's asked for
+            var follows = Following();
+            nextLook = t.AddSeconds(t < eager ? 1.6 : follows > 0 ? follows : 3);
+            if (t >= eager && !hinted && follows == 0 && !Watched()) return;
             hinted = false;
             Go(() => Plugin.Api.BattleWaiting(Me), s =>
             {
@@ -502,8 +511,11 @@ public static class Duel
                 // only your own party can ask you along
                 if (s.Party && s.People.FirstOrDefault(p => p.Lead) is var who && !UI.MainWindow.Together().Any(m => m.Name == who?.Name && m.World == who.World)) { turnedDown.Add(s.Id); return; }
                 Take(s, Stage.Asked);
-                // your party leader's random battles take you along without asking
-                if (s.Wild) { Answer(Cfg.JoinRandom && CombatStage.CantStart() == "", false); return; }
+                // your party leader's battles take you along without asking. Another player's a different matter: that's yours to say
+                var led = s.Party && Wander.Leader() is { } l && s.People.Any(p => p.Lead && p.Name == l.Name && p.World == l.World);
+                var why = CombatStage.CantStart();
+                Plugin.Log.Information($"Commsphere battle: asked into {(s.Wild ? "a random battle" : s.Party ? "a party battle" : "a battle")}{(led ? " by your leader" : "")}{(why != "" ? ", but: " + why : "")}");
+                if (s.Wild || led && Cfg.JoinRandom) { Answer(Cfg.JoinRandom && why == "", false); return; }
                 Sfx.Request(Sfx.Kind.Open);
             });
             return;
@@ -542,6 +554,23 @@ public static class Duel
         return any;
     }
 
+    private static System.Numerics.Vector3 ledFrom;
+    private static DateTime ledAt;
+
+    /// <summary>
+    /// You're with your party's leader, they're on Commsphere, and they're up and about. Nothing can start while either of you is
+    /// mounted. Says how many seconds to leave between looks, longer when they haven't stirred in a while, or 0 for none.
+    /// </summary>
+    private static unsafe double Following()
+    {
+        if (Plugin.Cond[ConditionFlag.Mounted] || Plugin.Cond[ConditionFlag.BetweenAreas] || Wander.Leader() is not { Obj: { } o } l || o.Address == 0) return 0;
+        if (((FFXIVClientStructs.FFXIV.Client.Game.Character.Character*)o.Address)->IsMounted()) return 0;
+        if (Plugin.Cache.Get(l.Name, l.World) is not { Found: true }) return 0;
+        var t = DateTime.UtcNow;
+        if (System.Numerics.Vector3.DistanceSquared(o.Position, ledFrom) > 1) (ledFrom, ledAt) = (o.Position, t);
+        return (t - ledAt).TotalSeconds < 90 ? 2.2 : 5;
+    }
+
     private static bool PartyLooking()
     {
         if (Plugin.Ot.LocalPlayer is not { } me) return false;
@@ -577,7 +606,7 @@ public static class Duel
         {
             if (Now == Stage.Asking) Note = s.People.FirstOrDefault(p => p.Lead && p.Side == 1) is { State: "out" } o ? s.People.Count(p => p.Side == 1) > 1 ? "Nobody on their side is in." : $"{o.Display} fled." : "No answer.";
             Clear();
-            if (s.Wild) { Note = ""; Alone(); }
+            if (s.Wild || s.Party && as_ == Stage.Asking) { Note = ""; Alone(); }
             return;
         }
         if (s.Status == "on" && Now != Stage.Fighting) { Begin(s); if (Now == Stage.None) return; }
