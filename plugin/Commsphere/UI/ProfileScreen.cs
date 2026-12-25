@@ -468,7 +468,7 @@ public sealed partial class MainWindow
         var now = c is { Kit: Kit.Battle } ? Vitals.Shown(c, isMe && Ses.Current?.ActiveCard == card!.Id) : [1000, 1000, 0];
         var hp = fights.Hp > 0 ? $"{Vitals.Of(now[0], fights.Hp)}/ {fights.Hp}" : typed && c!.Hp.Trim() != "" ? Pair(c.Hp.Trim()) : pc != null ? $"{pc.CurrentHp}/ {pc.MaxHp}" : "\u2014";
         var mp = fights.Hp > 0 ? $"{Vitals.Of(now[1], fights.Mp)}/ {fights.Mp}" : typed && c!.Mp.Trim() != "" ? Pair(c.Mp.Trim()) : pc != null ? $"{pc.CurrentMp}/ {pc.MaxMp}" : "\u2014";
-        var lv = c != null && c.Level.Trim() != "" ? c.Level.Trim() : pc != null ? pc.Level.ToString() : "\u2014";
+        var lv = c != null && c.Level.Trim() != "" ? c.Level.Trim() : pc != null ? pc.Level.ToString() : c is { ClassLevel: > 0 } && BattleStats.Set(c) ? c.ClassLevel.ToString() : "\u2014";
         var next = c != null && c.Next.Trim() != "" ? c.Next.Trim() : isMe ? SelfNext(me!) : "\u2014";
         return (hp, mp, lv, next);
     }

@@ -29,15 +29,36 @@ public static class BattleStats
     public static bool Set(Characteristics c) => c.Kit is Kit.Battle or Kit.InGame;
 
     private static uint last;
-    /// <summary>The class you're on. While you're crafting or gathering it's still the last one that fights.</summary>
+    /// <summary>The class you're on. While you're crafting or gathering it's still the last one that fights, or your highest.</summary>
     public static uint Job
     {
         get
         {
             var now = Plugin.Ot.LocalPlayer?.ClassJob.RowId ?? 0;
             if (Arts.Fights(now)) last = now;
-            return last != 0 ? last : Card?.Characteristics.Class ?? 0;
+            return last != 0 ? last : Card?.Characteristics.Class is > 0 and var had ? had : Best().Job;
         }
+    }
+
+    private static (uint Job, int Level) best;
+    private static DateTime nextBest;
+
+    /// <summary>Your highest class that fights, for somebody who's logged in on a crafter or gatherer.</summary>
+    private static unsafe (uint Job, int Level) Best()
+    {
+        if (DateTime.UtcNow < nextBest) return best;
+        nextBest = DateTime.UtcNow.AddSeconds(10);
+        best = default;
+        var ps = FFXIVClientStructs.FFXIV.Client.Game.UI.PlayerState.Instance();
+        if (ps == null || Plugin.Ot.LocalPlayer == null) return best;
+        var levels = ps->ClassJobLevels;
+        foreach (var row in Plugin.Dm.GetExcelSheet<Lumina.Excel.Sheets.ClassJob>())
+        {
+            int at = row.ExpArrayIndex;
+            // a job comes after the class it grew out of, and has the same level
+            if (Arts.Fights(row.RowId) && at >= 0 && at < levels.Length && levels[at] > 0 && levels[at] >= best.Level) best = (row.RowId, levels[at]);
+        }
+        return best;
     }
 
     // ---------- stats ----------
@@ -157,6 +178,7 @@ public static class BattleStats
         if (Plugin.Ot.LocalPlayer is not { } me || Job == 0) return;
         c.Class = Job;
         if (me.ClassJob.RowId == Job) c.ClassLevel = me.Level;
+        else if (c.ClassLevel == 0 && Best() is var b && b.Job == Job) c.ClassLevel = b.Level;
         c.Moves = c.Kit == Kit.Battle ? UI.BattleSetupWindow.Own() : [];
         if (c.Kit != Kit.InGame) c.Real = [];
         else if (InGame(me) is { Length: > 0 } real && real.Skip(2).Any(v => v > 0)) c.Real = real;     // otherwise it keeps the last ones
