@@ -194,7 +194,19 @@ public static unsafe class FoeMoves
     {
         try { if (Plugin.Config.Combat.On && who != null && header != null) See(who, header, effects); }
         catch (Exception e) { Plugin.Log.Debug("Commsphere: " + e.Message); }
+        try { if (Plugin.Config.Combat.On && who != null && header != null && targets != null) Mine(who, header, targets); }
+        catch (Exception e) { Plugin.Log.Debug("Commsphere: " + e.Message); }
         receive!.Original(caster, who, at, header, effects, targets);
+    }
+
+    /// <summary>Something you've used, or another player has used on you: healing counts between battles too.</summary>
+    private static void Mine(Character* who, ActionEffectHandler.Header* header, FFXIVClientStructs.FFXIV.Client.Game.Object.GameObjectId* targets)
+    {
+        if (header->ActionType is not (1 or 2) || CombatStage.Fight != null || Plugin.Ot.LocalPlayer is not { } me) return;
+        var on = new List<ulong>();
+        for (var i = 0; i < Math.Min((int)header->NumTargets, 32); i++) on.Add(targets[i].Id);
+        if ((nint)who == me.Address) Vitals.Did(header->ActionId, header->ActionType == 2, on);
+        else if (on.Contains(me.GameObjectId) && ((GameObj*)who)->ObjectKind == FFXIVClientStructs.FFXIV.Client.Game.Object.ObjectKind.Pc) Duel.Healed();
     }
 
     private static void See(Character* who, ActionEffectHandler.Header* header, ActionEffectHandler.TargetEffects* effects)

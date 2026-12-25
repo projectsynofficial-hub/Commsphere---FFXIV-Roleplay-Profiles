@@ -124,7 +124,7 @@ public static class BattleStats
             var (group, called, left) = c.Moves.TryGetValue(j.Id.ToString(), out var mine) ? Read(mine) : (-1, "", false);
             if (left && c.Kit == Kit.Battle) continue;
             var m = Move.From(j, new MoveSetup { Called = called, Group = group });
-            var a = new CharAbility { Name = m.Name, Kind = Menu.GetValueOrDefault(m.Shown) };
+            var a = new CharAbility { Name = m.Name, Kind = Menu.GetValueOrDefault(m.Shown), Action = j.Id };
             if (c.Kit == Kit.Battle)
             {
                 a.Cost = m.Cost > 0 ? m.Cost.ToString() : "";
@@ -152,6 +152,7 @@ public static class BattleStats
     /// <summary>Writes in what the profile's choice says it should have, from the character you're on.</summary>
     public static void Stamp(Characteristics c)
     {
+        if (Plugin.Ot.LocalPlayer != null) c.Vital = c.Kit is Kit.Battle or Kit.Freeform ? Vitals.Shown(c, true) : [];
         if (!Set(c)) return;
         if (Plugin.Ot.LocalPlayer is not { } me || Job == 0) return;
         c.Class = Job;
@@ -171,7 +172,7 @@ public static class BattleStats
         return [.. list];
     }
 
-    private static string Look(Characteristics c) => $"{c.Kit}|{c.Class}|{c.ClassLevel}|{string.Join(",", c.Real)}|{string.Join(";", c.Moves.OrderBy(m => m.Key, StringComparer.Ordinal).Select(m => m.Key + "=" + m.Value))}";
+    private static string Look(Characteristics c) => $"{c.Kit}|{c.Class}|{c.ClassLevel}|{string.Join(",", c.Real)}|{string.Join(",", c.Vital)}|{string.Join(";", c.Moves.OrderBy(m => m.Key, StringComparer.Ordinal).Select(m => m.Key + "=" + m.Value))}";
 
     /// <summary>Battles used to be off until somebody switched them on. They come on for everyone, once.</summary>
     private static void Offer()
@@ -207,7 +208,7 @@ public static class BattleStats
         // everyone starts out Battle Ready, once, and is told. What they'd written themselves is kept, for if they'd rather show that
         var first = c.Kit == Kit.Unset && Job != 0;
         var wrote = c.Hp.Trim() != "" || c.Mp.Trim() != "" || c.Abilities.Any(a => a.Kind != 4 && a.Name.Trim() != "") || c.Stats.Any(s => (s.Bonus != 0 || s.Dice.Trim() != "") && Taken(s.Name));
-        if (!first && !Set(c)) return;
+        if (!first && c.Kit == Kit.Unset) return;
         var copy = card.Clone();
         if (first) copy.Characteristics.Kit = Kit.Battle;
         Stamp(copy.Characteristics);
@@ -225,7 +226,7 @@ public static class BattleStats
             if (at >= 0)
             {
                 var k = Plugin.Session.Me!.Cards[at].Characteristics;
-                (k.Kit, k.Class, k.ClassLevel, k.Real, k.Moves) = (copy.Characteristics.Kit, copy.Characteristics.Class, copy.Characteristics.ClassLevel, copy.Characteristics.Real, copy.Characteristics.Moves);
+                (k.Kit, k.Class, k.ClassLevel, k.Real, k.Vital, k.Moves) = (copy.Characteristics.Kit, copy.Characteristics.Class, copy.Characteristics.ClassLevel, copy.Characteristics.Real, copy.Characteristics.Vital, copy.Characteristics.Moves);
             }
             Plugin.Cache.Forget();
             if (first) Tell(wrote);

@@ -155,7 +155,7 @@ public static class Spectate
             if (moves.Count == 0 && (t - quiet).TotalSeconds > 12) CombatStage.Stop();
             return;
         }
-        if (!Cfg.On || !Cfg.Watch || busy || t < nextLook || CombatStage.Fight != null || Duel.Now != Duel.Stage.None || Plugin.Cond[ConditionFlag.InCombat] || Plugin.Cond[ConditionFlag.BoundByDuty]) return;
+        if (!Cfg.Watch || busy || t < nextLook || CombatStage.Fight != null || Duel.Now != Duel.Stage.None || Plugin.Cond[ConditionFlag.InCombat] || Plugin.Cond[ConditionFlag.BoundByDuty]) return;
         nextLook = t.AddSeconds(5);
         if (!Somebody()) { empty = 0; return; }
         nextLook = t.AddSeconds(Math.Min(30, 6 + empty++ * 2));
@@ -184,7 +184,7 @@ public static class Spectate
         foreach (var p in s.People.Where(p => p.State is not ("out" or "asked")))
         {
             var o = Duel.Here(p.Name, p.World);
-            var f = new Fighter { Name = p.Display, Ours = p.Side == 0, ObjectId = o?.GameObjectId ?? 0, Player = true, Win = p.Win, Job = p.Job };
+            var f = new Fighter { Name = p.Display, Ours = p.Side == 0, ObjectId = o?.GameObjectId ?? 0, Player = true, Win = p.Win, Job = p.Job, From = p.Carried };
             order.Add(f);
             people[p.Id] = f;
         }

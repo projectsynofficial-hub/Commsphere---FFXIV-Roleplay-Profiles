@@ -447,7 +447,7 @@ public sealed partial class MainWindow
         DL.AddCircle(bc, r - 2 * S, U(1, 1, 1, 0.15f), 32, 1f);
         using (Use(Menu)) { var ls = Measure(lv); Text(bc - ls / 2, lv, White); }
         var (na, nb) = (new Vector2(clearX - 8 * S, y), new Vector2(x1, y + h));
-        if (card != null && QuickRow("##qbar", na, nb, Mine(card))) QuickNumbers(na, nb, card);
+        if (card != null && QuickRow("##qbar", na, nb, Mine(card))) QuickNumbers(na, nb, card, name, world);
         return y + h;
     }
 
@@ -465,8 +465,9 @@ public sealed partial class MainWindow
         static string Pair(string own) => own.Contains('/') ? own.Replace("/", "/ ").Replace("/  ", "/ ") : $"{own}/ {own}";
         var fights = c != null && BattleStats.Set(c) && !(c.Kit == Kit.InGame && pc != null) ? BattleStats.Pools(c) : default;
         var typed = c != null && !BattleStats.Set(c);
-        var hp = fights.Hp > 0 ? $"{fights.Hp}/ {fights.Hp}" : typed && c!.Hp.Trim() != "" ? Pair(c.Hp.Trim()) : pc != null ? $"{pc.CurrentHp}/ {pc.MaxHp}" : "\u2014";
-        var mp = fights.Hp > 0 ? $"{fights.Mp}/ {fights.Mp}" : typed && c!.Mp.Trim() != "" ? Pair(c.Mp.Trim()) : pc != null ? $"{pc.CurrentMp}/ {pc.MaxMp}" : "\u2014";
+        var now = c is { Kit: Kit.Battle } ? Vitals.Shown(c, isMe && Ses.Current?.ActiveCard == card!.Id) : [1000, 1000, 0];
+        var hp = fights.Hp > 0 ? $"{Vitals.Of(now[0], fights.Hp)}/ {fights.Hp}" : typed && c!.Hp.Trim() != "" ? Pair(c.Hp.Trim()) : pc != null ? $"{pc.CurrentHp}/ {pc.MaxHp}" : "\u2014";
+        var mp = fights.Hp > 0 ? $"{Vitals.Of(now[1], fights.Mp)}/ {fights.Mp}" : typed && c!.Mp.Trim() != "" ? Pair(c.Mp.Trim()) : pc != null ? $"{pc.CurrentMp}/ {pc.MaxMp}" : "\u2014";
         var lv = c != null && c.Level.Trim() != "" ? c.Level.Trim() : pc != null ? pc.Level.ToString() : "\u2014";
         var next = c != null && c.Next.Trim() != "" ? c.Next.Trim() : isMe ? SelfNext(me!) : "\u2014";
         return (hp, mp, lv, next);
@@ -517,11 +518,54 @@ public sealed partial class MainWindow
         DL.AddRectFilledMultiColor(new Vector2(tx, ry + h + 1 * S), new Vector2(x1, ry + h + 2.5f * S), U(Gold with { W = 0.8f }), U(Gold with { W = 0f }), U(Gold with { W = 0f }), U(Gold with { W = 0.8f }));
     }
 
-    /// <summary>LIMIT (where the game shows Overdrive): three cells, lit up to the limit level; Mode beside it, as in the game.</summary>
-    private void LimitRow(float rx, float x1, float ry, float bh, Card card)
+    /// <summary>Overdrive, or for In-Game the limit break's three cells; Mode beside it, as in the game.</summary>
+    private void LimitRow(float rx, float x1, float ry, float bh, Card card, bool worn)
     {
         var c = card.Characteristics;
         var half = (x1 - rx - 12 * S) / 2;
+        // the limit break belongs with the game's own numbers; everyone else has the gauge their battles fill
+        if (c.Kit is Kit.InGame or Kit.Unset) LimitCells(rx, ry, half, bh, card);
+        else OverdriveGauge(rx, ry, half, bh, Vitals.Shown(c, worn)[2] / 1000f);
+        var mx = rx + half + 12 * S;
+        BlueBar(new Vector2(mx, ry), new Vector2(x1, ry + bh));
+        using (Use(Small)) Text(new Vector2(mx + 12 * S, ry + 4 * S), "Mode", Gold);
+        using (Use(Menu))
+        {
+            var d = c.Mode.Trim() != "" ? c.Mode.Trim() : "\u2014";
+            d = Fit(d, x1 - mx - 130 * S);
+            Text(new Vector2(x1 - 14 * S - Measure(d).X, ry + (bh - Measure(d).Y) / 2), d, c.Mode.Trim() != "" ? White : Soft);
+        }
+        var (ma, mb) = (new Vector2(mx, ry), new Vector2(x1, ry + bh));
+        if (QuickRow("##qmode", ma, mb, Mine(card))) QuickMode(ma, mb, card);
+        var what = Modes.FirstOrDefault(m => m.Name.Equals(c.Mode.Trim(), StringComparison.OrdinalIgnoreCase)).What;
+        if (what != null && ImGui.IsWindowHovered() && ImGui.IsMouseHoveringRect(ma, mb)) ImGui.SetTooltip($"What charges them up: {what}.");
+    }
+
+    /// <summary>Overdrive as it stands between battles: it fills as they fight, and stays until it's used.</summary>
+    private static void OverdriveGauge(float rx, float ry, float half, float bh, float full)
+    {
+        BlueBar(new Vector2(rx, ry), new Vector2(rx + half, ry + bh));
+        using (Use(Small)) Text(new Vector2(rx + 12 * S, ry + 2 * S), "OVERDRIVE", Orange);
+        using (Use(Menu))
+        {
+            var t = full >= 1 ? "100%" : $"{(int)(full * 100)}%";
+            Text(new Vector2(rx + half - 12 * S - Measure(t).X, ry + 1 * S), t, full >= 1 ? Gold : White);
+        }
+        var a = new Vector2(rx + 12 * S, ry + bh - 10 * S);
+        var b = a + new Vector2(half - 24 * S, 6 * S);
+        DL.AddRectFilled(a, b, U(0.02f, 0.05f, 0.12f, 0.9f));
+        if (full > 0)
+        {
+            var e = new Vector2(a.X + (b.X - a.X) * Math.Clamp(full, 0.01f, 1), b.Y);
+            var glow = full >= 1 ? 0.5f + 0.5f * MathF.Sin((float)ImGui.GetTime() * 4) : 0;
+            DL.AddRectFilledMultiColor(a, e, U(0.9f, 0.2f, 0.1f, 1f), U(1f, 0.75f + 0.2f * glow, 0.25f + 0.45f * glow, 1f), U(1f, 0.75f + 0.2f * glow, 0.25f + 0.45f * glow, 1f), U(0.9f, 0.2f, 0.1f, 1f));
+        }
+        DL.AddRect(a, b, U(BarEdge with { W = 0.7f }), 0, ImDrawFlags.None, 1f * S);
+    }
+
+    private void LimitCells(float rx, float ry, float half, float bh, Card card)
+    {
+        var c = card.Characteristics;
         BlueBar(new Vector2(rx, ry), new Vector2(rx + half, ry + bh));
         using (Use(Small)) Text(new Vector2(rx + 12 * S, ry + 2 * S), "LIMIT", Orange);
         var lvl = Math.Clamp(c.Limit, 0, 3);
@@ -539,21 +583,8 @@ public sealed partial class MainWindow
             var t = lvl == 0 ? "\u2014" : $"Lv {lvl}";
             Text(new Vector2(rx + half - 12 * S - Measure(t).X, ry + 1 * S), t, lvl == 0 ? Soft : White);
         }
-        var mx = rx + half + 12 * S;
-        BlueBar(new Vector2(mx, ry), new Vector2(x1, ry + bh));
-        using (Use(Small)) Text(new Vector2(mx + 12 * S, ry + 4 * S), "Mode", Gold);
-        using (Use(Menu))
-        {
-            var d = c.Mode.Trim() != "" ? c.Mode.Trim() : "\u2014";
-            d = Fit(d, x1 - mx - 130 * S);
-            Text(new Vector2(x1 - 14 * S - Measure(d).X, ry + (bh - Measure(d).Y) / 2), d, c.Mode.Trim() != "" ? White : Soft);
-        }
-        var (la, lb, ma, mb) = (new Vector2(rx, ry), new Vector2(rx + half, ry + bh), new Vector2(mx, ry), new Vector2(x1, ry + bh));
-        var mine = Mine(card);
-        if (QuickRow("##qlimit", la, lb, mine)) QuickChoice(la, lb, card, "Limit", lvl, ["None", "Level 1", "Level 2", "Level 3"], (k, v) => k.Characteristics.Limit = v);
-        if (QuickRow("##qmode", ma, mb, mine)) QuickMode(ma, mb, card);
-        var what = Modes.FirstOrDefault(m => m.Name.Equals(c.Mode.Trim(), StringComparison.OrdinalIgnoreCase)).What;
-        if (what != null && ImGui.IsWindowHovered() && ImGui.IsMouseHoveringRect(ma, mb)) ImGui.SetTooltip($"What builds their Limit: {what}.");
+        var (la, lb) = (new Vector2(rx, ry), new Vector2(rx + half, ry + bh));
+        if (QuickRow("##qlimit", la, lb, Mine(card))) QuickChoice(la, lb, card, "Limit", lvl, ["None", "Level 1", "Level 2", "Level 3"], (k, v) => k.Characteristics.Limit = v);
     }
 
     private const float PlateLabelW = 126;
@@ -616,7 +647,7 @@ public sealed partial class MainWindow
     }
 
     /// <summary>
-    /// Stats, laid out like the game's character info: LIMIT and Mode, Weapon and Armor beside the face, then
+    /// Stats, laid out like the game's character info: Overdrive and Mode, Weapon and Armor beside the face, then
     /// the stats in two columns, each on a purple bar with its number in a round badge. On your own, a click rolls it.
     /// </summary>
     private void StatsBody(float x0, float x1, float y, float bottom, Card card, Status status, PublicProfile prof)
@@ -630,7 +661,7 @@ public sealed partial class MainWindow
         BigFace(new Vector2(x0 + 6 * S, y + 4 * S), new Vector2(pw, ph), card, status);
         var rx = x0 + pw + 30 * S;
         var ry = y + 4 * S + (ph - (bh * 3 + gap * 2)) / 2;
-        LimitRow(rx, x1, ry, bh, card);
+        LimitRow(rx, x1, ry, bh, card, MyChar(prof) && Ses.Current!.ActiveCard == card.Id);
         ry += bh + gap;
         EquipRow(rx, x1, ry, bh, 110 * S, "weapon", "Weapon", worn, prof, false);
         ry += bh + gap;
@@ -1056,7 +1087,7 @@ public sealed partial class MainWindow
         CardPanel.Portrait(pp, new Vector2(pw, ph), ImageCache.PortraitUrl(status, card), card);
         var rx = x0 + pw + 30 * S;
         var ry = y + 4 * S + (ph - (bh * 3 + gap * 2)) / 2;
-        LimitRow(rx, x1, ry, bh, card);
+        LimitRow(rx, x1, ry, bh, card, MyChar(prof) && Ses.Current!.ActiveCard == card.Id);
         ry += bh + gap;
         EquipRow(rx, x1, ry, bh, 110 * S, "weapon", "Weapon", worn, prof);
         ry += bh + gap;
@@ -1345,6 +1376,7 @@ public sealed partial class MainWindow
     {
         var list = new List<MenuItem>();
         if (e.Item.UseLabel != "") list.Add(new MenuItem(e.Item.UseLabel, () => UseEntry(e)));
+        AddHeal(list, e);
         AddEquip(list, e);
         list.Add(new MenuItem(e.Shown ? "Stop showing" : "Show to others", () => ToggleShown(e)));
         list.Add(new MenuItem("Open in Items", () => { itemsFor = null; bankFor = null; giveTo = null; Page = Page.Items; itemsTab = 0; bagOpen = e.Id; }, Gap: true));

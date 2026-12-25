@@ -1566,12 +1566,11 @@ public sealed partial class MainWindow : Window
             Confirm.Ask("Turn off RP battles?",
                 "Until you turn them back on:\n\n"
                 + "\u2022 You can't start battles, and nobody can ask you to one.\n"
-                + "\u2022 You won't see battles going on around you.\n"
                 + "\u2022 The Battle button and right-click options are hidden.\n"
                 + (CombatStage.Fight != null && !CombatStage.Watching ? "\u2022 The battle you're in ends now.\n" : "")
-                + "\nYour profile, its stats and your battle setup stay as they are."
+                + "\nYou'll still see the battles going on around you. Your profile, its stats and your battle setup stay as they are."
                 + (c.Requests != 2 ? "\n\nIf it's only the requests, keep battles on and use \"Auto-deny player battles\" below instead." : ""),
-                "Turn off battles", () => { c.On = false; Plugin.Config.Save(); CombatStage.Stop(); }, no: "Keep them on");
+                "Turn off battles", () => { c.On = false; Plugin.Config.Save(); if (!CombatStage.Watching) CombatStage.Stop(); }, no: "Keep them on");
         if (!c.On) return;
         if (Options.Plate("Set up your moves", new Vector2(o.ValueX, o.Y), 220 * S)) Plugin.BattleSetup.Show();
         o.Y += 48 * S;

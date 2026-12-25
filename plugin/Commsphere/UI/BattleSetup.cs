@@ -140,7 +140,7 @@ public sealed class BattleSetupWindow : Window
     }
 
     /// <summary>You, as you'd walk into a battle: your numbers, your moves and what's in your bags.</summary>
-    public static Fighter Mine()
+    public static Fighter Mine(bool online = false)
     {
         var me = Plugin.Ot.LocalPlayer!;
         var sheet = MySheet();
@@ -163,9 +163,21 @@ public sealed class BattleSetupWindow : Window
         // if your profile describes one of these by name, that's shown with it
         foreach (var a in card?.Characteristics.Abilities ?? [])
             if (a.Text.Trim() != "" && mine.Moves.FindIndex(m => m.Name.Equals(a.Name.Trim(), StringComparison.OrdinalIgnoreCase)) is >= 0 and var at) mine.Moves[at] = mine.Moves[at] with { Text = a.Text.Trim() };
-        BattleItems.Pack(mine);
+        BattleItems.Pack(mine, !online);
+        mine.From = Vitals.Now(Vitals.Mine);
         mine.Frame = Cfg.Frames.GetValueOrDefault(mine.Picture);
         return mine;
+    }
+
+    /// <summary>One of your class's actions as you have it set up, by its number in the game. None if you've left it out.</summary>
+    public static Move? OwnMove(uint action) =>
+        JobMoves.Mine().FirstOrDefault(j => j.Id == action) is { } j && Setup(MySheet(), j) is { Use: true } set ? Move.From(j, set) : null;
+
+    /// <summary>Every one of them that heals outside a battle.</summary>
+    public static List<Move> Healing()
+    {
+        var sheet = MySheet();
+        return JobMoves.Mine().Select(j => (J: j, Set: Setup(sheet, j))).Where(x => x.Set.Use).Select(x => Move.From(x.J, x.Set)).Where(Vitals.Outside).ToList();
     }
 
     /// <summary>What you've renamed, put under another menu or left out, so your profile lists your moves the way you have them.</summary>
@@ -186,7 +198,7 @@ public sealed class BattleSetupWindow : Window
     }
 
     /// <summary>What the others need to know about you before a battle.</summary>
-    public static object Sheet() => new { n = MyCard()?.DisplayName(Plugin.Ot.LocalPlayer?.Name.TextValue ?? "") ?? "", p = new[] { 5, 5, 5, 5, 5, 5 }, r = Fight.Rules + 100 * (Plugin.Ot.LocalPlayer?.ClassJob.RowId ?? 0), w = Setup(MySheet(), "Victory pose").Action };
+    public static object Sheet() => new { n = MyCard()?.DisplayName(Plugin.Ot.LocalPlayer?.Name.TextValue ?? "") ?? "", p = new[] { 5, 5, 5, 5, 5, 5 }, r = Fight.Rules + 100 * (Plugin.Ot.LocalPlayer?.ClassJob.RowId ?? 0), w = Setup(MySheet(), "Victory pose").Action, c = Vitals.Now(Vitals.Mine) };
 
     private bool Begin()
     {
@@ -305,8 +317,11 @@ public sealed class BattleSetupWindow : Window
         var (hp, mp) = BattleStats.Pools(mineIs);
         Head("Your stats");
         ImGui.TextColored(Soft, "Set by your class, the same for everyone who plays it. Battles only ever use these.\nDuring one, point at anyone to see theirs.");
-        ImGui.TextColored(White, "HP"); ImGui.SameLine(110 * S); ImGui.TextColored(Gold, hp.ToString());
-        ImGui.SameLine(220 * S); ImGui.TextColored(White, "MP"); ImGui.SameLine(330 * S); ImGui.TextColored(Gold, mp.ToString());
+        ImGui.TextColored(White, "HP"); ImGui.SameLine(110 * S); ImGui.TextColored(Gold, $"{Vitals.Of(Vitals.Mine.Hp, hp)} / {hp}");
+        ImGui.SameLine(220 * S); ImGui.TextColored(White, "MP"); ImGui.SameLine(330 * S); ImGui.TextColored(Gold, $"{Vitals.Of(Vitals.Mine.Mp, mp)} / {mp}");
+        ImGui.TextColored(White, "Overdrive"); ImGui.SameLine(110 * S); ImGui.TextColored(Gold, $"{Vitals.Mine.Od / 10}%");
+        if (Vitals.Mine.Ails.Count > 0) { ImGui.SameLine(220 * S); ImGui.TextColored(Orange, string.Join(", ", Vitals.Mine.Ails.Select(a => $"{a.Key} ({Math.Max(1, Math.Ceiling((a.Value - DateTime.UtcNow).TotalMinutes)):0} min)"))); }
+        ImGui.TextColored(Soft, "These carry over from battle to battle. Heal with your abilities or items, or target an aetheryte beside you.");
         var eight = BattleStats.Of(mineIs);
         for (var i = 0; i < eight.Count; i++)
         {
@@ -354,8 +369,6 @@ public sealed class BattleSetupWindow : Window
         var a6 = Cfg.ClearScreen;
         if (ImGui.Checkbox("Hide everything but the chat during a battle", ref a6)) { Cfg.ClearScreen = a6; save = true; }
         if (ImGui.Checkbox("Battle music", ref a5)) { Cfg.Music = a5; save = true; }
-        var a7 = Cfg.FullOverdrive;
-        if (ImGui.Checkbox("Start with a full overdrive (not against other players)", ref a7)) { Cfg.FullOverdrive = a7; save = true; }
         var a8 = Cfg.HideName;
         if (ImGui.Checkbox("Hide my name (for recording, only on your screen)", ref a8)) { Cfg.HideName = a8; save = true; Disguise.Tick(true); }
         if (Cfg.HideName)
@@ -366,6 +379,26 @@ public sealed class BattleSetupWindow : Window
             if (ImGui.InputTextWithHint("##hideas", "Shown as", ref shown, 24)) { Cfg.HideNameAs = shown; save = true; Disguise.Tick(true); }
         }
         if (Cfg.MenuX >= 0 && Options.Btn("Put the battle menu back")) { Cfg.MenuX = Cfg.MenuY = -1; save = true; }
+
+        Head("Testing");
+        ImGui.TextColored(Soft, "Test items and a full overdrive aren't used against other players.");
+        var a7 = Cfg.FullOverdrive;
+        if (ImGui.Checkbox("Start with a full overdrive", ref a7)) { Cfg.FullOverdrive = a7; save = true; }
+        var v = Vitals.Mine;
+        foreach (var (label, item) in new[] { ("5 Potions", "Potion"), ("5 Hi-Potions", "Hi-Potion"), ("5 Ethers", "Ether"), ("5 Phoenix Downs", "Phoenix Down") })
+        {
+            if (Options.SmallBtn($"{label}##give")) { v.Given[item] = Math.Min(99, v.Given.GetValueOrDefault(item) + 5); save = true; }
+            ImGui.SameLine();
+        }
+        if (Options.SmallBtn("Take them back")) { v.Given.Clear(); save = true; }
+        if (v.Given.Any(g => g.Value > 0)) ImGui.TextColored(Soft, "You have: " + string.Join(", ", v.Given.Where(g => g.Value > 0).Select(g => $"{g.Value} {g.Key}")));
+        if (Options.SmallBtn("Halve my HP and MP")) { (v.Hp, v.Mp) = (Math.Max(1, v.Hp / 2), v.Mp / 2); save = true; }
+        ImGui.SameLine();
+        if (Options.SmallBtn("Poison me")) { v.Ails[nameof(Ail.Poison)] = DateTime.UtcNow.AddMinutes(3); v.Bitten = DateTime.UtcNow; save = true; }
+        ImGui.SameLine();
+        if (Options.SmallBtn("Fill my overdrive")) { v.Od = 1000; save = true; }
+        ImGui.SameLine();
+        if (Options.SmallBtn("Restore everything")) { Vitals.Restore(v); v.Used.Clear(); save = true; }
         if (save) Plugin.Config.Save();
     }
 

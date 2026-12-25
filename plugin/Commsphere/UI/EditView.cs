@@ -463,7 +463,7 @@ public sealed class EditView
         return o.Y + h;
     }
 
-    // the Stats page: the numbers on the name bar, LIMIT and Mode, then the stats themselves
+    // the Stats page: the numbers on the name bar, Overdrive or the limit break, Mode, then the stats themselves
     private static float StatsTab(Characteristics c, Vector2 o, float w)
     {
         var gap = 16 * S;
@@ -489,12 +489,16 @@ public sealed class EditView
         v = c.Mp; Field("mp", "MP", ref v, 24, new Vector2(X(3), ry), colW, "in-game, or 370/370"); c.Mp = v;
         }
         ry += FieldH * S;
-        using (Use(Small)) Text(new Vector2(X(0), ry), "Limit level", Teal);
-        ImGui.SetCursorScreenPos(new Vector2(X(0), ry + 19 * S));
-        var lim = Math.Clamp(c.Limit, 0, 3);
-        Options.Dropdown("##limit", "Limit level", ref lim, ["None", "Level 1", "Level 2", "Level 3"], colW);
-        c.Limit = lim;
-        v = c.Mode; Field("mode", "Mode", ref v, 32, new Vector2(X(1), ry), colW * 2 + 16 * S, "What pushes them to their limit: Stoic, Warrior, Comrade..."); c.Mode = v;
+        if (c.Kit is Kit.InGame or Kit.Unset)
+        {
+            using (Use(Small)) Text(new Vector2(X(0), ry), "Limit level", Teal);
+            ImGui.SetCursorScreenPos(new Vector2(X(0), ry + 19 * S));
+            var lim = Math.Clamp(c.Limit, 0, 3);
+            Options.Dropdown("##limit", "Limit level", ref lim, ["None", "Level 1", "Level 2", "Level 3"], colW);
+            c.Limit = lim;
+        }
+        else Fixed("Overdrive", $"{Vitals.Mine.Od / 10}%", new Vector2(X(0), ry));
+        v = c.Mode; Field("mode", "Mode", ref v, 32, new Vector2(X(1), ry), colW * 2 + 16 * S, "What charges them up: Stoic, Warrior, Comrade..."); c.Mode = v;
         return StatsPane(c, new Vector2(o.X, o.Y + h + gap), w) + 10 * S;
     }
 

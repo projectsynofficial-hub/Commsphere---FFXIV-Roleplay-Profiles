@@ -1489,7 +1489,7 @@ async function beat(req: Request, env: Env): Promise<Response> {
   // changes whenever one of their bonds does, so the plugin knows to look again
   const bm = await env.DB.prepare("SELECT COUNT(*) AS n, coalesce(MAX(updated), 0) AS last FROM bonds WHERE (from_char = ?1 OR to_char = ?1) AND status IN ('open','accepted')").bind(c.id).first<{ n: number; last: number }>();
   // someone asking them to battle (the plugin usually hears sooner, by looking when it notices somebody's attention)
-  const asked = b.battles === true ? await env.DB.prepare("SELECT COUNT(*) AS n FROM battle_people p JOIN battles x ON x.id = p.battle_id WHERE p.character_id = ? AND p.state = 'asked' AND x.status = 'open'").bind(c.id).first<{ n: number }>() : null;
+  const asked = b.battles === true ? await env.DB.prepare("SELECT COUNT(*) AS n FROM battle_people p JOIN battles x ON x.id = p.battle_id WHERE p.character_id = ?1 AND p.state = 'asked' AND x.status = 'open' UNION ALL SELECT COUNT(*) AS n FROM battle_aid WHERE to_char = ?1 ORDER BY n DESC LIMIT 1").bind(c.id).first<{ n: number }>() : null;
   return json({ battleAsk: asked?.n ?? 0, bondMark: `${bm?.n ?? 0}:${bm?.last ?? 0}`, groupInvites: g?.invites ?? 0, groupAsks: g?.asks ?? 0, ...(await scenesFor(env, c, b)), shown, gifts: gifts?.n ?? 0, lastGift: gifts?.last ?? 0 });
 }
 

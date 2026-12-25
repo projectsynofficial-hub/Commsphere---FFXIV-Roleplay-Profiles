@@ -13,7 +13,7 @@ An FFXIV roleplay profile plugin for Dalamud: TRP3-style RP profiles, items and 
 - Memory spheres: leave a moment in the world for others to find, play and answer
 - Scene memories: a Journal page for everyone who was there, once a scene ends
 - Bonds on both characters' profiles, once both agree
-- RP battles: turn-based, FFX-style, against NPCs or other players. Your job sets what each move does; the name, look and category are yours. Off until you turn them on in Settings > Battles
+- RP battles: turn-based, FFX-style, against NPCs or other players. Your job sets what each move does; the name, look and category are yours. You can turn them off in Settings > Battles
 - Blitzball teams: positions, matches, a hand-kept scoreboard, records
 
 ## Install (players)

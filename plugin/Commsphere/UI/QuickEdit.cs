@@ -187,7 +187,7 @@ public sealed partial class MainWindow
         OpenQuick(a, b, "Currently", [new QuickField("Currently", shown.Currently, 200, "Tending the bar at the Goblet...")], f => Send(f[0].Value.Trim()));
     }
 
-    /// <summary>LIMIT's other half: what pushes them to it, like the Mode the game shows beside Overdrive.</summary>
+    /// <summary>Overdrive's other half: what charges them up, like the Mode the game shows beside Overdrive.</summary>
     private static readonly (string Name, string What)[] Modes =
     [
         ("Stoic", "taking hits"), ("Warrior", "landing hits"), ("Comrade", "seeing friends get hurt"), ("Healer", "looking after others"),
@@ -197,19 +197,60 @@ public sealed partial class MainWindow
     private void QuickMode(Vector2 a, Vector2 b, Card card)
     {
         var now = card.Characteristics.Mode;
-        OpenQuick(a, b, "Mode", [new QuickField("Mode", now, 32, "What pushes them to their limit")],
+        OpenQuick(a, b, "Mode", [new QuickField("Mode", now, 32, "What charges them up")],
             f => { var v = f[0].Value.Trim(); EditCard(card, c => c.Characteristics.Mode = v); },
             Modes.Select(m => new QuickPick(m.Name, () => EditCard(card, c => c.Characteristics.Mode = m.Name), On: m.Name == now.Trim(), Right: m.What)).ToList());
     }
 
-    private void QuickNumbers(Vector2 a, Vector2 b, Card card)
+    /// <summary>Everything you have that heals outside a battle, for yourself or whoever you've targeted.</summary>
+    private void QuickHeal(Vector2 a, Vector2 b, string? who, string world)
+    {
+        var picks = new List<QuickPick>();
+        void Add(Move m, string right) => picks.Add(new(m.Name, () => { if (who == null) Vitals.Use(m, true, []); else Vitals.Use(m, false, [(who, world)]); }, Right: right));
+        foreach (var m in UI.BattleSetupWindow.Healing()) if (who == null || !m.SelfOnly) Add(m, $"{m.Cost} MP");
+        foreach (var s in BattleItems.All().Where(s => Vitals.Outside(s.Move))) Add(s.Move, $"{(s.Move.Hp > 0 ? s.Move.Hp + " HP" : "")}{(s.Move.Hp > 0 && s.Move.Mp > 0 ? ", " : "")}{(s.Move.Mp > 0 ? s.Move.Mp + " MP" : "")}  x{s.Count}");
+        if (picks.Count == 0) picks.Add(new("Nothing you have heals.", null));
+        OpenQuick(a, b, who == null ? Vitals.State() : $"Heal {Disguise.Of(who)}", null, null, picks);
+    }
+
+    /// <summary>Whoever else you have targeted, if it's a player.</summary>
+    private static (string Name, string World)? Aimed() =>
+        Plugin.Tm.Target is Dalamud.Game.ClientState.Objects.SubKinds.IPlayerCharacter p && p.GameObjectId != Plugin.Ot.LocalPlayer?.GameObjectId ? (p.Name.TextValue, p.HomeWorld.Value.Name.ExtractText()) : null;
+
+    /// <summary>What using a class action does to your battle HP, for its menu on your profile.</summary>
+    private static List<QuickPick> HealPicks(CharAbility a)
+    {
+        var picks = new List<QuickPick>();
+        if (a.Action == 0 || !Plugin.Config.Combat.On || UI.BattleSetupWindow.OwnMove(a.Action) is not { } m || !Vitals.Outside(m)) return picks;
+        picks.Add(new(m.SelfOnly ? "Heal yourself" : m.Area ? "Heal yourself and your party" : "Heal yourself", () => Vitals.Use(m, true, m.Area ? Nearby() : []), Right: $"{m.Cost} MP"));
+        if (!m.SelfOnly && !m.Area && Aimed() is { } t) picks.Add(new($"Heal {Disguise.Of(t.Name)}", () => Vitals.Use(m, false, [t]), Right: $"{m.Cost} MP"));
+        return picks;
+    }
+
+    private static List<(string Name, string World)> Nearby() => Together().Skip(1).Where(m => Duel.Here(m.Name, m.World) != null).Select(m => (m.Name, m.World)).ToList();
+
+    /// <summary>A potion of your own making, used on your battle HP or MP.</summary>
+    private static void AddHeal(List<MenuItem> list, BagEntry e)
+    {
+        if (!Plugin.Config.Combat.On || BattleItems.All().FirstOrDefault(s => s.Entry == e) is not { } s || !Vitals.Outside(s.Move)) return;
+        list.Add(new MenuItem("Use on your battle HP and MP", () => Vitals.Use(s.Move, true, [])));
+        if (Aimed() is { } t) list.Add(new MenuItem($"Use on {Disguise.Of(t.Name)}", () => Vitals.Use(s.Move, false, [t])));
+    }
+
+    private void QuickNumbers(Vector2 a, Vector2 b, Card card, string name, string world)
     {
         var n = card.Characteristics;
+        var heal = new List<QuickPick>();
+        if (Plugin.Config.Combat.On && Ses.Current is { } me && me.Name == name && me.World == world && me.ActiveCard == card.Id)
+        {
+            heal.Add(new("Heal yourself", () => QuickHeal(a, b, null, ""), Right: Vitals.State()));
+            if (Aimed() is { } t) heal.Add(new($"Heal {Disguise.Of(t.Name)}", () => QuickHeal(a, b, t.Name, t.World)));
+        }
         // these come from the class or the game
         if (BattleStats.Set(n))
         {
             OpenQuick(a, b, "Character bar", [new("Level", n.Level, 8, "in-game"), new("Next", n.Next, 16, "in-game")],
-                f => { var (lv, next) = (f[0].Value.Trim(), f[1].Value.Trim()); EditCard(card, c => { c.Characteristics.Level = lv; c.Characteristics.Next = next; }); });
+                f => { var (lv, next) = (f[0].Value.Trim(), f[1].Value.Trim()); EditCard(card, c => { c.Characteristics.Level = lv; c.Characteristics.Next = next; }); }, heal);
             return;
         }
         OpenQuick(a, b, "Character bar",
@@ -218,7 +259,7 @@ public sealed partial class MainWindow
             {
                 var v = f.Select(x => x.Value.Trim()).ToArray();
                 EditCard(card, c => { var k = c.Characteristics; (k.Level, k.Hp, k.Mp, k.Next) = (v[0], v[1], v[2], v[3]); });
-            });
+            }, heal);
     }
 
     private void QuickStat(Vector2 a, Vector2 b, Card card, Stat st, bool worn)

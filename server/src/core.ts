@@ -223,6 +223,8 @@ const LATE_COLUMNS = [
   "ALTER TABLE battles ADD COLUMN open INTEGER NOT NULL DEFAULT 0",
   "ALTER TABLE battles ADD COLUMN npcs TEXT NOT NULL DEFAULT ''",
   "CREATE INDEX IF NOT EXISTS battles_place ON battles(place, status)",
+  // how someone is between battles: HP and MP in thousandths, and whether anything ails them
+  "ALTER TABLE battle_prefs ADD COLUMN vit TEXT NOT NULL DEFAULT ''",
   // so the directory and Tonight stay quick with a lot of people in them
   "CREATE INDEX IF NOT EXISTS characters_lfrp ON characters(seen) WHERE lfrp = 1",
   "CREATE INDEX IF NOT EXISTS characters_seen ON characters(listed, seen)",
@@ -251,6 +253,8 @@ const LATE_TABLES = [
   "CREATE INDEX IF NOT EXISTS matches_when ON matches(status, starts)",
   "CREATE TABLE IF NOT EXISTS claims ( character_id INTEGER NOT NULL, item_id TEXT NOT NULL, rule TEXT NOT NULL, created INTEGER NOT NULL, PRIMARY KEY (character_id, item_id, rule) )",
   "CREATE TABLE IF NOT EXISTS battle_prefs ( character_id INTEGER PRIMARY KEY, on_ INTEGER NOT NULL DEFAULT 0, invites TEXT NOT NULL DEFAULT 'anyone', party TEXT NOT NULL DEFAULT '{}', updated INTEGER NOT NULL )",
+  "CREATE TABLE IF NOT EXISTS battle_aid ( id INTEGER PRIMARY KEY AUTOINCREMENT, to_char INTEGER NOT NULL, from_char INTEGER NOT NULL, label TEXT NOT NULL, hp INTEGER NOT NULL, mp INTEGER NOT NULL, cure INTEGER NOT NULL, created INTEGER NOT NULL )",
+  "CREATE INDEX IF NOT EXISTS battle_aid_to ON battle_aid(to_char)",
   "CREATE TABLE IF NOT EXISTS battle_blocks ( account_id TEXT NOT NULL, name_key TEXT NOT NULL, PRIMARY KEY (account_id, name_key) )",
   "CREATE TABLE IF NOT EXISTS battles ( id TEXT PRIMARY KEY, status TEXT NOT NULL, from_char INTEGER NOT NULL, to_char INTEGER NOT NULL, mine INTEGER NOT NULL, theirs INTEGER NOT NULL, created INTEGER NOT NULL, started INTEGER NOT NULL DEFAULT 0 )",
   "CREATE INDEX IF NOT EXISTS battles_created ON battles(created)",

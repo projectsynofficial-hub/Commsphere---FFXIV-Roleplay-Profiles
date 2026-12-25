@@ -23,7 +23,9 @@ function cleanSheet(v: unknown): string {
   const p = Array.isArray(s.p) ? s.p.slice(0, 6).map((x) => int(x, 1, 10)) : [];
   while (p.length < 6) p.push(5);
   while (p.reduce((a, b) => a + b, 0) > 30) p[p.indexOf(Math.max(...p))]--;
-  return JSON.stringify({ n: String(s.n ?? "").trim().slice(0, 40), p, r: int(s.r, 0, 9999), w: int(s.w, 0, 4000000) });
+  // how they come into it: HP, MP and overdrive in thousandths, then how many turns of poison, silence, darkness and slow are left
+  const c = Array.isArray(s.c) && s.c.length === 7 ? s.c.map((x, i) => int(x, i === 0 ? 1 : 0, i < 3 ? 1000 : 9)) : [];
+  return JSON.stringify({ n: String(s.n ?? "").trim().slice(0, 40), p, r: int(s.r, 0, 9999), w: int(s.w, 0, 4000000), c });
 }
 
 /** A move, cut down to what the others need to play it. */
@@ -165,7 +167,7 @@ async function state(env: Env, id: string, me: number, after: number, watch = fa
     people: list.map((p) => {
       let s: Obj = {};
       try { s = JSON.parse(p.sheet || "{}"); } catch { /* none */ }
-      return { id: p.character_id, name: p.name, world: p.world, display: shownName(p), face: p.face ?? "", side: p.side, state: p.state, lead: p.character_id === b!.from_char || p.character_id === b!.to_char, you: p.character_id === me, points: s.p ?? [], rules: s.r ?? 0, win: s.w ?? 0 };
+      return { id: p.character_id, name: p.name, world: p.world, display: shownName(p), face: p.face ?? "", side: p.side, state: p.state, lead: p.character_id === b!.from_char || p.character_id === b!.to_char, you: p.character_id === me, points: s.p ?? [], rules: s.r ?? 0, win: s.w ?? 0, carried: s.c ?? [] };
     }),
     npcs: JSON.parse(b.npcs || "[]"),
     wide: true,                              // moves for a whole side get through whole
@@ -190,12 +192,41 @@ export async function battleRoutes(req: Request, env: Env, m: string, path: stri
     const kept = JSON.stringify({ v: int(b.v, 0, 99), size: party.length + 1, list: party.filter((p) => known.has(p.k)) });
     const blocked = [...new Set((Array.isArray(b.blocked) ? b.blocked : []).slice(0, 200).map((x) => String(x).trim().toLowerCase().slice(0, 54)).filter((x) => /^[^@]+@[^@]+$/.test(x)))];
     const had = (await env.DB.prepare("SELECT name_key FROM battle_blocks WHERE account_id = ?").bind(account).all<{ name_key: string }>()).results.map((r) => r.name_key);
-    const work = [env.DB.prepare("INSERT INTO battle_prefs (character_id, on_, invites, party, updated) VALUES (?,?,?,?,?) ON CONFLICT(character_id) DO UPDATE SET on_ = excluded.on_, invites = excluded.invites, party = excluded.party, updated = excluded.updated")
-      .bind(c.id, b.on === true ? 1 : 0, invites, kept, now())];
+    const vit = Array.isArray(b.vit) && b.vit.length === 3 ? JSON.stringify(b.vit.map((x) => int(x, 0, 1000))) : "";
+    const work = [env.DB.prepare("INSERT INTO battle_prefs (character_id, on_, invites, party, updated, vit) VALUES (?,?,?,?,?,?) ON CONFLICT(character_id) DO UPDATE SET on_ = excluded.on_, invites = excluded.invites, party = excluded.party, updated = excluded.updated, vit = excluded.vit")
+      .bind(c.id, b.on === true ? 1 : 0, invites, kept, now(), vit)];
     for (const k of blocked.filter((k) => !had.includes(k))) work.push(env.DB.prepare("INSERT OR IGNORE INTO battle_blocks (account_id, name_key) VALUES (?,?)").bind(account, k));
     for (const k of had.filter((k) => !blocked.includes(k))) work.push(env.DB.prepare("DELETE FROM battle_blocks WHERE account_id = ? AND name_key = ?").bind(account, k));
     await env.DB.batch(work);
     return json({ ok: true });
+  }
+
+  // healing someone between battles. It only goes to people it would do something for, and says who they were, so nobody pays for nothing
+  if (m === "POST" && path === "/battles/aid") {
+    const account = await auth(req, env);
+    throttle(`battleaid:${account}`, 40, 60_000);
+    const b = await body<Obj>(req);
+    const me = await ownCharacter(env, account, int(b.characterId, 0, 1e12));
+    const hp = int(b.hp, 0, 400), mp = int(b.mp, 0, 100), cure = b.cure === true;
+    const label = String(b.label ?? "").replace(/[\u0000-\u001f]/g, " ").trim().slice(0, 40);
+    if ((!hp && !mp && !cure) || !label) throw new HttpError(400, "That wouldn't do anything.");
+    const keys = [...new Set((Array.isArray(b.to) ? b.to : []).slice(0, 8).map((o: Obj) => nameKey(String(o.name ?? "").slice(0, 32), String(o.world ?? "").slice(0, 20))))];
+    const took: Obj[] = [], work = [];
+    for (const k of keys) {
+      const t = await env.DB.prepare("SELECT ch.* FROM characters ch JOIN accounts acc ON acc.id = ch.account_id AND acc.banned = 0 WHERE ch.name_key = ?").bind(k).first<Obj>();
+      if (!t || t.account_id === account) continue;
+      const prefs = await prefsOf(env, t.id);
+      if (!prefs?.vit) continue;
+      // who may ask you to battle has nothing to do with who may heal you, but blocking and being offline still count
+      if (await refuses(env, { ...prefs, invites: "anyone" }, t, me)) continue;
+      const v = JSON.parse(String(prefs.vit)) as number[];
+      if (!((hp > 0 && v[0] < 1000) || (mp > 0 && v[1] < 1000) || (cure && v[2] > 0))) continue;
+      if (((await env.DB.prepare("SELECT COUNT(*) AS n FROM battle_aid WHERE to_char = ?").bind(t.id).first<{ n: number }>())?.n ?? 0) >= 20) continue;
+      took.push({ name: t.name, world: t.world });
+      work.push(env.DB.prepare("INSERT INTO battle_aid (to_char, from_char, label, hp, mp, cure, created) VALUES (?,?,?,?,?,?,?)").bind(t.id, me.id, label, hp, mp, cure ? 1 : 0, now()));
+    }
+    if (work.length) await env.DB.batch(work);
+    return json({ took });
   }
 
   // before asking: will they take it, and who's with them?
@@ -309,7 +340,12 @@ export async function battleRoutes(req: Request, env: Env, m: string, path: stri
     const me = await ownCharacter(env, account, int(url.searchParams.get("characterId"), 0, 1e12));
     const r = await env.DB.prepare("SELECT x.id FROM battle_people p JOIN battles x ON x.id = p.battle_id WHERE p.character_id = ? AND p.state = 'asked' AND x.status = 'open' AND x.created > ? AND (x.npcs = '' OR ? >= 2) ORDER BY x.created DESC LIMIT 1")
       .bind(me.id, now() - ANSWER_MS, int(url.searchParams.get("v"), 0, 99)).first<{ id: string }>();
-    return json(r ? await state(env, r.id, Number(me.id), 0) : { id: "" });
+    // what others have done for me since I last looked. It's handed over once
+    const aid = (await env.DB.prepare(
+      `SELECT a.id, a.label, a.hp, a.mp, a.cure, ch.name, json_extract(k.data_c, '$.first') AS first, json_extract(k.data_c, '$.last') AS last
+         FROM battle_aid a JOIN characters ch ON ch.id = a.from_char LEFT JOIN cards k ON k.id = ch.active_card AND k.hidden = 0 WHERE a.to_char = ? ORDER BY a.id LIMIT 20`).bind(me.id).all<Obj>()).results;
+    if (aid.length) await env.DB.prepare(`DELETE FROM battle_aid WHERE id IN (${aid.map(() => "?").join(",")})`).bind(...aid.map((a) => a.id)).run();
+    return json({ ...(r ? await state(env, r.id, Number(me.id), 0) : { id: "" }), aid: aid.map((a) => ({ from: shownName(a), label: a.label, hp: a.hp, mp: a.mp, cure: a.cure === 1 })) });
   }
 
   const at = path.match(/^\/battles\/(B-[A-Za-z0-9]+)(?:\/(answer|moves|leave|start))?$/);
@@ -360,6 +396,7 @@ export async function battleRoutes(req: Request, env: Env, m: string, path: stri
  */
 export async function forgetBattles(env: Env) {
   const t = now();
+  await env.DB.prepare("DELETE FROM battle_aid WHERE created < ?").bind(t - 15 * 60_000).run();
   const r = await env.DB.prepare(
     `SELECT x.id FROM battles x WHERE x.created < ?3
      OR (x.status IN ('done','off') AND x.created < ?1 AND NOT EXISTS (SELECT 1 FROM battle_people p WHERE p.battle_id = x.id AND p.seen > ?1))

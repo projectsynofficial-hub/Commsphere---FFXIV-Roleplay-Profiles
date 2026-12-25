@@ -127,7 +127,7 @@ public static class JobMoves
             boosts = evades || fx.Kind == 's' && fx.Parts.Any(p => p.Code is "hst" or "chr" or "foc" or "lck" or "aim" or "bsk" or "odg" or "mpr");
             if (!strikes) weight = fx.Kind switch { 'h' => recast >= 300 ? 2 : 1, 's' => 0, _ => 1 };
             kind = Under(id, category, fx, says, job, healer);
-            cost = fx.Kind switch { 'a' or 'h' => cost, 'r' => 12, 'e' => 5, _ => evades || fx.Has("odg") ? 3 : fx.Has("stn") || fx.Has("mpr") || fx.Has("grd") || fx.Has("shk") ? 0 : all ? 9 : 5 };
+            cost = Cost(fx, cost, all);
             return new JobMove(id, name, kind, level, cost, true, new MoveSetup { Heals = heals, Shields = evades || fx.Kind == 's' && !boosts, Boosts = boosts, Weight = weight, FromAfar = range > 5 || !strikes || category == 2 || Sent.Contains(id), Use = true, Ver = 4 },
                 evades || fx.Kind is 's' or 'h' && !party && !all, all, off || does != Does(says));
         }
@@ -145,6 +145,21 @@ public static class JobMoves
 
     // light magic, which is the only kind FFX counts as white: Holy, Glare, Dia and the like, and a paladin's
     private static readonly HashSet<uint> Holy = [139, 25860, 16533, 25859, 37009, 16532, 16535, 3571, 7384, 16458, 16459, 23270, 34662];
+
+    // what FFX's Special menu does for nothing: Cheer, Focus, Aim, Luck, Reflex, Guard and Sentinel, and what's its equal here
+    private static readonly HashSet<string> Free = ["chr", "foc", "lck", "aim", "rfx", "grd", "avl", "sen", "stn", "att", "shk", "ctr", "mpr"];
+
+    /// <summary>
+    /// What it costs, going by FFX: every skill and spell takes MP, and most of Special doesn't. Of those, Provoke, Threaten and
+    /// Entrust do. Anything that heals, hastens or shields is a spell there, so it's paid for here whatever menu it's in.
+    /// </summary>
+    public static int Cost(Fx fx, int usual, bool all) => fx.Kind switch
+    {
+        'a' or 'h' => usual,
+        'r' => 12,
+        'e' => fx.Has("prv") ? 4 : fx.Has("thr") ? 8 : 5,
+        _ => fx.Has("odg") ? 8 : fx.Has("prv") ? 4 : fx.Parts.All(p => Free.Contains(p.Code)) ? 0 : all ? 9 : 5,
+    };
 
     /// <summary>
     /// The menu FFX would have it under. Skill is anything done with a weapon, breaks and delays among them. Special is what isn't

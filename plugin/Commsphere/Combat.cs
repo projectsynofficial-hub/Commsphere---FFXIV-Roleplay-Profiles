@@ -73,6 +73,7 @@ public sealed class CombatConfig
     public float MenuY { get; set; } = -1;
     public Dictionary<string, float[]> Frames { get; set; } = [];   // picture address -> middle across, middle down, width (parts of the picture)
     public Dictionary<string, FightSheet> Sheets { get; set; } = [];
+    public Dictionary<string, Vital> Vitals { get; set; } = [];     // how each of your characters is between battles
 }
 
 public enum MoveKind { Attack, Skill, Special, White, Black, Item, Defend, Overdrive, Switch }
@@ -223,6 +224,7 @@ public sealed class Fighter
     public Nums Stats => Job != 0 ? Arts.Of(Job) : new(Points[1], Points[3], Points[2], Points[3], Points[4], 5, Points[5], Points[5]);
     public List<Move> Moves = [];
     public Dictionary<string, int> Bag = [];   // how many of each item are left
+    public Dictionary<string, int> Packed = [];   // and how many there were
 
     public int Hp, Mp;
     public float Overdrive;       // 0 to 1
@@ -295,7 +297,19 @@ public sealed class Fighter
     /// <summary>One tick of waiting: 13 at agility 1 down to 8.5 at 10, so quick people come up sooner.</summary>
     public float Tick => (13.5f - 0.5f * Stats.Agility) * Arts.Build(Job).Wait * (Has(Ail.Haste) ? 0.5f : Has(Ail.Slow) ? 2 : 1);
 
-    public void Ready() { Hp = MaxHp; Mp = MaxMp; Clock = Tick * 3; }
+    /// <summary>How they come into it, as Vitals sends it; none at all is fresh.</summary>
+    public int[]? From;
+    public int Left;              // the HP they had when they left
+
+    public void Ready()
+    {
+        Hp = MaxHp; Mp = MaxMp; Clock = Tick * 3;
+        if (From is not { Length: 7 } was) return;
+        Hp = Math.Max(1, Vitals.Of(was[0], MaxHp));
+        Mp = Vitals.Of(was[1], MaxMp);
+        Overdrive = Math.Clamp(was[2], 0, 1000) / 1000f;
+        for (var i = 0; i < Vitals.Lasting.Length; i++) if (was[3 + i] > 0) On[Vitals.Lasting[i]] = was[3 + i];
+    }
 }
 
 public enum Outcome { Hit, Graze, Miss, Critical, Heal, Defend }
@@ -326,7 +340,7 @@ public sealed record Blow(int Number, Fighter By, Fighter To, Move Move, Outcome
 public sealed class Fight(Func<int, int>? roll = null)
 {
     /// <summary>Goes up whenever a change here would make the same battle come out differently. Only the same ones can play together.</summary>
-    public const int Rules = 6;
+    public const int Rules = 7;
 
     /// <summary>How many players a side has on the field at once, as in FFX. The others wait and are switched in.</summary>
     public const int Front = 3;
@@ -563,6 +577,7 @@ public sealed class Fight(Func<int, int>? roll = null)
     /// <summary>Somebody's gone. If it was their turn it's the next one's. True if that ends it.</summary>
     public bool Leave(Fighter f)
     {
+        if (!f.Gone) f.Left = f.Hp;
         f.Hp = 0; f.Overdrive = 0; f.Gone = true;
         f.Fall();
         Ticks.Clear();

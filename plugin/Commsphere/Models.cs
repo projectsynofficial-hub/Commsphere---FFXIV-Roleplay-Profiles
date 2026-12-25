@@ -49,6 +49,7 @@ public class Characteristics
     public uint Class { get; set; }
     public int ClassLevel { get; set; }
     public int[] Real { get; set; } = [];               // In-Game: HP, MP, then the attributes in BattleStats' order
+    public int[] Vital { get; set; } = [];              // battle HP, MP and overdrive as they stand, in thousandths
     public Dictionary<string, string> Moves { get; set; } = [];     // Battle Ready: what they've renamed, moved to another menu or left out
     public bool StatsSet { get; set; }                  // the eight have been put in once (so taking them all out sticks)
 
@@ -77,6 +78,7 @@ public class CharAbility
     public string Cost { get; set; } = "";              // MP, shown in the badge; empty = free
     public string Text { get; set; } = "";
     public string Rolls { get; set; } = "";             // a stat's name or dice, rolled when it's used
+    [System.Text.Json.Serialization.JsonIgnore] public uint Action { get; set; }   // the class action it is, when it's one
     public CharAbility Copy() => (CharAbility)MemberwiseClone();
 }
 

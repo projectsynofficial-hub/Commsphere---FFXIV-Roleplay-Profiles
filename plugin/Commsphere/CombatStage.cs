@@ -190,6 +190,8 @@ public static unsafe class CombatStage
     {
         if (Fight == null && actors.Count == 0) return;
         var finished = Now is Phase.Won or Phase.Lost;
+        if (Fight != null && !Watching)
+            try { Vitals.After(Fight, Online); } catch (Exception e) { Plugin.Log.Warning(e, "Commsphere battle: couldn't keep how you came out of it"); }
         Fight = null;
         if (Watching)
         {
@@ -2011,7 +2013,11 @@ public static unsafe class CombatStage
 
             switch (Now)
             {
-                case Phase.Glass when Age > (Cfg.Glass ? 2.9 : 0.4): NextTurn(); break;
+                case Phase.Glass when Age > (Cfg.Glass ? 2.9 : 0.4):
+                    // whoever's still hurt from the last one looks it
+                    foreach (var f in Fight.Field.Where(f => f.Low)) if (Of(f) is { Human: true, Holding: 0 } hurt) hurt.Pose(Winded, WindedStart);
+                    NextTurn();
+                    break;
                 case Phase.Write when DateTime.UtcNow >= fireAt && Picked is { } m && PickedTarget is { } to:
                     var blow = Fight.Roll(m, to, string.Join("\n", posts));
                     Unpick();

@@ -298,6 +298,7 @@ public sealed partial class MainWindow
         var it = e.Item;
         var list = new List<MenuItem>();
         if (it.UseLabel != "") list.Add(new MenuItem(it.UseLabel, () => UseEntry(e)));
+        AddHeal(list, e);
         list.Add(new MenuItem("Inspect", () => { itemsTab = 0; bagOpen = e.Id; }));
         list.Add(new MenuItem("Give...", () => StartGive(e)));
         list.Add(new MenuItem("Put in a stash...", () => { putEntry = e; pendingPopup = "putpop"; Workshop.LookAround(true); }));
@@ -1169,7 +1170,7 @@ public sealed partial class MainWindow
 
                     o.Heading("In a battle");
                     var bi = Math.Max(0, Array.IndexOf(BattleKinds, d.Battle));
-                    o.Choice("Does", ref bi, ["Nothing", "Restores HP", "Restores MP", "Restores both", "Revives an ally", "Damages an enemy"], "Shows it in the Item menu during battles.");
+                    o.Choice("Does", ref bi, ["Nothing", "Restores HP", "Restores MP", "Restores both", "Revives an ally", "Damages an enemy"], "Shows it in the Item menu during battles. Healing ones work between battles too. With Used up on, each one used is gone.");
                     d.Battle = BattleKinds[Math.Clamp(bi, 0, BattleKinds.Length - 1)];
                     if (d.Battle != "") { var bp = d.BattlePower; o.Choice("How much", ref bp, ["A little", "Some", "A lot"], ""); d.BattlePower = bp; }
 

@@ -19,6 +19,7 @@ public class DuelPerson
     public bool You { get; set; }
     public int[] Points { get; set; } = [];
     public uint Win { get; set; }                  // their victory pose
+    public int[] Carried { get; set; } = [];       // how they come into it, from their last one
     /// <summary>Which version of the battle they play by, and in the hundreds, their class. It goes as one number so it needs nothing new of the server.</summary>
     [System.Text.Json.Serialization.JsonPropertyName("rules")] public int Sent { get; set; }
     [System.Text.Json.Serialization.JsonIgnore] public int Rules => Sent % 100;
@@ -92,6 +93,7 @@ public class DuelState
     public List<DuelMove> Moves { get; set; } = [];
     public List<DuelNpc> Npcs { get; set; } = [];
     public bool Party { get; set; }                // a party against NPCs
+    public List<DuelAid> Aid { get; set; } = [];   // what's been done for you since you last looked
     public bool Wide { get; set; }                 // the server passes on moves for a whole side
 }
 
@@ -267,7 +269,7 @@ public static class Duel
     private static void SendPrefs(bool now = false, Action? then = null)
     {
         var party = new List<object>();
-        var key = $"{Cfg.On}|{Cfg.Requests}|{string.Join(",", Cfg.Blocked)}|{string.Join(",", Plugin.Config.Ignored)}";
+        var key = $"{Cfg.On}|{Cfg.Requests}|{string.Join(",", Cfg.Blocked)}|{string.Join(",", Plugin.Config.Ignored)}|{string.Join(",", Vitals.Need)}";
         if (Cfg.ShowParty)
             foreach (var m in UI.MainWindow.Together().Skip(1))
             {
@@ -280,7 +282,7 @@ public static class Duel
         nextPrefs = DateTime.UtcNow.AddSeconds(15);
         telling = true;
         var me = Me;
-        var what = new { characterId = me, on = Cfg.On, invites = Cfg.Requests switch { 1 => "bonds", 2 => "nobody", _ => "anyone" }, v = Speaks, blocked = Cfg.Blocked.Concat(Plugin.Config.Ignored).Distinct().ToList(), party };
+        var what = new { characterId = me, on = Cfg.On, invites = Cfg.Requests switch { 1 => "bonds", 2 => "nobody", _ => "anyone" }, v = Speaks, vit = Vitals.Need, blocked = Cfg.Blocked.Concat(Plugin.Config.Ignored).Distinct().ToList(), party };
         Task.Run(async () =>
         {
             try { await Plugin.Api.BattlePrefs(what); prefsSent = key; prefsFor = me; }
@@ -330,12 +332,13 @@ public static class Duel
         {
             // your party's looking at something that isn't a player: that could be them asking you along
             if (t >= nextGlance) { nextGlance = t.AddSeconds(5); if (PartyLooking()) hinted = true; }
-            if (busy || t < nextLook || CombatStage.Busy || Cfg.Requests == 2 || Plugin.Cond[ConditionFlag.InCombat] || Plugin.Cond[ConditionFlag.BoundByDuty]) return;
+            if (busy || t < nextLook || CombatStage.Busy || Cfg.Requests == 2 && !Vitals.Hurt || Plugin.Cond[ConditionFlag.InCombat] || Plugin.Cond[ConditionFlag.BoundByDuty]) return;
             nextLook = t.AddSeconds(3);
             if (!Watched() && !hinted) return;
             hinted = false;
             Go(() => Plugin.Api.BattleWaiting(Me), s =>
             {
+                Vitals.Got(s.Aid);
                 if (s.Id == "" || Now != Stage.None || turnedDown.Contains(s.Id)) return;
                 // only your own party can ask you along
                 if (s.Party && s.People.FirstOrDefault(p => p.Lead) is var who && !UI.MainWindow.Together().Any(m => m.Name == who?.Name && m.World == who.World)) { turnedDown.Add(s.Id); return; }
@@ -372,6 +375,8 @@ public static class Duel
     }
 
     private static bool hinted;
+    /// <summary>Somebody's just healed you in the game: it may count here too, once it's got to the server.</summary>
+    public static void Healed() { if (!hinted && Vitals.Hurt) { hinted = true; nextLook = DateTime.UtcNow.AddSeconds(2); } }
     public static void Waiting(int n) { if (n > 0) { hinted = true; Hint(); } }
 
     private static void Poll(DuelState st)
@@ -428,10 +433,11 @@ public static class Duel
         foreach (var p in s.People.Where(p => p.State is not ("out" or "asked")))     // in the same order for everyone
         {
             var o = p.You ? Plugin.Ot.LocalPlayer : Here(p.Name, p.World);
-            var f = p.You ? UI.BattleSetupWindow.Mine() : new Fighter { Name = p.Display, ObjectId = o?.GameObjectId ?? 0, Picture = o == null ? "" : UI.BattleSetupWindow.PictureOf(o.GameObjectId) };
+            var f = p.You ? UI.BattleSetupWindow.Mine(true) : new Fighter { Name = p.Display, ObjectId = o?.GameObjectId ?? 0, Picture = o == null ? "" : UI.BattleSetupWindow.PictureOf(o.GameObjectId) };
             f.Ours = p.Side == me.Side;
             f.Player = true;
             f.Job = p.Job;
+            f.From = p.Carried;          // as the server has it, yours too, so everyone starts from the same
             if (!p.You) f.Win = p.Win;
             order.Add(f);
             ids[f] = p.Id;

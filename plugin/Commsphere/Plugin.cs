@@ -141,6 +141,7 @@ public sealed class Plugin : IDalamudPlugin
         try { Spectate.Tick(); } catch (Exception e) { Log.Error(e, "Commsphere battles nearby"); }
         CombatStage.Tick();
         FoeMoves.Tick();
+        try { Vitals.Tick(); } catch (Exception e) { Log.Error(e, "Commsphere: between battles"); }
         BattleTrace.Tick();
     }
 

@@ -39,27 +39,41 @@ public sealed partial class MainWindow
             var between = (x1 - x0) * 0.04f;
             var size = new Vector2((x1 - x0 - side * 2 - between) / 2, 36 * S);
             var pitch = 48 * S;
-            Vector2 At(int i) => new(o.X + side + i % 2 * (size.X + between), o.Y + 8 * S + i / 2 * pitch);
-            for (var i = 0; i < list.Count; i++)
+            var room = card.Characteristics.Abilities.Count(x => !set || x.Kind == 4) < MaxCharAbilities;
+            var top = o.Y + 8 * S;
+            // what they do in a fight, then what they do with a ball
+            foreach (var ball in new[] { false, true })
             {
-                var (a, idx) = list[i];
-                var p = At(i);
-                var (click, hov) = Hit($"##cab{idx}", p, size);
-                if (hov) abilityHelp = a.Text.Trim() != "" ? a.Text.Trim() : AbilityKinds[Math.Clamp(a.Kind, 0, AbilityKinds.Length - 1)];
-                StatBar(p, size, a.Name.Trim(), a.Cost.Trim(), hov && mine, Math.Clamp(a.Kind, 0, AbilityKinds.Length - 1));
-                if (click && mine && idx >= 0) QuickCharAbility(p, p + size, card, idx, worn);
-                else if (click && worn) OpenQuick(p, p + size, a.Name.Trim(), null, null, [new($"Use {a.Name.Trim()}", () => RollCommand.UseAbility(a), Right: a.Rolls != "" ? $"rolls {a.Rolls}" : "")]);
+                var part = list.Where(e => e.A.Kind == 4 == ball).ToList();
+                var add = mine && room && (ball || !set);
+                if (part.Count == 0 && !add) continue;
+                if (ball)
+                {
+                    using (Use(Menu)) Text(new Vector2(o.X + side + 2 * S, top), "Blitzball", Gold);
+                    DL.AddRectFilledMultiColor(new Vector2(o.X + side, top + 30 * S), new Vector2(x1 - side, top + 31.5f * S), U(Gold with { W = 0.8f }), U(Gold with { W = 0f }), U(Gold with { W = 0f }), U(Gold with { W = 0.8f }));
+                    top += 42 * S;
+                }
+                Vector2 At(int i) => new(o.X + side + i % 2 * (size.X + between), top + i / 2 * pitch);
+                for (var i = 0; i < part.Count; i++)
+                {
+                    var (a, idx) = part[i];
+                    var p = At(i);
+                    var (click, hov) = Hit($"##cab{idx}", p, size);
+                    if (hov) abilityHelp = a.Text.Trim() != "" ? a.Text.Trim() : AbilityKinds[Math.Clamp(a.Kind, 0, AbilityKinds.Length - 1)];
+                    StatBar(p, size, a.Name.Trim(), a.Cost.Trim(), hov && mine, Math.Clamp(a.Kind, 0, AbilityKinds.Length - 1));
+                    if (click && mine && idx >= 0) QuickCharAbility(p, p + size, card, idx, worn);
+                    else if (click && worn && HealPicks(a) is var heals) OpenQuick(p, p + size, a.Name.Trim(), null, null, [.. heals, new(heals.Count > 0 ? "Say it in chat" : $"Use {a.Name.Trim()}", () => RollCommand.UseAbility(a), Right: a.Rolls != "" ? $"rolls {a.Rolls}" : "")]);
+                }
+                if (add)
+                {
+                    var p = At(part.Count);
+                    var (click, hov) = Hit($"##cabadd{ball}", p, size);
+                    StatBar(p, size, ball ? "Add a blitzball technique" : "Add an ability", "+", hov, -1, 0.45f);
+                    if (click) { if (ball) AddOf(p, p + size, card, 4); else QuickAddAbility(p, p + size, card); }
+                }
+                top += (part.Count + (add ? 1 : 0) + 1) / 2 * pitch + 8 * S;
             }
-            var rows = (list.Count + 1) / 2;
-            if (mine && (set ? list.Count(e => e.I >= 0) : list.Count) < MaxCharAbilities)
-            {
-                var p = At(list.Count);
-                var (click, hov) = Hit("##cabadd", p, size);
-                StatBar(p, size, set ? "Add a blitzball technique" : "Add an ability", "+", hov, -1, 0.45f);
-                if (click) { if (set) AddOf(p, p + size, card, 4); else QuickAddAbility(p, p + size, card); }
-                rows = list.Count / 2 + 1;
-            }
-            ImGui.SetCursorScreenPos(new Vector2(o.X, o.Y + 14 * S + rows * pitch));
+            ImGui.SetCursorScreenPos(new Vector2(o.X, top + 6 * S));
             ImGui.Dummy(new Vector2(1, 1));
         }
         ImGui.EndChild();
@@ -155,7 +169,7 @@ public sealed partial class MainWindow
 
     /// <summary>First which kind, then the ones the game has (one click adds it) or their own.</summary>
     private void QuickAddAbility(Vector2 a, Vector2 b, Card card)
-        => OpenQuick(a, b, "Add an ability", null, null, AbilityKinds.Select((k, i) => new QuickPick(k, () => AddOf(a, b, card, i))).ToList());
+        => OpenQuick(a, b, "Add an ability", null, null, AbilityKinds.Select((k, i) => (k, i)).Where(x => x.i != 4).Select(x => new QuickPick(x.k, () => AddOf(a, b, card, x.i))).ToList());
 
     private void AddOf(Vector2 a, Vector2 b, Card card, int kind)
     {

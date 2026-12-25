@@ -516,7 +516,9 @@ CREATE INDEX IF NOT EXISTS matches_when ON matches(status, starts);
 
 -- Battles between players: what each character allows, who they've blocked, requests and battles, who's in them, and the moves.
 -- Nothing here is kept longer than a day, apart from the first two.
-CREATE TABLE IF NOT EXISTS battle_prefs ( character_id INTEGER PRIMARY KEY, on_ INTEGER NOT NULL DEFAULT 0, invites TEXT NOT NULL DEFAULT 'anyone', party TEXT NOT NULL DEFAULT '{}', updated INTEGER NOT NULL );
+CREATE TABLE IF NOT EXISTS battle_prefs ( character_id INTEGER PRIMARY KEY, on_ INTEGER NOT NULL DEFAULT 0, invites TEXT NOT NULL DEFAULT 'anyone', party TEXT NOT NULL DEFAULT '{}', updated INTEGER NOT NULL, vit TEXT NOT NULL DEFAULT '' );
+CREATE TABLE IF NOT EXISTS battle_aid ( id INTEGER PRIMARY KEY AUTOINCREMENT, to_char INTEGER NOT NULL, from_char INTEGER NOT NULL, label TEXT NOT NULL, hp INTEGER NOT NULL, mp INTEGER NOT NULL, cure INTEGER NOT NULL, created INTEGER NOT NULL );
+CREATE INDEX IF NOT EXISTS battle_aid_to ON battle_aid(to_char);
 CREATE TABLE IF NOT EXISTS battle_blocks ( account_id TEXT NOT NULL, name_key TEXT NOT NULL, PRIMARY KEY (account_id, name_key) );
 CREATE TABLE IF NOT EXISTS battles ( id TEXT PRIMARY KEY, status TEXT NOT NULL, from_char INTEGER NOT NULL, to_char INTEGER NOT NULL, mine INTEGER NOT NULL, theirs INTEGER NOT NULL, created INTEGER NOT NULL, started INTEGER NOT NULL DEFAULT 0, place TEXT NOT NULL DEFAULT '', open INTEGER NOT NULL DEFAULT 0, npcs TEXT NOT NULL DEFAULT '' );
 CREATE INDEX IF NOT EXISTS battles_created ON battles(created);
