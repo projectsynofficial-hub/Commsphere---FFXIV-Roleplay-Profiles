@@ -14,11 +14,11 @@ public class DuelNpc
     public int[] Points { get; set; } = [];
 
     /// <summary>Them in the battle, the same for everyone.</summary>
-    public Fighter Fighter(int players, int foes)
+    public Fighter Fighter(int players, int foes, bool wild = false)
     {
         var f = new Fighter { Name = Name, Ours = Side == 0, Boss = Boss, ObjectId = ulong.TryParse(Id, System.Globalization.NumberStyles.HexNumber, null, out var id) ? id : 0 };
         if (Points.Length == 6) f.Points = [.. Points];
-        if (Side != 0) f.HpTimes = Fight.FoeHp(players, foes, Boss);
+        if (Side != 0) f.HpTimes = Fight.FoeHp(players, foes, Boss) * (wild ? Wander.Lighter(foes) : 1);
         return f;
     }
 }
@@ -27,7 +27,7 @@ public class DuelNear { public List<string> Ids { get; set; } = []; }
 
 public sealed partial class Api
 {
-    public Task<DuelState> BattleShow(long me, string place, object sheet, object npcs) => Send<DuelState>(HttpMethod.Post, "/battles/show", new { characterId = me, place, sheet, npcs });
+    public Task<DuelState> BattleShow(long me, string place, object sheet, object npcs, bool wild) => Send<DuelState>(HttpMethod.Post, "/battles/show", new { characterId = me, place, sheet, npcs, wild });
     public Task<DuelNear> BattlesNear(long me, string place) => Send<DuelNear>(HttpMethod.Get, $"/battles/near?characterId={me}&place={Uri.EscapeDataString(place)}");
     public Task<DuelState> BattleWatch(string id, long me, int after) => Send<DuelState>(HttpMethod.Get, $"/battles/{id}?characterId={me}&after={after}&watch=1");
 }
@@ -62,16 +62,27 @@ public static class Spectate
         cast = [.. who];
         sent = 0;
         waiting.Clear();
-        ping = DateTime.UtcNow.AddSeconds(30);
+        ping = DateTime.UtcNow.AddSeconds(6);
+        (last, handing) = (null, null);
         // anyone else in it is played from here, players on your side included
         var npcs = who.Where(f => !f.Me).Select(f => new { id = f.ObjectId.ToString("X"), name = f.Name, side = f.Ours ? 0 : 1, boss = f.Boss, points = f.Points }).ToList();
         var mine = cast;
-        Go(() => Plugin.Api.BattleShow(Me, Place(), UI.BattleSetupWindow.Sheet(), npcs), s =>
+        var wild = CombatStage.Wild;
+        Go(() => Plugin.Api.BattleShow(Me, Place(), UI.BattleSetupWindow.Sheet(), npcs, wild), s =>
         {
             if (showing && cast == mine) shown = s.Id;
             else Leave(s.Id, false);
         }, () => { if (cast == mine) showing = false; });
     }
+
+    private static DuelState? last;
+    private static Action? handing;
+
+    /// <summary>Yours, that people are watching: hands it over to be played together, then does what's asked.</summary>
+    public static bool HandOver(Action then) { if (!showing || shown == "") return false; handing = then; return true; }
+
+    /// <summary>They're in the battle you're watching.</summary>
+    public static bool Fighting(ulong id) => CombatStage.Watching && watched?.Npcs.Count > 0 && people.Values.Any(f => f.ObjectId == id && !f.Gone);
 
     public static void Sent(Blow b)
     {
@@ -115,8 +126,8 @@ public static class Spectate
             Action after;
             try { var r = await asked; after = () => then(r); }
             catch (Exception e) { Plugin.Log.Debug("Commsphere battles nearby: " + e.Message); after = () => failed?.Invoke(); }
-            busy = false;
-            await Plugin.Framework.RunOnFrameworkThread(after);
+            // free again only once what came back has been dealt with, or the next look would ask for the same thing twice
+            await Plugin.Framework.RunOnFrameworkThread(() => { busy = false; after(); });
         });
     }
 
@@ -126,17 +137,29 @@ public static class Spectate
         if (!Ready) { if (CombatStage.Watching) CombatStage.Stop(); return; }
         if (showing && !busy && shown != "")
         {
-            if (waiting.TryPeek(out var mv))
+            // somebody's been let in, so from here it's one everyone plays together
+            if (handing != null)
             {
-                if (t < ping.AddSeconds(-29)) return;       // a moment after a failed one
-                var n = sent + 1;
-                Go(() => Plugin.Api.BattleMove(shown, Me, n, mv), _ => { sent = n; if (waiting.Count > 0) waiting.Dequeue(); ping = DateTime.UtcNow.AddSeconds(30); }, () => End(false));
+                var (to, id, me) = (handing, shown, cast.FirstOrDefault(f => f.Me));
+                handing = null;
+                if (me == null || last == null || CombatStage.Fight == null) return;
+                (shown, showing) = ("", false);
+                Duel.Adopt(last, cast, sent, [.. waiting]);
+                waiting.Clear();
+                cast = [];
+                to();
+                return;
             }
-            else if (t > ping)
+            // still here, while you write, and is anyone asking to join?
+            if (t > ping)
             {
-                // still here, while you write
-                ping = t.AddSeconds(30);
-                Go(() => Plugin.Api.Battle(shown, Me, 100000), _ => { });
+                ping = t.AddSeconds(5);
+                Go(() => Plugin.Api.Battle(shown, Me, 100000), s => { last = s; Duel.Heard(s); });
+            }
+            else if (waiting.TryPeek(out var mv))
+            {
+                var n = sent + 1;
+                Go(() => Plugin.Api.BattleMove(shown, Me, n, mv), _ => { sent = n; if (waiting.Count > 0) waiting.Dequeue(); }, () => End(false));
             }
             return;
         }
@@ -179,23 +202,23 @@ public static class Spectate
     private static void Begin(DuelState s)
     {
         seen.Add(s.Id);
-        if (s.Status != "on" || CombatStage.Fight != null || Duel.Now != Duel.Stage.None || s.People.Any(p => p.State is not ("out" or "asked") && p.Rules != Fight.Rules)) return;
+        if (s.Status != "on" || CombatStage.Fight != null || Duel.Now != Duel.Stage.None || s.People.Any(p => p.Began && p.Rules != Fight.Rules)) return;
         Forget();
-        foreach (var p in s.People.Where(p => p.State is not ("out" or "asked")))
+        foreach (var p in s.People.Where(p => p.Began))
         {
             var o = Duel.Here(p.Name, p.World);
             var f = new Fighter { Name = p.Display, Ours = p.Side == 0, ObjectId = o?.GameObjectId ?? 0, Player = true, Win = p.Win, Job = p.Job, From = p.Carried };
             order.Add(f);
             people[p.Id] = f;
         }
-        foreach (var n in s.Npcs) order.Add(n.Fighter(people.Count, s.Npcs.Count(x => x.Side != 0)));
+        foreach (var n in s.Npcs) order.Add(n.Fighter(people.Count, s.Npcs.Count(x => x.Side != 0), s.Wild));
         // nobody to see on one side: it's too far off, so look again later
         bool Seen(bool side) => order.Any(f => f.Ours == side && Plugin.Ot.Any(o => o.GameObjectId == f.ObjectId));
         if (!Seen(true) || !Seen(false)) { Forget(); seen.Remove(s.Id); return; }
         watched = s;
         applied = 0;
         quiet = DateTime.UtcNow;
-        if (!CombatStage.Watch([.. order], s.Npcs.Count == 0 || s.Party)) { Forget(); return; }
+        if (!CombatStage.Watch([.. order])) { Forget(); return; }
         // whatever happened before you got here has happened
         Take(s);
         while (moves.TryDequeue(out var m)) if (!CombatStage.CatchUp(By(m), m)) { CombatStage.Stop(); return; }
@@ -204,10 +227,23 @@ public static class Spectate
 
     private static void Take(DuelState s)
     {
+        watched = s;
         foreach (var m in s.Moves.Where(m => m.N > applied).OrderBy(m => m.N)) { applied = m.N; moves.Enqueue(m); }
     }
 
     private static Fighter? By(DuelMove m) => m.Left == 0 && watched?.Npcs.Count > 0 ? m.B >= 0 && m.B < order.Count ? order[m.B] : null : people.GetValueOrDefault(m.By);
+
+    /// <summary>Somebody's come in, or back.</summary>
+    public static void Arrived(DuelMove m)
+    {
+        if (watched?.People.FirstOrDefault(p => p.Id == m.By) is not { } p || CombatStage.Fight == null) return;
+        if (!people.TryGetValue(p.Id, out var f))
+        {
+            people[p.Id] = f = new Fighter { Name = p.Display, Ours = p.Side == 0, ObjectId = Duel.Here(p.Name, p.World)?.GameObjectId ?? 0, Player = true, Win = m.Vic, Job = (uint)Math.Max(0, m.Rul / 100) };
+            order.Add(f);
+        }
+        CombatStage.Fight.Arrive(f, m.Car, m.Cnt);
+    }
 
     public static (Fighter? By, DuelMove Move)? Next() => moves.TryDequeue(out var m) ? (By(m), m) : null;
     public static string Id => watched?.Id ?? "";

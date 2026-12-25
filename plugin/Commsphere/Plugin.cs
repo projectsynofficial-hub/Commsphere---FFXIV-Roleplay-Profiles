@@ -253,7 +253,8 @@ public sealed class Plugin : IDalamudPlugin
             // another player is asked first; anything else just fights
             if (who is IPlayerCharacter)
             {
-                if (Session.Current != null) args.AddMenuItem(UI.NativeMenuIcon.Line("Battle", () => { Tm.Target = who; if (CombatStage.CloseEnough(who)) Challenge.Ask(t.TargetName, world); }));
+                if (Session.Current != null && Spectate.Fighting(who.GameObjectId)) args.AddMenuItem(UI.NativeMenuIcon.Line("Join Battle", () => Duel.Join(t.TargetName, world)));
+                else if (Session.Current != null) args.AddMenuItem(UI.NativeMenuIcon.Line("Battle", () => { Tm.Target = who; if (CombatStage.CloseEnough(who)) Challenge.Ask(t.TargetName, world); }));
             }
             else args.AddMenuItem(UI.NativeMenuIcon.Line("Start a Battle", () => { Tm.Target = who; if (CombatStage.CloseEnough(who)) OpenFight(); }));
         }

@@ -46,6 +46,8 @@ public sealed partial class MainWindow
         {
             // party list not ready
         }
+        // a party from several worlds is kept somewhere else
+        if (list.Count == 0) CrossWorld(list);
         // you always come first
         if (Plugin.Ot.LocalPlayer is { } me)
         {
@@ -56,6 +58,25 @@ public sealed partial class MainWindow
             list.Insert(0, self);
         }
         return list;
+    }
+
+    private static unsafe void CrossWorld(List<Member> list)
+    {
+        try
+        {
+            if (!FFXIVClientStructs.FFXIV.Client.UI.Info.InfoProxyCrossRealm.IsCrossRealmParty()) return;
+            var worlds = Plugin.Dm.GetExcelSheet<Lumina.Excel.Sheets.World>();
+            var n = FFXIVClientStructs.FFXIV.Client.UI.Info.InfoProxyCrossRealm.GetPartyMemberCount();
+            for (uint i = 0; i < n; i++)
+            {
+                var m = FFXIVClientStructs.FFXIV.Client.UI.Info.InfoProxyCrossRealm.GetGroupMember(i);
+                if (m == null || m->NameString is not { Length: > 0 } name || !worlds.TryGetRow((uint)(ushort)m->HomeWorld, out var w)) continue;
+                var world = w.Name.ExtractText();
+                var o = Duel.Here(name, world);
+                list.Add(new Member(name, world, o?.ClassJob.Value.Abbreviation.ExtractText() ?? "", o?.Level ?? 0, o));
+            }
+        }
+        catch (Exception e) { Plugin.Log.Debug("Commsphere: cross-world party: " + e.Message); }
     }
 
     /// <summary>Commsphere players around you who aren't in your party, closest first.</summary>

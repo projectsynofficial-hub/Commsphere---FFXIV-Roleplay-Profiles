@@ -120,12 +120,12 @@ public static unsafe class CombatStage
     /// <summary>You're in one.</summary>
     public static bool Busy => Fight != null && !Watching;
 
-    public static bool Watch(List<Fighter> who, bool shared)
+    public static bool Watch(List<Fighter> who)
     {
         if (Fight != null || Plugin.Ot.LocalPlayer == null || !who.Any(f => f.Ours) || who.All(f => f.Ours)) return false;
         Watching = true;
         Online = false;
-        Fight = new Fight { Shared = shared };
+        Fight = new Fight { Shared = true };
         Fight.All.AddRange(who);
         Fight.Begin();
         layout = Number(Spectate.Id);
@@ -142,14 +142,17 @@ public static unsafe class CombatStage
     /// <summary>A move from before you were watching: what came of it, without showing it. False if it makes no sense or it's over.</summary>
     public static bool CatchUp(Fighter? by, DuelMove d)
     {
-        if (Fight == null || by == null) return false;
+        if (Fight == null) return false;
+        if (d.Left == 2) { Spectate.Arrived(d); return true; }
+        if (by == null) return false;
         if (d.Left != 0) return !Fight.Leave(by);
         if (d.Move.Kind == MoveKind.Switch) { if (d.O == (int)Say.Yes) Fight.Switch(by); return true; }
-        if (Fight.Now != by || Spectate.Target(d) is not { } to) return false;
+        if (Fight.Now != by || (Watching ? Spectate.Target(d) : Duel.Target(d)) is not { } to) return false;
 
-        var b = Fight.Receive(d, to, Spectate.At);
+        var b = Fight.Receive(d, to, Watching ? Spectate.At : Duel.At);
         Fight.LandAll(b);
         Fight.Next(b.Move);
+        Fight.Entered.Clear();
         return !Fight.Over;
     }
 
@@ -160,16 +163,33 @@ public static unsafe class CombatStage
             if (Of(f) is { } a) { if (!f.Up) a.Pose(Fallen, Fall); else if (f.Low) a.Pose(Winded, WindedStart); }
     }
 
-    public static bool Start(List<Fighter> who, bool online = false)
+    public static bool Start(List<Fighter> who, bool online = false, Func<bool>? replay = null)
     {
         if (Watching) Stop();
         if (Fight != null || CantStart() != "" || !who.Any(f => f.Ours) || who.All(f => f.Ours)) return false;
         Online = online;
-        Fight = new Fight { Shared = online };
+        Fight = new Fight { Shared = true };
         Fight.All.AddRange(who);
         Fight.Begin();
-        layout = online ? Number(Duel.State?.Id ?? "") : Random.Shared.Next(1000);
+        // coming in later: everything up to now happens first, unseen
+        if (replay != null && !replay()) { Fight = null; Online = false; return false; }
+        testing = !online;
         if (!online && Cfg.FullOverdrive) foreach (var f in who.Where(f => f.Me)) f.Overdrive = 1;
+        Open(replay != null);
+        if (!online) Spectate.Show(who);
+        return true;
+    }
+
+    private static bool testing;                  // it began as yours alone, so things given for testing could be used
+    private static bool midway;                   // it's already going on: whoever's down is down
+
+    /// <summary>The curtain goes up on whatever's in Fight.</summary>
+    private static void Open(bool going)
+    {
+        var online = Online;
+        Fled = null;
+        midway = going;
+        layout = online ? Number(Duel.State?.Id ?? "") : Random.Shared.Next(1000);
         zone = Plugin.Cs.TerritoryType;
         Pops.Clear();
         actors.Clear(); Pins.Clear();
@@ -185,9 +205,54 @@ public static unsafe class CombatStage
         // quiet for the shatter, then the battle theme comes in as the pieces go
         if (Cfg.Glass) { BattleMusic.Hush(); musicAt = DateTime.UtcNow.AddSeconds(2.1); }
         else BattleMusic.Battle();
-        if (!online) Spectate.Show(who);
-        return true;
     }
+
+    /// <summary>Somebody's joining what was only yours: from here the moves go through the server.</summary>
+    public static void GoOnline() => Online = true;
+
+    // ---------- going back ----------
+
+    /// <summary>A battle you ran from: where it was, and how to get back into it.</summary>
+    private sealed record Left(string Id, Fight? Mine, Vector3 At, uint Zone, DateTime Till, bool Wild);
+    private static Left? Fled;
+    private const float Away = 30;                // further than this and you've run away
+    private static DateTime nextBack;
+    private static bool canBack;
+
+    /// <summary>Whether you can still go back. Walk off, or leave it a few minutes, and that's that.</summary>
+    public static bool CanReturn
+    {
+        get
+        {
+            if (Fled is not { } f || Fight != null || Duel.Now != Duel.Stage.None || Plugin.Ot.LocalPlayer is not { } me) return false;
+            if (DateTime.UtcNow < nextBack) return canBack;
+            nextBack = DateTime.UtcNow.AddSeconds(0.3);
+            if (Plugin.Cs.TerritoryType != f.Zone || Vector3.Distance(me.Position, f.At) > Away || DateTime.UtcNow > f.Till
+                || f.Mine?.All.Any(x => !x.Me && Find(x.ObjectId) is null or { IsDead: true }) == true) { Fled = null; return canBack = false; }
+            return canBack = CantStart() == "";
+        }
+    }
+
+    public static double ReturnLeft => Fled is { } f ? Math.Max(0, (f.Till - DateTime.UtcNow).TotalSeconds / 180) : 0;
+
+    public static void Return()
+    {
+        if (!CanReturn || Fled is not { } f) return;
+        if (f.Mine is not { } fight) { Fled = null; Duel.Back(f.Id); return; }
+        // you come back as you are now, whatever you've drunk in the meantime; they're as you left them
+        var (me, now) = (fight.All.First(x => x.Me), UI.BattleSetupWindow.Mine());
+        (me.Moves, me.Bag, me.Packed, me.From) = (now.Moves, now.Bag, now.Packed, now.From);
+        me.Carry();
+        Fight = fight;
+        Online = false;
+        testing = true;
+        Wild = f.Wild;
+        Open(true);
+    }
+
+    private static Left? Leaving() => Fight == null || Watching || Plugin.Ot.LocalPlayer is not { } me ? null
+        : Online ? Duel.State is { Npcs.Count: > 0 } s && Fight.Side(true).Any(f => f.Player && !f.Me && f.Up) ? new Left(s.Id, null, me.Position, zone, DateTime.UtcNow.AddMinutes(3), Wild) : null
+        : new Left("", Fight, me.Position, zone, DateTime.UtcNow.AddMinutes(3), Wild);
 
     /// <summary>End it and put everything back. Safe to call at any time.</summary>
     public static void Stop()
@@ -196,7 +261,7 @@ public static unsafe class CombatStage
         var finished = Now is Phase.Won or Phase.Lost;
         Wild = false;
         if (Fight != null && !Watching)
-            try { Vitals.After(Fight, Online); } catch (Exception e) { Plugin.Log.Warning(e, "Commsphere battle: couldn't keep how you came out of it"); }
+            try { Vitals.After(Fight, !testing); } catch (Exception e) { Plugin.Log.Warning(e, "Commsphere battle: couldn't keep how you came out of it"); }
         Fight = null;
         if (Watching)
         {
@@ -273,7 +338,7 @@ public static unsafe class CombatStage
         }
         var line = $"[Commsphere] {who.Name} {(!Online && Fight.Side(true).Count() > 1 ? "and the others flee" : "flees")}.";
         On(0.8, () => Dark = DateTime.UtcNow);
-        On(1.32, () => { Plugin.Chat.Print(Disguise.Of(line)); Stop(); });
+        On(1.32, () => { Plugin.Chat.Print(Disguise.Of(line)); var back = Leaving(); Stop(); Fled = back; });
     }
 
     /// <summary>When the screen last went dark for a moment.</summary>
@@ -1643,6 +1708,7 @@ public static unsafe class CombatStage
     {
         if (Fight == null || Acting is not { } b) return;
         Fight.Next(b.Move);
+        Welcome();
         var ticks = Fight.Ticks.ToList();
         var wait = 0.0;
         foreach (var t in ticks)
@@ -1663,6 +1729,19 @@ public static unsafe class CombatStage
             if (Fight.Over) Finish(); else NextTurn();
         }
         if (wait == 0) Go(); else On(Clock + wait, Go);
+    }
+
+    /// <summary>Whoever's just come in takes their place in the line, or waits behind it.</summary>
+    private static void Welcome()
+    {
+        foreach (var f in Fight!.Entered.ToList())
+        {
+            if (!Watching) Plugin.Chat.Print(Disguise.Of($"[Commsphere] {(f.Me ? "You join" : f.Name + " joins")} the battle{(f.Benched ? ", and will be called in" : "")}."));
+            if (f.Benched) continue;
+            if (Of(f) is { Holding: not 0 } a) a.Unpose();
+            LineUp(!f.Me);
+        }
+        Fight.Entered.Clear();
     }
 
     // ---------- three at a time ----------
@@ -1967,6 +2046,7 @@ public static unsafe class CombatStage
         if (Now == Phase.Glass && Age > 0.7) To(Phase.Theirs);
         if (Now is Phase.Won or Phase.Lost && Age > 6) { Stop(); return; }
         if (Now != Phase.Theirs || Spectate.Next() is not { } said) return;
+        if (said.Move.Left == 2) { Spectate.Arrived(said.Move); return; }
         if (said.By == null) { Stop(); return; }
         Heed(said.By, said.Move);
     }
@@ -2010,10 +2090,11 @@ public static unsafe class CombatStage
             Posing();
             if (DateTime.UtcNow >= musicAt) { musicAt = DateTime.MaxValue; BattleMusic.Battle(); }
             Readying();
-            if (Now == Phase.Glass && Age > 0.6 && !opened) { opened = true; LineUp(); CameraOpen(); }
+            if (Now == Phase.Glass && Age > 0.6 && !opened) { opened = true; LineUp(); CameraOpen(); if (midway) Poses(); }
             if (Now != Phase.Glass || Age > 0.6) Weapons();
             if (Now != Phase.Glass || Age > 0.6) BattleScreen.Tick();     // after the shatter has its picture of the screen
 
+            if (Online) Duel.Arrivals();
             if (Online && (Now is Phase.Pick or Phase.Write || Now == Phase.Theirs && Duel.Runs(Fight.Now)) && Duel.Gone() is { } gone) Went(gone);
             if (Fight == null) return;
 
@@ -2024,7 +2105,7 @@ public static unsafe class CombatStage
                     foreach (var f in Fight.Field.Where(f => f.Low)) if (Of(f) is { Human: true, Holding: 0 } hurt) hurt.Pose(Winded, WindedStart);
                     NextTurn();
                     break;
-                case Phase.Write when DateTime.UtcNow >= fireAt && Picked is { } m && PickedTarget is { } to:
+                case Phase.Write when DateTime.UtcNow >= fireAt && (!Online || Duel.Settled) && Picked is { } m && PickedTarget is { } to:
                     var blow = Fight.Roll(m, to, string.Join("\n", posts));
                     Unpick();
                     if (Online) Duel.Sent(blow); else Spectate.Sent(blow);
@@ -2033,7 +2114,7 @@ public static unsafe class CombatStage
                 case Phase.Theirs when Online && !Duel.Runs(Fight.Now):
                     if (Duel.Next() is { } said) Heed(said.By, said.Move);
                     break;
-                case Phase.Theirs when Age > 1.1:
+                case Phase.Theirs when Age > 1.1 && (!Online || Duel.Settled):
                     var (mv, tgt) = Fight.Choose();
                     var theirs = Fight.Roll(mv, tgt);
                     if (Online) Duel.Sent(theirs); else Spectate.Sent(theirs);
@@ -2103,7 +2184,7 @@ public static unsafe class CombatStage
         var unit = Spread(spots, wide);
         var gap = 6f + Math.Min(4, wide.Max() * 0.5f);
         // with a wall or a drop there it's all turned a little either way, unless others have to see the same
-        if (!keep && !Fight.Shared)
+        if (!keep && !Online)
         {
             var ahead = lineTo;
             Along(new[] { 0f, 0.4f, -0.4f, 0.9f, -0.9f, 1.5f, -1.5f }.Select(t => Vector3.Transform(ahead, Quaternion.CreateFromAxisAngle(Vector3.UnitY, t)))

@@ -225,6 +225,10 @@ const LATE_COLUMNS = [
   "CREATE INDEX IF NOT EXISTS battles_place ON battles(place, status)",
   // how someone is between battles: HP and MP in thousandths, and whether anything ails them
   "ALTER TABLE battle_prefs ADD COLUMN vit TEXT NOT NULL DEFAULT ''",
+  // one that found somebody as they travelled; who was asked to let someone in; and whether they came in after it had begun
+  "ALTER TABLE battles ADD COLUMN wild INTEGER NOT NULL DEFAULT 0",
+  "ALTER TABLE battle_people ADD COLUMN via INTEGER NOT NULL DEFAULT 0",
+  "ALTER TABLE battle_people ADD COLUMN late INTEGER NOT NULL DEFAULT 0",
   // so the directory and Tonight stay quick with a lot of people in them
   "CREATE INDEX IF NOT EXISTS characters_lfrp ON characters(seen) WHERE lfrp = 1",
   "CREATE INDEX IF NOT EXISTS characters_seen ON characters(listed, seen)",

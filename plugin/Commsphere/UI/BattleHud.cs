@@ -46,8 +46,8 @@ public static class BattleHud
         // fleeing: dark for a moment, over the end of the battle
         var night = (float)(DateTime.UtcNow - CombatStage.Dark).TotalSeconds;
         if (night is >= 0 and < 1.2f) ImGui.GetForegroundDrawList().AddRectFilled(o, o + screen, U(0, 0, 0, Math.Clamp(night < 0.75f ? night / 0.45f : 1 - (night - 0.75f) / 0.45f, 0, 1)));
-        if (fight == null) { group = ""; aiming = null; return; }
         u = Math.Clamp(screen.Y / 1080f, 0.6f, 3f);
+        if (fight == null) { group = ""; aiming = null; if (CombatStage.CanReturn) { S = u; GoBack(); } return; }
         S = u;
         // somebody else's: just the blows and the numbers
         if (CombatStage.Watching) { Layer("##battleback", Numbers); return; }
@@ -86,8 +86,46 @@ public static class BattleHud
             if (CombatStage.Calling is { } called) Called(fight, called);
             if (phase is CombatStage.Phase.Pick or CombatStage.Phase.Write) Since(fight);
             if (results) Results(fight, phase == CombatStage.Phase.Won);
+            if (!over && Duel.Knock is { } k) AtTheDoor(k);
         }
         GlassBreak.Draw(o, screen);
+    }
+
+    /// <summary>Somebody wants to join. It's up to you, whoever's turn it is.</summary>
+    private static void AtTheDoor(DuelPerson who)
+    {
+        var size = new Vector2(620, 128) * u;
+        Area("##battledoor", o + new Vector2((screen.X - size.X) / 2, 190 * u), size, () =>
+        {
+            var w = ImGui.GetWindowPos();
+            Bar(w, w + size, (0, None), (0.12f, new Vector4(0.05f, 0.05f, 0.12f, 0.88f)), (0.88f, new Vector4(0.05f, 0.05f, 0.12f, 0.88f)), (1, None));
+            Bar(w, w + new Vector2(size.X, 2 * u), (0, None), (0.5f, new Vector4(0.62f, 0.72f, 0.92f, 0.9f)), (1, None));
+            Put(w + new Vector2(310, 14) * u, Disguise.Of($"{(who.Display == "" ? who.Name : who.Display)} wants to join"), 28, new Look { Align = 0.5f, Fit = 560 * u });
+            foreach (var (i, label) in new[] { (0, "Let Them In"), (1, "Not Now") })
+            {
+                var c = w + new Vector2(175 + i * 270, 88) * u;
+                var (click, hov) = Hit($"##bdoor{i}", c - new Vector2(125, 24) * u, new Vector2(250, 48) * u);
+                Plate(c, 125 * u, label, 0, hov);
+                if (click) { Sfx.Request(i == 0 ? Sfx.Kind.Confirm : Sfx.Kind.Back); Duel.Admit(i == 0); }
+            }
+        });
+    }
+
+    /// <summary>You've fled, but you haven't run off yet.</summary>
+    private static void GoBack()
+    {
+        var size = new Vector2(460, 74) * u;
+        Area("##battleback2", o + new Vector2((screen.X - size.X) / 2, screen.Y - 300 * u), size, () =>
+        {
+            var w = ImGui.GetWindowPos();
+            var c = w + new Vector2(230, 28) * u;
+            var (click, hov) = Hit("##breturn", c - new Vector2(210, 26) * u, new Vector2(420, 52) * u);
+            Plate(c, 210 * u, "Return to Battle", 0, hov);
+            var k = (float)CombatStage.ReturnLeft;
+            DL.AddRectFilled(w + new Vector2(100, 62) * u, w + new Vector2(360, 66) * u, U(0.05f, 0.05f, 0.1f, 0.7f));
+            DL.AddRectFilled(w + new Vector2(100, 62) * u, w + new Vector2(100 + 260 * k, 66) * u, U(1f, 0.78f, 0.25f, 0.9f));
+            if (click) { Sfx.Request(Sfx.Kind.Confirm); CombatStage.Return(); }
+        });
     }
 
     private static Fighter? pointing;             // whose name or turn the mouse is on

@@ -44,11 +44,14 @@ public sealed class ChallengeWindow : Window
         // it opens by itself when someone asks you, and goes when the battle's on or it's been called off
         var now = Duel.Now;
         if (now == was) return;
+        // a random battle takes your party with it, with nothing to answer
+        if (Duel.State?.Wild == true) { was = now; IsOpen = false; return; }
         if (now == Duel.Stage.Asking && Duel.State?.Party == true) IsOpen = true;
+        if (now == Duel.Stage.Joining) IsOpen = true;
         if (now == Duel.Stage.None && was == Duel.Stage.Asking && Duel.Note == "") IsOpen = false;
         if (now == Duel.Stage.Asked) { block = false; IsOpen = true; }
         if (now == Duel.Stage.Fighting) IsOpen = false;
-        if (now == Duel.Stage.None && was is Duel.Stage.Asked or Duel.Stage.Joined) IsOpen = false;
+        if (now == Duel.Stage.None && was is Duel.Stage.Asked or Duel.Stage.Joined or Duel.Stage.Joining) IsOpen = false;
         was = now;
     }
 
@@ -74,6 +77,7 @@ public sealed class ChallengeWindow : Window
         switch (Duel.Now)
         {
             case Duel.Stage.Asked: Asked(Duel.State!); break;
+            case Duel.Stage.Joining: Joining(Duel.State!); break;
             case Duel.Stage.Asking or Duel.Stage.Joined: Waiting(Duel.State!); break;
             default: Asking(); break;
         }
@@ -189,6 +193,14 @@ public sealed class ChallengeWindow : Window
         DL.AddRectFilled(p, p + new Vector2(w, 5 * S), U(0.05f, 0.05f, 0.10f, 0.9f));
         DL.AddRectFilled(p, p + new Vector2(w * (float)Math.Clamp(Duel.Left / 45, 0, 1), 5 * S), U(Gold));
         ImGui.Dummy(new Vector2(1, 18 * S));
+    }
+
+    private void Joining(DuelState s)
+    {
+        var you = s.People.FirstOrDefault(p => p.You);
+        Title(Disguise.Of(you?.State == "knock" ? $"Asking {s.People.FirstOrDefault(p => p.Id == you.Via)?.Display} to let you in" : "On your way in"));
+        if (Button("Never mind", 150, true)) { Sfx.Request(Sfx.Kind.Back); Duel.Leave(); IsOpen = false; }
+        EndButtons();
     }
 
     private void Waiting(DuelState s)

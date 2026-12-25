@@ -1579,7 +1579,7 @@ public sealed partial class MainWindow : Window
 
         o.Heading("Out in the World");
         var rand = c.Random;
-        o.Toggle("Random battles", ref rand, "Travelling on foot where enemies live, some of them find you, and may leave items behind. Never in towns, duties or while mounted. Your moves don't wait for a post in these.");
+        o.Toggle("Random battles", ref rand, "Travelling on foot where enemies live, some of them find you, and may leave items behind. Never in towns, duties or while mounted. In a party they only find the leader, and everyone nearby is in them.");
         if (rand != c.Random) { c.Random = rand; save = true; }
         if (rand)
         {
@@ -1587,6 +1587,9 @@ public sealed partial class MainWindow : Window
             o.Choice("How often", ref often, Wander.Often, "");
             if (often != c.RandomOften) { c.RandomOften = often; save = true; }
         }
+        var along = c.JoinRandom;
+        o.Toggle("Join your leader's", ref along, "In a party, your leader's random battles pull you in when you're near them.");
+        if (along != c.JoinRandom) { c.JoinRandom = along; save = true; }
         var hide = c.HideFoes;
         o.Toggle("Hide enemies", ref hide, "Enemies out in the world aren't shown, on your screen only. They're still there and can still attack you.");
         if (hide && !c.HideFoes)

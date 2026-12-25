@@ -59,6 +59,7 @@ public sealed class CombatConfig
     public bool FullOverdrive { get; set; }       // for testing: you start with it full, except against other players
     public bool Random { get; set; }              // battles find you as you travel
     public int RandomOften { get; set; } = 1;     // Wander.Often
+    public bool JoinRandom { get; set; } = true;  // your party leader's random battles are yours too
     public bool HideFoes { get; set; }            // enemies out in the world aren't drawn, on this screen only
     public bool HideName { get; set; }            // for recording: your names are drawn as something else, on your screen only
     public string HideNameAs { get; set; } = "Hero";
@@ -223,6 +224,7 @@ public sealed class Fighter
     public bool Benched;          // waiting to be switched in
     public int Place;             // where in their side's line, the same on every screen: 0 the middle, then left, right and further out
     public bool Gone;             // fled or dropped out
+    public int Due;               // on their way in: how many turns will have been taken when they are
     public float HpTimes = 1;     // a whole party's enemies can take more
     public ulong ObjectId;
     public uint Win;              // how they celebrate: 0 as their class does, otherwise see WinPoses
@@ -314,11 +316,17 @@ public sealed class Fighter
     public void Ready()
     {
         Hp = MaxHp; Mp = MaxMp; Clock = Tick * 3;
+        Carry();
+    }
+
+    /// <summary>Takes on how they were left, without touching whose turn it is.</summary>
+    public void Carry()
+    {
         if (From is not { Length: 7 } was) return;
         Hp = Math.Max(1, Vitals.Of(was[0], MaxHp));
         Mp = Vitals.Of(was[1], MaxMp);
         Overdrive = Math.Clamp(was[2], 0, 1000) / 1000f;
-        for (var i = 0; i < Vitals.Lasting.Length; i++) if (was[3 + i] > 0) On[Vitals.Lasting[i]] = was[3 + i];
+        for (var i = 0; i < Vitals.Lasting.Length; i++) { On.Remove(Vitals.Lasting[i]); if (was[3 + i] > 0) On[Vitals.Lasting[i]] = was[3 + i]; }
     }
 }
 
@@ -350,7 +358,7 @@ public sealed record Blow(int Number, Fighter By, Fighter To, Move Move, Outcome
 public sealed class Fight(Func<int, int>? roll = null)
 {
     /// <summary>Goes up whenever a change here would make the same battle come out differently. Only the same ones can play together.</summary>
-    public const int Rules = 8;
+    public const int Rules = 9;
 
     /// <summary>How many players a side has on the field at once, as in FFX. The others wait and are switched in.</summary>
     public const int Front = 3;
@@ -387,6 +395,44 @@ public sealed class Fight(Func<int, int>? roll = null)
         if (Shared) foreach (var side in new[] { true, false }) foreach (var f in All.Where(f => f.Ours == side && f.Player).Skip(Front)) f.Benched = true;
         foreach (var side in new[] { true, false }) { var n = 0; foreach (var f in Side(side)) f.Place = n++; }
         Up();
+    }
+
+    /// <summary>How many turns have been taken, which is the same for everyone at the same point.</summary>
+    public int Taken { get; private set; }
+
+    /// <summary>Who's come in since this was last emptied.</summary>
+    public readonly List<Fighter> Entered = [];
+
+    /// <summary>
+    /// Somebody's joining, or coming back. They come in two turns after the one they were let in on: whoever was in the middle of
+    /// a move hadn't heard yet, and everyone has to bring them in at the same moment. Until then they're nowhere.
+    /// </summary>
+    public void Arrive(Fighter f, int[] from, int taken)
+    {
+        if (!All.Contains(f)) All.Add(f);
+        (f.Benched, f.Gone, f.Due, f.From) = (true, true, Math.Max(1, taken + 2), from);
+        f.Hp = 0;
+    }
+
+    private void Enter()
+    {
+        foreach (var f in All.Where(f => f.Due > 0 && f.Due <= Taken).ToList())
+        {
+            f.Due = 0;
+            if (Over) continue;
+            var about = Field.Where(x => x.Up).Min(x => x.Clock);
+            f.On.Clear();
+            f.Fresh();
+            f.Provoker = null;
+            f.Spent = false;
+            f.Ready();
+            (f.Gone, f.Turns, f.Clock) = (false, 0, about + f.Tick * 3);
+            // three at a time, so with a full line they wait to be called in
+            f.Benched = All.Count(x => x != f && x.Player && x.Ours == f.Ours && !x.Benched && !x.Gone) >= Front;
+            var held = Field.Where(x => x != f && x.Ours == f.Ours && !x.Gone).Select(x => x.Place).ToHashSet();
+            for (f.Place = 0; held.Contains(f.Place);) f.Place++;
+            Entered.Add(f);
+        }
     }
 
     /// <summary>What happened between the last move and this turn.</summary>
@@ -731,6 +777,8 @@ public sealed class Fight(Func<int, int>? roll = null)
             if (f.Spent) { f.Spent = false; Hurt(f, Ail.Doom, f.Hp); }
             Wear(f);
         }
+        Taken++;
+        Enter();
         Up();
     }
 

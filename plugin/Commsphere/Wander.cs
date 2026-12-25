@@ -95,6 +95,15 @@ public static unsafe class Wander
         return t != null && t->InSanctuary;
     }
 
+    /// <summary>In a party it's whoever leads it that battles find, and everyone's in them.</summary>
+    private static (int Size, bool Leader) Party()
+    {
+        if (FFXIVClientStructs.FFXIV.Client.UI.Info.InfoProxyCrossRealm.IsCrossRealmParty())
+            return (FFXIVClientStructs.FFXIV.Client.UI.Info.InfoProxyCrossRealm.GetPartyMemberCount(), FFXIVClientStructs.FFXIV.Client.UI.Info.InfoProxyCrossRealm.IsLocalPlayerPartyLeader());
+        var p = Plugin.Party;
+        return p.Length < 2 ? (1, true) : (p.Length, p[(int)p.PartyLeaderIndex]?.EntityId == Plugin.Ot.LocalPlayer?.EntityId);
+    }
+
     public static void Tick()
     {
         if (!Cfg.On || !Cfg.Random && !forced || Plugin.Ot.LocalPlayer is not { } me) { due = -1; return; }
@@ -105,23 +114,26 @@ public static unsafe class Wander
         var now = CombatStage.Fight != null;
         if (was != now || zone != Plugin.Cs.TerritoryType || due < 0) { was = now; forced = false; zone = Plugin.Cs.TerritoryType; walked = 0; due = Due(Cfg.RandomOften, System.Random.Shared.NextDouble()); return; }
         if (now || !forced && step is 0 or > 3 || Duel.Now != Duel.Stage.None || Busy.Any(b => Plugin.Cond[b]) || Vitals.Mine.Hp <= 3 || BattleStats.Job == 0 || me.ClassJob.RowId != BattleStats.Job || Safe()) return;
+        var (size, leader) = Party();
+        if (!leader && !forced) return;
         walked += step;
         if (walked < due && !forced) return;
         forced = false;
         walked = due - 20;                    // nobody about? A bit further on, then
-        if (Party(here) is not { Count: > 0 } foes) return;
+        if (About(here, size) is not { Count: > 0 } foes) return;
+        if (size > 1) { Duel.AskParty(foes, true); return; }
         CombatStage.Wild = true;
         if (!CombatStage.Start([UI.BattleSetupWindow.Mine(), .. foes])) CombatStage.Wild = false;
     }
 
     /// <summary>One to three of whatever lives around here, the likeliest being the nearest.</summary>
-    private static List<Fighter> Party(Vector3 here)
+    private static List<Fighter> About(Vector3 here, int size)
     {
         var about = Plugin.Ot.Where(o => Unseen.Foe(o) && !Unseen.InFate(o) && Vector3.Distance(o.Position, here) < 45 && Math.Abs(o.Position.Y - here.Y) < 15
             && o is ICharacter c && !c.StatusFlags.HasFlag(StatusFlags.InCombat)).OrderBy(o => Vector3.Distance(o.Position, here)).Take(8).ToList();
         if (about.Count == 0) return [];
         var first = about[System.Random.Shared.Next(Math.Min(3, about.Count))];
-        var many = System.Random.Shared.Next(1, 4);
+        var many = System.Random.Shared.Next(1, 4 + Math.Clamp(size - 1, 0, 2));       // a party can take on more
         var who = about.OrderBy(o => o == first ? 0 : Vector3.Distance(o.Position, first.Position)).Take(many).ToList();
         return who.Select(o =>
         {
@@ -133,7 +145,8 @@ public static unsafe class Wander
     }
 
     /// <summary>They're a lighter fight than one you pick, since there'll be another along and nothing resets in between.</summary>
-    public static Fighter Make(int of) => new() { Points = of == 1 ? [4, 1, 1, 3, 3, 3] : [3, 1, 1, 3, 2, 2], HpTimes = Fight.FoeHp(1, of, false) * (of == 1 ? 0.25f : 0.35f) };
+    public static Fighter Make(int of) => new() { Points = of == 1 ? [4, 1, 1, 3, 3, 3] : [3, 1, 1, 3, 2, 2], HpTimes = Fight.FoeHp(1, of, false) * Lighter(of) };
+    public static float Lighter(int of) => of == 1 ? 0.25f : 0.35f;
 }
 
 /// <summary>What enemies leave behind. As in FFX there's a common and a rare, seven to one, and an Overkill gets you twice as many.</summary>
