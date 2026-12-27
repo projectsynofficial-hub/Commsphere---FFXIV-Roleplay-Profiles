@@ -1159,7 +1159,8 @@ public sealed partial class MainWindow
             if (e != null)
             {
                 var isz = h - 10 * S;
-                if (e.Item.Icon > 0) { GameIcon(e.Item.Icon, new Vector2(tx, y + 5 * S), isz); tx += isz + 8 * S; }
+                Marks.Draw(Marks.Of(e.Item, key), new Vector2(tx + isz / 2, y + h / 2), h * 0.36f);
+                tx += isz + 10 * S;
                 var n = Fit(e.Item.Name, x1 - tx - 12 * S);
                 Text(new Vector2(tx, y + (h - Measure(n).Y) / 2), n, Workshop.QualityColour(e.Item.Quality));
             }
@@ -1367,7 +1368,7 @@ public sealed partial class MainWindow
                 var a = new Vector2(i % 2 == 0 ? x0 : mid2 + 22 * S, o.Y + i / 2 * rh);
                 var b = a + new Vector2(cw, 42 * S);
                 var (clicked, hov) = Hit($"##inv{e.Id}", a, b - a);
-                ItemRow(a, b, e.Item, e.Count, hov, own && e.Shown, e.Slot != "", e.Id < 0 && BattleItems.Behind(e) is { } s && !Vitals.Outside(s.Move));
+                ItemRow(a, b, e.Item, e.Count, hov, own && e.Shown, e.Slot, e.Id < 0 && BattleItems.Behind(e) is { } s && !Vitals.Outside(s.Move));
                 if (hov) pageHelp = HelpFor(e.Item) + (e.Slot != "" ? $"  Equipped: {Workshop.SlotLabel(e.Slot)}." : "") + (e.Item.Maker != "" ? $"  Made by {e.Item.Maker}." : "");
                 if (own && e.Id < 0)
                 {

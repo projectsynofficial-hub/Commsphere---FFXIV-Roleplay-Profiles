@@ -92,54 +92,13 @@ public sealed partial class MainWindow
     private List<QuickPick> SynthPick(CharAbility a) => a.Action == 0 && a.Kind != 5 ? [] : [new("Ability Synthesis", () => OpenSynthesis(a.Action, a.Action == 0), Right: "name and looks")];
 
     /// <summary>The game's order, with the Overdrive before anything FFX hasn't got.</summary>
-    private static int Order(int kind) => kind switch { 5 => 4, 4 => 5, _ => Math.Clamp(kind, 0, 3) };
+    private static int Order(int kind) => kind switch { 6 => -1, 5 => 4, 4 => 5, _ => Math.Clamp(kind, 0, 3) };
 
-    /// <summary>The mark for its kind: a blade, a ring, a light diamond, a dark diamond, a ball.</summary>
-    private static void KindMark(Vector2 c, float r, int kind)
-    {
-        var light = U(0.93f, 0.95f, 1f, 1f);
-        var dark = U(0.10f, 0.08f, 0.26f, 1f);
-        void Tile(uint back, uint gem)
-        {
-            DL.AddRectFilled(c - new Vector2(r), c + new Vector2(r), back, 2 * S);
-            DL.AddRect(c - new Vector2(r), c + new Vector2(r), light, 2 * S, ImDrawFlags.None, 1.2f * S);
-            var g = r * 0.66f;
-            DL.AddQuadFilled(c - new Vector2(0, g), c + new Vector2(g, 0), c + new Vector2(0, g), c - new Vector2(g, 0), gem);
-        }
-        switch (kind)
-        {
-            case 0:   // skill
-                DL.AddLine(c + new Vector2(-r, r), c + new Vector2(r, -r), light, 2.6f * S);
-                DL.AddLine(c + new Vector2(-r * 0.75f, -r * 0.05f), c + new Vector2(r * 0.05f, r * 0.75f), light, 2.2f * S);
-                break;
-            case 1:   // special
-                DL.AddCircle(c, r, light, 20, 2f * S);
-                DL.AddLine(c - new Vector2(0, r), c + new Vector2(0, r), light, 1.8f * S);
-                DL.AddLine(c - new Vector2(r * 0.6f, 0), c + new Vector2(r * 0.6f, 0), light, 1.8f * S);
-                break;
-            case 2: Tile(light, dark); break;
-            case 3: Tile(dark, light); break;
-            case 5:   // overdrive
-                for (var i = 0; i < 4; i++)
-                {
-                    var (s, k) = MathF.SinCos(i * MathF.PI / 2 - MathF.PI / 2);
-                    var d = new Vector2(k, s);
-                    var n = new Vector2(-s, k) * r * 0.30f;
-                    DL.AddTriangleFilled(c + n, c - n, c + d * r * 1.25f, U(1f, 0.72f, 0.22f, 1f));
-                }
-                DL.AddCircleFilled(c, r * 0.32f, light, 12);
-                break;
-            default:  // blitzball
-                DL.AddCircleFilled(c, r, U(0.45f, 0.85f, 1f, 1f), 20);
-                DL.AddCircle(c, r, light, 20, 1.4f * S);
-                DL.AddLine(c + new Vector2(-r * 0.8f, -r * 0.4f), c + new Vector2(r * 0.8f, r * 0.4f), U(0.1f, 0.25f, 0.6f, 1f), 1.8f * S);
-                break;
-        }
-    }
+    private static void KindMark(Vector2 c, float r, int kind) => Marks.Draw(Marks.OfKind(kind), c, r);
 
     // ---------- changing them ----------
 
-    private static readonly string[] AbilityKinds = ["Skill", "Special", "White Magic", "Black Magic", "Blitzball", "Overdrive"];
+    private static readonly string[] AbilityKinds = ["Skill", "Special", "White Magic", "Black Magic", "Blitzball", "Overdrive", "Summon"];
 
     private static readonly (string Name, string Cost, string Text)[][] AbilityIdeas =
     [
@@ -176,6 +135,10 @@ public sealed partial class MainWindow
         [
             ("Swordplay", "", "A flurry of everything they know with a blade."), ("Bushido", "", "A swordmaster's secret art."), ("Fury", "", "One spell after another, as fast as they can cast."),
             ("Grand Summon", "", "Calls an ally in at full strength."), ("Slots", "", "Leaves it to luck, spectacularly."), ("Mix", "", "Two things that shouldn't go together, thrown."),
+        ],
+        [
+            ("Valefor", "", "The aeon of Besaid."), ("Ifrit", "", "The aeon of Kilika, and of fire."), ("Ixion", "", "The aeon of Djose, and of thunder."), ("Shiva", "", "The aeon of Macalania, and of ice."),
+            ("Bahamut", "", "The aeon of Bevelle."), ("Yojimbo", "", "A blade for hire. He expects to be paid."), ("Anima", "", "An aeon in chains."),
         ],
     ];
 

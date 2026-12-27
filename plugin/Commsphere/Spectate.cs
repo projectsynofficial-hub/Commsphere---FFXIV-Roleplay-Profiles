@@ -11,12 +11,13 @@ public class DuelNpc
     public string Name { get; set; } = "";
     public int Side { get; set; }
     public bool Boss { get; set; }
+    public int Kind { get; set; }
     public int[] Points { get; set; } = [];
 
     /// <summary>Them in the battle, the same for everyone.</summary>
     public Fighter Fighter(int players, int foes, bool wild = false)
     {
-        var f = new Fighter { Name = Name, Ours = Side == 0, Boss = Boss, ObjectId = ulong.TryParse(Id, System.Globalization.NumberStyles.HexNumber, null, out var id) ? id : 0 };
+        var f = new Fighter { Name = Name, Ours = Side == 0, Boss = Boss, Kind = Kind, ObjectId = ulong.TryParse(Id, System.Globalization.NumberStyles.HexNumber, null, out var id) ? id : 0 };
         if (Points.Length == 6) f.Points = [.. Points];
         if (Side != 0) f.HpTimes = Fight.FoeHp(players, foes, Boss) * (wild ? Wander.Lighter(foes) : 1);
         return f;
@@ -65,7 +66,7 @@ public static class Spectate
         ping = DateTime.UtcNow.AddSeconds(6);
         (last, handing) = (null, null);
         // anyone else in it is played from here, players on your side included
-        var npcs = who.Where(f => !f.Me).Select(f => new { id = f.ObjectId.ToString("X"), name = f.Name, side = f.Ours ? 0 : 1, boss = f.Boss, points = f.Points }).ToList();
+        var npcs = who.Where(f => !f.Me).Select(f => new { id = f.ObjectId.ToString("X"), name = f.Name, side = f.Ours ? 0 : 1, boss = f.Boss, kind = f.Kind, points = f.Points }).ToList();
         var mine = cast;
         var wild = CombatStage.Wild;
         Go(() => Plugin.Api.BattleShow(Me, Place(), UI.BattleSetupWindow.Sheet(), npcs, wild), s =>
@@ -207,7 +208,7 @@ public static class Spectate
         foreach (var p in s.People.Where(p => p.Began))
         {
             var o = Duel.Here(p.Name, p.World);
-            var f = new Fighter { Name = p.Display, Ours = p.Side == 0, ObjectId = o?.GameObjectId ?? 0, Player = true, Win = p.Win, Job = p.Job, From = p.Carried };
+            var f = new Fighter { Name = p.Display, Ours = p.Side == 0, ObjectId = o?.GameObjectId ?? 0, Player = true, Win = p.Win, Song = p.Song, Job = p.Job, From = p.Carried, Plus = p.Plus };
             order.Add(f);
             people[p.Id] = f;
         }
@@ -239,7 +240,7 @@ public static class Spectate
         if (watched?.People.FirstOrDefault(p => p.Id == m.By) is not { } p || CombatStage.Fight == null) return;
         if (!people.TryGetValue(p.Id, out var f))
         {
-            people[p.Id] = f = new Fighter { Name = p.Display, Ours = p.Side == 0, ObjectId = Duel.Here(p.Name, p.World)?.GameObjectId ?? 0, Player = true, Win = m.Vic, Job = (uint)Math.Max(0, m.Rul / 100) };
+            people[p.Id] = f = new Fighter { Name = p.Display, Ours = p.Side == 0, ObjectId = Duel.Here(p.Name, p.World)?.GameObjectId ?? 0, Player = true, Win = m.Vic, Song = m.Sng, Job = (uint)Math.Max(0, m.Rul / 100), Plus = m.Plu };
             order.Add(f);
         }
         CombatStage.Fight.Arrive(f, m.Car, m.Cnt);

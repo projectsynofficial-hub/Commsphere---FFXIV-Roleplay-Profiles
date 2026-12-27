@@ -29,6 +29,9 @@ public static class BattleItems
         new("Hi-Ether", 0, 18), new("Mega-Ether", 0, 24), new("X-Ether", 0, 30), new("Max-Ether", 0, 36), new("Super-Ether", 0, 42), new("Hi-Elixir", 180, 35),
     ];
 
+    /// <summary>Every one there is, by its English name.</summary>
+    public static readonly string[] Names = [.. Medicine.Select(k => k.Name)];
+
     /// <summary>All of it, however much that is.</summary>
     public const int All = 999;
 
@@ -55,6 +58,7 @@ public static class BattleItems
     /// <summary>Everything you could use. The ones given for testing are left out of battles against other players.</summary>
     public static List<Stock> Have(bool testing = true)
     {
+        testing &= Plugin.Session.Moderator;
         var list = new List<Stock>();
         void Add(Stock s) { if (s.Move.Name != "" && s.Count > 0 && list.All(x => x.Move.Name != s.Move.Name)) list.Add(s); }
         try
@@ -91,7 +95,7 @@ public static class BattleItems
     public static List<BagEntry> Shelf() => !Plugin.Config.Combat.On ? [] : Have().Where(s => s.Entry == null).Select(s => new BagEntry
     {
         Id = -(long)s.Id, Count = s.Count,
-        Item = new WsItem { Kind = "item", Name = s.Move.Name, Icon = IconOf(s.Id), Data = new ItemData { Category = "Battle item", Description = s.Move.Does.Replace(" Your next turn comes sooner.", "") + (s.Move.Wakes > 0 ? " For use in battle." : "") } },
+        Item = new WsItem { Kind = "item", Name = s.Move.Name, Icon = IconOf(s.Id), Data = new ItemData { Category = "Battle item", Battle = s.Move.Wakes > 0 ? "wake" : s.Move is { Hp: > 0, Mp: > 0 } ? "both" : s.Move.Mp > 0 ? "mp" : s.Move.Hp > 0 ? "hp" : "cure", Description = s.Move.Does.Replace(" Your next turn comes sooner.", "") + (s.Move.Wakes > 0 ? " For use in battle." : "") } },
     }).ToList();
 
     /// <summary>The medicine behind one of those.</summary>
@@ -120,6 +124,7 @@ public static class BattleItems
         if (Have(testing).FirstOrDefault(s => s.Move.Name == name) is not { } s) return;
         if (s.Entry is not { } e)
         {
+            testing &= Plugin.Session.Moderator;
             var v = Vitals.Mine;
             var free = testing ? Math.Min(n, v.Given.GetValueOrDefault(s.Key)) : 0;
             if (free > 0) v.Given[s.Key] -= free;
@@ -141,6 +146,32 @@ public static class BattleItems
             catch (Exception x) { Plugin.Log.Warning(x, "Commsphere battle: couldn't take an item out of your bag"); }
             await Plugin.Framework.RunOnFrameworkThread(() => Workshop.Load());
         });
+    }
+
+    // ---------- what everyone starts out with ----------
+
+    private static readonly (string Role, uint[] Jobs, (string Item, int N)[] Kit)[] Start =
+    [
+        ("tank", [1, 3, 19, 21, 32, 37], [("Potion", 5), ("Hi-Potion", 2), ("Phoenix Down", 1), ("Antidote", 1)]),
+        ("healer", [6, 24, 28, 33, 40], [("Potion", 3), ("Ether", 3), ("Phoenix Down", 2), ("Echo Drops", 2)]),
+        ("caster", [7, 25, 26, 27, 35, 36, 42], [("Potion", 3), ("Ether", 3), ("Phoenix Down", 1), ("Echo Drops", 2)]),
+        ("ranged", [5, 23, 31, 38], [("Potion", 5), ("Phoenix Down", 1), ("Antidote", 2), ("Eye Drops", 2), ("Ether", 1)]),
+        ("fighter", [], [("Potion", 6), ("Phoenix Down", 1), ("Antidote", 1), ("Eye Drops", 2)]),
+    ];
+
+    /// <summary>
+    /// A few things to begin with, going by what the class does: something for wounds and somebody who's down for everyone, more
+    /// for MP and a lost voice for those who cast, and for their eyes for those who don't. Once for each kind of class a character plays.
+    /// </summary>
+    public static string Begin(Vital v, uint job)
+    {
+        if (!Arts.Fights(job)) return "";
+        var s = Start.FirstOrDefault(x => x.Jobs.Contains(job));
+        if (s.Role == null) s = Start[^1];
+        if (v.Started.Contains(s.Role)) return "";
+        v.Started.Add(s.Role);
+        foreach (var (item, n) in s.Kit) v.Found[item] = Math.Min(99, v.Found.GetValueOrDefault(item) + n);
+        return string.Join(", ", s.Kit.Select(k => $"{k.N} {NameOf(k.Item)}"));
     }
 
     /// <summary>What somebody's cure is for, when it's a medicine by that name. Anything else is Esuna, which is for all of them.</summary>

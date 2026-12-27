@@ -123,6 +123,9 @@ public sealed class Session
         });
     }
 
+    /// <summary>On the server's moderation team, which also gets the battle test tools.</summary>
+    public bool Moderator => Me?.Admin == true;
+
     public void Refresh() => Run(async () => Me = await api.Me(), "Up to date.");
 
     public void StartLink(string lodestone)

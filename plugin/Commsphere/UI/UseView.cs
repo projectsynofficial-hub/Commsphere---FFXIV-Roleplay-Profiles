@@ -36,7 +36,8 @@ public sealed partial class MainWindow
     {
         var (m, entry, _) = use!;
         var left = m.Kind == MoveKind.Item ? BattleItems.Have().FirstOrDefault(s => s.Move.Name == m.Name)?.Count ?? 0 : -1;
-        if (left == 0) { use = null; return ""; }
+        // a right click anywhere goes back, as it does in a battle
+        if (left == 0 || ImGui.IsWindowHovered(ImGuiHoveredFlags.ChildWindows) && ImGui.IsMouseClicked(ImGuiMouseButton.Right)) { if (left != 0) CloseUse(); else use = null; return ""; }
         var help = m.Does.Replace(" Your next turn comes sooner.", "").Replace(" Your next turn comes later.", "");
 
         var top = new Vector2(x0 + (x1 - x0) * 0.22f, y);
@@ -49,7 +50,8 @@ public sealed partial class MainWindow
             FadeBar(top with { Y = end.Y - 2 * S }, end, new Vector4(0.01f, 0.03f, 0.12f, 0.9f));
             using (Use(Menu))
             {
-                Text(new Vector2(top.X + 60 * S, y + (46 * S - Measure(m.Name).Y) / 2), m.Name, White);
+                Marks.Draw(Marks.Of(m), new Vector2(top.X + 64 * S, y + 22 * S), 12 * S);
+                Text(new Vector2(top.X + 90 * S, y + (46 * S - Measure(m.Name).Y) / 2), m.Name, White);
                 var cost = $"{m.Cost} MP";
                 Text(new Vector2(end.X - 60 * S - Measure(cost).X, y + (46 * S - Measure(cost).Y) / 2), cost, Aqua);
             }
@@ -60,7 +62,7 @@ public sealed partial class MainWindow
         if (Aimed() is { } t && who.All(p => p.Name != t.Name || p.World != t.World) && Duel.Here(t.Name, t.World) is { } o) who.Add(new Member(t.Name, t.World, "", 0, o));
         if (m.SelfOnly) who = who.Take(1).ToList();
         var ready = who.Select((p, i) => (P: p, Me: i == 0, Prof: i == 0 ? MyProfile() : Plugin.Cache.Get(p.Name, p.World))).Select(p => (p.P, p.Me, p.Prof,
-            Why: p.Me ? "" : p.Prof == null ? "Loading" : p.Prof is not { Found: true, Card: not null } ? "Not on Commsphere" : Duel.Here(p.P.Name, p.P.World) == null ? "Too far away" : "")).ToList();
+            Why: p.Me ? "" : p.P.Off ? "Offline" : p.Prof == null ? "Loading" : p.Prof is not { Found: true, Card: not null } ? "Not on Commsphere" : Duel.Here(p.P.Name, p.P.World) == null ? "Too far away" : "")).ToList();
         var pitch = Math.Min(64 * S, (bottom - y) / Math.Max(1, ready.Count));
         var spots = ready.Select((_, i) => new Vector2(x0 + 44 * S, y + i * pitch)).ToList();
         var size = new Vector2(x1 - x0 - 44 * S, 50 * S);

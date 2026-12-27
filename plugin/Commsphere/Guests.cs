@@ -26,6 +26,12 @@ public static class Guests
     };
 
     public static Guest? For(uint action) => all.GetValueOrDefault(action);
+
+    /// <summary>The actions that call somebody up, which go in the Summon menu. Orders to whoever's already there aren't among them.</summary>
+    public static bool Summons(uint action) => action is 25798 or 7427 or 25831 or 36992 or 17215 or 16545 || Gems.Gem(action) > 0;
+
+    /// <summary>Who's called, without the "Summon" in front: the menu already says that.</summary>
+    public static string NameOf(string move) => move.StartsWith("Summon ", StringComparison.OrdinalIgnoreCase) && move.Length > 8 ? move[7..] : move;
 }
 
 public static unsafe partial class CombatStage

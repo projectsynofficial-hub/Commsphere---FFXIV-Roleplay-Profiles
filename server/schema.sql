@@ -514,6 +514,9 @@ CREATE INDEX IF NOT EXISTS matches_home ON matches(home_team, starts);
 CREATE INDEX IF NOT EXISTS matches_away ON matches(away_team, starts);
 CREATE INDEX IF NOT EXISTS matches_when ON matches(status, starts);
 
+-- Moderators picked by whoever runs the server (who are in the ADMINS secret, not here).
+CREATE TABLE IF NOT EXISTS moderators ( account_id TEXT PRIMARY KEY, character_id INTEGER NOT NULL, added_by TEXT NOT NULL, created INTEGER NOT NULL );
+
 -- Battles between players: what each character allows, who they've blocked, requests and battles, who's in them, and the moves.
 -- Nothing here is kept longer than a day, apart from the first two.
 CREATE TABLE IF NOT EXISTS battle_prefs ( character_id INTEGER PRIMARY KEY, on_ INTEGER NOT NULL DEFAULT 0, invites TEXT NOT NULL DEFAULT 'anyone', party TEXT NOT NULL DEFAULT '{}', updated INTEGER NOT NULL, vit TEXT NOT NULL DEFAULT '' );
@@ -525,3 +528,12 @@ CREATE INDEX IF NOT EXISTS battles_created ON battles(created);
 CREATE TABLE IF NOT EXISTS battle_people ( battle_id TEXT NOT NULL, character_id INTEGER NOT NULL, side INTEGER NOT NULL, spot INTEGER NOT NULL, state TEXT NOT NULL, sheet TEXT NOT NULL DEFAULT '', seen INTEGER NOT NULL DEFAULT 0, via INTEGER NOT NULL DEFAULT 0, late INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (battle_id, character_id) );
 CREATE INDEX IF NOT EXISTS battle_people_char ON battle_people(character_id, state);
 CREATE TABLE IF NOT EXISTS battle_moves ( battle_id TEXT NOT NULL, n INTEGER NOT NULL, character_id INTEGER NOT NULL, data TEXT NOT NULL, created INTEGER NOT NULL, PRIMARY KEY (battle_id, n) );
+
+-- who's writing something right now
+CREATE TABLE IF NOT EXISTS typing ( character_id INTEGER PRIMARY KEY, kind TEXT NOT NULL, to_key TEXT NOT NULL DEFAULT '', until INTEGER NOT NULL );
+CREATE INDEX IF NOT EXISTS typing_until ON typing(until);
+
+-- what moderators have given people: handed over at the next check-in. And lasting changes to someone's battle stats
+CREATE TABLE IF NOT EXISTS grants ( id INTEGER PRIMARY KEY AUTOINCREMENT, to_char INTEGER NOT NULL, by_account TEXT NOT NULL, data TEXT NOT NULL, created INTEGER NOT NULL );
+CREATE INDEX IF NOT EXISTS grants_to ON grants(to_char, id);
+CREATE TABLE IF NOT EXISTS boons ( character_id INTEGER PRIMARY KEY, plus TEXT NOT NULL, by_account TEXT NOT NULL, updated INTEGER NOT NULL );

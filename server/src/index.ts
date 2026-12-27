@@ -5,9 +5,11 @@
  * profile lookup by name@world, and cheap batch version checks.
  */
 
+import { typing } from "./typing";
+import { grantRoutes, grantsFor } from "./grants";
 import { isRp, tagListing, isSocial, dcOfWorld } from "./pf";
 import { pullXivpf } from "./xivpf";
-import { ONLINE_MS, icNow, isOn, CODE_TTL_MS, Env, HOUR, HttpError, LODESTONE, MAX_BATCH, MAX_CARDS, MAX_CHARACTERS, MAX_ICON, MAX_PETS, MAX_PICTURE, MAX_SECTION_BYTES, PET_KINDS, auth, body, hits, isAdmin, json, limit, nameKey, now, optionalAuth, ownCharacter, randomCode, randomToken, requireAdmin, section, sha256, sniffImage, str, throttle, validName, cleanAuras, liveAuras, ensureColumns } from "./core";
+import { ONLINE_MS, icNow, isOn, CODE_TTL_MS, Env, HOUR, HttpError, LODESTONE, MAX_BATCH, MAX_CARDS, MAX_CHARACTERS, MAX_ICON, MAX_PETS, MAX_PICTURE, MAX_SECTION_BYTES, PET_KINDS, auth, body, hits, isAdmin, isOwner, json, limit, nameKey, now, optionalAuth, ownCharacter, randomCode, randomToken, requireAdmin, section, sha256, sniffImage, str, throttle, validName, cleanAuras, liveAuras, ensureColumns } from "./core";
 import { extendedRoutes, expireTrades } from "./extended";
 import { battleRoutes, forgetBattles } from "./battles";
 import { communityRoutes, scenesFor } from "./community";
@@ -331,6 +333,7 @@ async function route(req: Request, env: Env, ctx?: ExecutionContext): Promise<Re
       ...forgetCharacters(env, "SELECT id FROM characters WHERE account_id = ?", account),
       env.DB.prepare("DELETE FROM characters WHERE account_id = ?").bind(account),
       env.DB.prepare("DELETE FROM tokens WHERE account_id = ?").bind(account),
+      env.DB.prepare("DELETE FROM moderators WHERE account_id = ?").bind(account),
       env.DB.prepare("DELETE FROM accounts WHERE id = ?").bind(account),
     ]);
     return json({ ok: true, deleted: true });
@@ -776,6 +779,7 @@ async function route(req: Request, env: Env, ctx?: ExecutionContext): Promise<Re
 
   // RP Map: share where you are (opt-in, In Character only), stop sharing, and see who's where.
   if (m === "POST" && path === "/beat") return beat(req, env);
+  if (m === "POST" && path === "/typing") return typing(req, env);
   if (path === "/map" || path.startsWith("/map/")) return mapRoutes(req, env, m, path, url);
 
   // Workshop: items, documents and quests people make; bags, gifts and stashes.
@@ -865,6 +869,7 @@ async function me(env: Env, account: string) {
     })),
     cards: cards.results.map((c) => cardOut(c)),
     admin: await isAdmin(env, account),
+    owner: await isOwner(env, account),
   };
 }
 
@@ -1422,6 +1427,35 @@ async function adminRoutes(req: Request, env: Env, m: string, path: string, url:
     return json({ ok: true });
   }
 
+  // the team: every moderator can see it, only whoever runs the server can change it
+  if (path === "/admin/grant" || path === "/admin/person") return grantRoutes(req, env, admin, m, path, url);
+
+  if (path === "/admin/team" && (m === "GET" || m === "POST")) {
+    if (m === "POST") {
+      if (!(await isOwner(env, admin))) throw new HttpError(403, "Only the server's owner can change who's on the team.");
+      const b = await body<{ name: string; world: string; on: boolean }>(req);
+      const t = await env.DB.prepare("SELECT ch.id, ch.account_id, ch.name, a.banned FROM characters ch JOIN accounts a ON a.id = ch.account_id WHERE ch.name_key = ?")
+        .bind(nameKey(String(b.name ?? "").trim(), String(b.world ?? "").trim())).first<Record<string, unknown>>();
+      if (!t) throw new HttpError(404, "They aren't on Commsphere. Check the name and home world.");
+      if (await isOwner(env, String(t.account_id))) throw new HttpError(400, b.on === true ? "They already run this server." : "They run this server, so they can't be removed here.");
+      if (b.on === true) {
+        if (t.banned === 1) throw new HttpError(400, "That account is suspended.");
+        await env.DB.prepare("INSERT INTO moderators (account_id, character_id, added_by, created) VALUES (?,?,?,?) ON CONFLICT(account_id) DO UPDATE SET character_id = excluded.character_id")
+          .bind(t.account_id, t.id, admin, now()).run();
+      } else {
+        const gone = await env.DB.prepare("DELETE FROM moderators WHERE account_id = ?").bind(t.account_id).run();
+        if (!gone.meta.changes) throw new HttpError(404, "They aren't a moderator.");
+      }
+    }
+    const team = await env.DB.prepare(
+      `SELECT m.created, ch.name, ch.world, ch.seen, ch.face FROM moderators m JOIN characters ch ON ch.id = coalesce((SELECT id FROM characters WHERE id = m.character_id), (SELECT id FROM characters WHERE account_id = m.account_id LIMIT 1))
+       ORDER BY m.created`).all<Record<string, unknown>>();
+    const ids = (env.ADMINS ?? "").split(",").map((x) => x.trim()).filter((x) => /^\d+$/.test(x));
+    const owners = ids.length === 0 ? [] : (await env.DB.prepare(`SELECT created, name, world, seen, face FROM characters WHERE lodestone_id IN (${ids.map(() => "?").join(",")})`).bind(...ids).all<Record<string, unknown>>()).results;
+    const out = (r: Record<string, unknown>, owner: boolean) => ({ name: r.name, world: r.world, online: isOn(r.seen), face: r.face ?? "", since: r.created, owner });
+    return json({ results: [...owners.map((r) => out(r, true)), ...team.results.map((r) => out(r, false))] });
+  }
+
   if (m === "POST" && path === "/admin/ban") {
     const b = await body<{ account: string; banned: boolean }>(req);
     if (b.account === admin) throw new HttpError(400, "You can't suspend yourself.");
@@ -1490,7 +1524,7 @@ async function beat(req: Request, env: Env): Promise<Response> {
   const bm = await env.DB.prepare("SELECT COUNT(*) AS n, coalesce(MAX(updated), 0) AS last FROM bonds WHERE (from_char = ?1 OR to_char = ?1) AND status IN ('open','accepted')").bind(c.id).first<{ n: number; last: number }>();
   // someone asking them to battle (the plugin usually hears sooner, by looking when it notices somebody's attention)
   const asked = b.battles === true ? await env.DB.prepare("SELECT COUNT(*) AS n FROM battle_people p JOIN battles x ON x.id = p.battle_id WHERE p.character_id = ?1 AND p.state = 'asked' AND x.status = 'open' UNION ALL SELECT COUNT(*) AS n FROM battle_aid WHERE to_char = ?1 ORDER BY n DESC LIMIT 1").bind(c.id).first<{ n: number }>() : null;
-  return json({ battleAsk: asked?.n ?? 0, bondMark: `${bm?.n ?? 0}:${bm?.last ?? 0}`, groupInvites: g?.invites ?? 0, groupAsks: g?.asks ?? 0, ...(await scenesFor(env, c, b)), shown, gifts: gifts?.n ?? 0, lastGift: gifts?.last ?? 0 });
+  return json({ grants: await grantsFor(env, c.id, b.got), battleAsk: asked?.n ?? 0, bondMark: `${bm?.n ?? 0}:${bm?.last ?? 0}`, groupInvites: g?.invites ?? 0, groupAsks: g?.asks ?? 0, ...(await scenesFor(env, c, b)), shown, gifts: gifts?.n ?? 0, lastGift: gifts?.last ?? 0 });
 }
 
 async function mapRoutes(req: Request, env: Env, m: string, path: string, url: URL): Promise<Response> {

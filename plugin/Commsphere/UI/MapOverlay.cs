@@ -55,7 +55,7 @@ public static class MapOverlay
         if (comp == null || ((AtkComponentBase*)comp)->OwnerNode == null)
             return;
         var node = (AtkResNode*)((AtkComponentBase*)comp)->OwnerNode;
-        var nodeMin = new Vector2(node->ScreenX, node->ScreenY);
+        var nodeMin = new Vector2(node->ScreenX, node->ScreenY) + ImGui.GetMainViewport().Pos;
         var nodeSize = new Vector2(node->Width, node->Height) * scale;
         var centre = nodeMin + nodeSize / 2;
 

@@ -503,7 +503,7 @@ public sealed class Toolbar : Window
         var textX = 58 * S;
         var textW = Math.Max(statusW + 22 * S, subW + 8 * S);
         var btnW = 66 * S;
-        var size = new Vector2(textX + textW + 16 * S + (BattleStats.Can ? 4 : 3) * btnW + 8 * S + 10 * S, 56 * S);
+        var size = new Vector2(textX + textW + 16 * S + (Plugin.Session.Moderator && Plugin.Config.ModBattle ? 4 : 3) * btnW + 8 * S + 10 * S, 56 * S);
         VioletBox(pos, pos + size);
 
         // crest: open / close the main window
@@ -535,8 +535,7 @@ public sealed class Toolbar : Window
                      ("Profile", "Switch which profile this character uses.", () => ImGui.OpenPopup("tb_wear")),
                      ("NPC", "NPC speech: voice an NPC in a scene (also /sphere npc).", () => Plugin.Npc.IsOpen = !Plugin.Npc.IsOpen),
                  };
-        if (BattleStats.Can)
-            buttons.Add(("Battle", "Set up a battle with your target.", Plugin.OpenFight));
+        if (Plugin.Session.Moderator && Plugin.Config.ModBattle) buttons.Add(("Battle", "The battle test menu: set up a battle with your target.", Plugin.OpenFight));
         foreach (var (label, tip, act) in buttons)
         {
             var p0 = new Vector2(bx, pos.Y + 12 * S);

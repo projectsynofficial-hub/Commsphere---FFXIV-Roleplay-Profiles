@@ -23,7 +23,29 @@ public sealed partial class MainWindow
     private static (Vector2 Min, Vector2 Max) myLine;   // the Currently line in your own bar, as last drawn
     private DateTime homeNearbyAt = DateTime.MinValue;
 
-    internal readonly record struct Member(string Name, string World, string Job, int Level, Dalamud.Game.ClientState.Objects.Types.IGameObject? Obj, float Distance = -1);
+    internal readonly record struct Member(string Name, string World, string Job, int Level, Dalamud.Game.ClientState.Objects.Types.IGameObject? Obj, float Distance = -1, bool Off = false);
+
+    /// <summary>
+    /// Somebody in your party who's logged out. The game keeps them on its list with nothing filled in, and its own list of the party
+    /// says who's online. Anybody standing in front of you is, whatever that says.
+    /// </summary>
+    private static unsafe bool LoggedOut(ulong content, uint entity, uint territory, uint maxHp, bool here)
+    {
+        if (here || content == 0) return false;
+        try
+        {
+            var list = FFXIVClientStructs.FFXIV.Client.UI.Info.InfoProxyPartyMember.Instance();
+            var of = list == null ? null : list->GetEntryByContentId(content);
+            if (of != null)
+            {
+                var s = of->State;
+                if (s.HasFlag(FFXIVClientStructs.FFXIV.Client.UI.Info.InfoProxyCommonList.CharacterData.OnlineStatus.Online)) return false;
+                if (s == 0 || (s & (FFXIVClientStructs.FFXIV.Client.UI.Info.InfoProxyCommonList.CharacterData.OnlineStatus.Disconnected | FFXIVClientStructs.FFXIV.Client.UI.Info.InfoProxyCommonList.CharacterData.OnlineStatus.OfflineExd)) != 0) return true;
+            }
+        }
+        catch (Exception e) { Plugin.Log.Debug("Commsphere: who's online: " + e.Message); }
+        return entity is 0 or 0xE0000000 && territory == 0 && maxHp == 0;
+    }
 
     internal static List<Member> Together() => PartyMembers();
 
@@ -39,15 +61,16 @@ public sealed partial class MainWindow
                 if (m == null) continue;
                 var name = m.Name.TextValue;
                 if (name == "") continue;
-                list.Add(new Member(name, m.World.Value.Name.ExtractText(), m.ClassJob.Value.Abbreviation.ExtractText(), m.Level, m.GameObject));
+                list.Add(new Member(name, m.World.Value.Name.ExtractText(), m.ClassJob.Value.Abbreviation.ExtractText(), m.Level, m.GameObject,
+                    Off: LoggedOut((ulong)m.ContentId, m.EntityId, m.Territory.RowId, m.MaxHP, m.GameObject != null)));
             }
         }
         catch
         {
             // party list not ready
         }
-        // a party from several worlds is kept somewhere else
-        if (list.Count == 0) CrossWorld(list);
+        // a party from several worlds is kept somewhere else, until you're all in the same place
+        CrossWorld(list);
         // you always come first
         if (Plugin.Ot.LocalPlayer is { } me)
         {
@@ -72,8 +95,9 @@ public sealed partial class MainWindow
                 var m = FFXIVClientStructs.FFXIV.Client.UI.Info.InfoProxyCrossRealm.GetGroupMember(i);
                 if (m == null || m->NameString is not { Length: > 0 } name || !worlds.TryGetRow((uint)(ushort)m->HomeWorld, out var w)) continue;
                 var world = w.Name.ExtractText();
+                if (list.Any(x => x.Name == name && x.World == world)) continue;
                 var o = Duel.Here(name, world);
-                list.Add(new Member(name, world, o?.ClassJob.Value.Abbreviation.ExtractText() ?? "", o?.Level ?? 0, o));
+                list.Add(new Member(name, world, o?.ClassJob.Value.Abbreviation.ExtractText() ?? (Plugin.Dm.GetExcelSheet<Lumina.Excel.Sheets.ClassJob>().TryGetRow(m->ClassJobId, out var job) ? job.Abbreviation.ExtractText() : ""), o?.Level ?? (byte)Math.Clamp((int)m->Level, 0, 100), o, Off: LoggedOut(m->ContentId, m->EntityId, (uint)(ushort)m->CurrentWorld, 0, o != null)));
             }
         }
         catch (Exception e) { Plugin.Log.Debug("Commsphere: cross-world party: " + e.Message); }
@@ -240,7 +264,7 @@ public sealed partial class MainWindow
             var where = RpMap.Where() is { } wh ? wh.Zone + (wh.Ward > 0 ? $" - Ward {wh.Ward}" : "") : "";
             var count = alts ? "nobody on Commsphere nearby"
                 : solo ? $"{others.Count} on Commsphere nearby"
-                : $"{members.Count} in party  \u00B7  {members.Count(mm2 => Plugin.Cache.GetGentle(mm2.Name, mm2.World)?.Found == true)} on Commsphere" + (others.Count > 0 ? $"  \u00B7  {others.Count} nearby" : "");
+                : $"{members.Count} in party  \u00B7  {(members.Count(x => x.Off) is > 0 and var off ? $"{off} offline  \u00B7  " : "")}{members.Count(mm2 => Plugin.Cache.GetGentle(mm2.Name, mm2.World)?.Found == true)} on Commsphere" + (others.Count > 0 ? $"  \u00B7  {others.Count} nearby" : "");
             using (Use(Small)) Text(new Vector2(fx1 - 10 * S - Measure(count).X, ly + (lh - Measure(count).Y) / 2), count, Aqua);
             using (Use(Menu)) Text(new Vector2(x0 + 22 * S, ly + (lh - Measure(where).Y) / 2), where, White);
         }
@@ -646,15 +670,16 @@ public sealed partial class MainWindow
             if (narrow && c != null) l1 = c.Race.Trim() != "" ? c.Race.Trim() : c.Job.Trim();
             var l2 = narrow && m.Level > 0 ? $"Lv{m.Level} {m.Job}" + (m.Distance >= 0 ? $"  \u00B7  {m.Distance:0}y" : "")
                 : (m.Level > 0 ? $"Lv{m.Level} {m.Job}  \u00B7  " : "") + m.World + (m.Distance >= 0 ? $"  \u00B7  {m.Distance:0}y" : "");
+            if (m.Off) (l1, l2) = ("Offline", m.World);
             iw = Math.Max(Measure(l1).X, Measure(l2).X);
             var ly = h < 56 * S ? 4 * S : 12 * S;
-            Text(new Vector2(infoRight - Measure(l1).X, p.Y + ly), l1, card != null ? Aqua : Soft);
+            Text(new Vector2(infoRight - Measure(l1).X, p.Y + ly), l1, m.Off ? Soft : card != null ? Aqua : Soft);
             Text(new Vector2(infoRight - Measure(l2).X, p.Y + h - ly - Measure(l2).Y), l2, Soft);
         }
         var nameX = fp.X + face + 16 * S;
         // what they're up to, and their conditions, on a second line under the name (when the bar is tall enough for two)
         var auras = prof?.Found == true ? prof.Status.Auras.Where(a => a.Live).Take(4).ToList() : [];
-        var doing = prof?.Found == true ? prof.Status.Currently.Trim().ReplaceLineEndings(" ") : "";
+        var doing = !m.Off && prof?.Found == true ? prof.Status.Currently.Trim().ReplaceLineEndings(" ") : "";
         var two = h >= 56 * S && (doing != "" || auras.Count > 0 || me);
         float smallH;
         using (Use(Small)) smallH = Measure("Ag").Y;
@@ -662,11 +687,11 @@ public sealed partial class MainWindow
         using (Use(h < 56 * S ? Menu : Blitz.Title))
         {
             var n = card?.DisplayName(m.Name) ?? m.Name;
-            var nc = me ? Gold : card != null ? FromHex(card.Characteristics.NameColor, White) : White;
+            var nc = m.Off ? White with { W = 0.5f } : me ? Gold : card != null ? FromHex(card.Characteristics.NameColor, White) : White;
             Text(new Vector2(nameX, two ? lineY - Measure(n).Y + 3 * S : p.Y + (h - Measure(n).Y) / 2), Fit(n, infoRight - iw - 20 * S - nameX), nc);
         }
         // looking for RP: a green pill by the badge (yours is a switch, shown dim when off)
-        var lf = prof?.Found == true && prof.Status.Lfrp;
+        var lf = !m.Off && prof?.Found == true && prof.Status.Lfrp;
         if (lf || me)
         {
             var (pa, pb) = LfrpPill(p, w, h);
@@ -709,7 +734,8 @@ public sealed partial class MainWindow
         using (Use(h < 56 * S ? Small : Menu))
         {
             var ic = prof?.Found == true && prof.Status.Ic == 1;
-            var t = prof?.Found != true ? "\u2014" : ic ? "IC" : "OOC";
+            ic &= !m.Off;
+            var t = m.Off || prof?.Found != true ? "\u2014" : ic ? "IC" : "OOC";
             var ts = Measure(t);
             Text(bc - ts / 2, t, ic ? Green : new Vector4(0.7f, 0.72f, 0.78f, 1f));
         }

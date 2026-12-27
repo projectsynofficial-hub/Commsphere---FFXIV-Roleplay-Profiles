@@ -128,6 +128,8 @@ public sealed class Plugin : IDalamudPlugin
         Story.Init();
         Cues.Init();
         BattleScreen.Init();
+        HudStats.Init();
+        Typing.Init();
         FoeMoves.Start();
 
         if (Session.SignedIn && !string.IsNullOrEmpty(Config.ServerUrl))
@@ -141,6 +143,7 @@ public sealed class Plugin : IDalamudPlugin
         try { Spectate.Tick(); } catch (Exception e) { Log.Error(e, "Commsphere battles nearby"); }
         CombatStage.Tick();
         FoeMoves.Tick();
+        try { HudStats.Tick(); Typing.Tick(); } catch (Exception e) { Log.Debug("Commsphere: for the HUD: " + e.Message); }
         try { Vitals.Tick(); } catch (Exception e) { Log.Error(e, "Commsphere: between battles"); }
         try { Unseen.Tick(); Wander.Tick(); } catch (Exception e) { Log.Error(e, "Commsphere: out in the world"); }
         BattleTrace.Tick();
@@ -226,8 +229,26 @@ public sealed class Plugin : IDalamudPlugin
 
     // ---------- right-click menu ----------
 
+    /// <summary>
+    /// The menu's for another player: one that's there, or a name in chat or on one of the game's lists. Their minions, mounts and
+    /// fashion accessories have menus too, with a name and a world on them, and none of this is for those.
+    /// </summary>
+    private static bool ForPlayer(IMenuOpenedArgs args, MenuTargetDefault t)
+    {
+        if (t.TargetObject is { } o) return o is IPlayerCharacter;
+        if (args.AddonName is null or "" or "NamePlate" or "_TargetInfo" or "_TargetInfoMainTarget") return false;      // it's for something out there, and that isn't a player
+        var w = t.TargetName.Split(' ');
+        return w.Length == 2 && w.All(x => x.Length is > 1 and < 16 && char.IsLetter(x[0])) && t.TargetHomeWorld.ValueNullable is { IsPublic: true };
+    }
+
+    /// <summary>Somebody or something that could be fought: an enemy, a dummy or an NPC, and nothing that only follows a player about.</summary>
+    private static bool Fightable(Dalamud.Game.ClientState.Objects.Types.IGameObject o) =>
+        o.ObjectKind is Dalamud.Game.ClientState.Objects.Enums.ObjectKind.EventNpc || o.ObjectKind is Dalamud.Game.ClientState.Objects.Enums.ObjectKind.BattleNpc && o.SubKind is 5 or 9;
+
     private void OnMenu(IMenuOpenedArgs args)
     {
+        // whichever menu this is, the last one's lines are done with: their places in it are used again for whatever's in this one
+        UI.NativeMenuIcon.Begin();
         if (!Config.ContextMenu || string.IsNullOrEmpty(Config.ServerUrl) || args.MenuType != ContextMenuType.Default)
             return;
         if (args.Target is not MenuTargetDefault t || string.IsNullOrEmpty(t.TargetName))
@@ -245,7 +266,6 @@ public sealed class Plugin : IDalamudPlugin
         if (string.IsNullOrEmpty(world))
             return;
 
-        UI.NativeMenuIcon.Begin();
         // an enemy's menu (a striking dummy's, say) may not say which object it's for, but it's always your target's
         var who = t.TargetObject ?? (Tm.Target?.Name.TextValue == t.TargetName ? Tm.Target : null);
         if (BattleStats.Can && who != null && who.GameObjectId != Ot.LocalPlayer?.GameObjectId && !CombatStage.Busy)
@@ -256,9 +276,10 @@ public sealed class Plugin : IDalamudPlugin
                 if (Session.Current != null && Spectate.Fighting(who.GameObjectId)) args.AddMenuItem(UI.NativeMenuIcon.Line("Join Battle", () => Duel.Join(t.TargetName, world)));
                 else if (Session.Current != null) args.AddMenuItem(UI.NativeMenuIcon.Line("Battle", () => { Tm.Target = who; if (CombatStage.CloseEnough(who)) Challenge.Ask(t.TargetName, world); }));
             }
-            else args.AddMenuItem(UI.NativeMenuIcon.Line("Start a Battle", () => { Tm.Target = who; if (CombatStage.CloseEnough(who)) OpenFight(); }));
+            else if (Fightable(who)) args.AddMenuItem(UI.NativeMenuIcon.Line("Start a Battle", () => { Tm.Target = who; if (CombatStage.CloseEnough(who)) OpenFight(); }));
         }
 
+        if (!ForPlayer(args, t)) return;
         var name = t.TargetName;
         var local = Session.LocalCharacter();
         if (local != null && local.Value.Name == name && local.Value.World == world)
@@ -272,6 +293,7 @@ public sealed class Plugin : IDalamudPlugin
         }
 
         args.AddMenuItem(UI.NativeMenuIcon.Line("Open profile", () => Main.ShowPlayer(name, world)));
+        if (UI.Moderators.Offer(name, world) is { } add) args.AddMenuItem(UI.NativeMenuIcon.Line(add ? "Make Moderator" : "Remove Moderator", () => UI.Moderators.Ask(name, world, add)));
         // someone near you who's on Commsphere: hand them something
         if (Session.Current != null && Cache.GetGentle(name, world) is { Found: true, Card: not null } &&
             Ot.OfType<IPlayerCharacter>().Any(p => p.Name.TextValue == name && p.HomeWorld.RowId == t.TargetHomeWorld.RowId))
@@ -301,6 +323,7 @@ public sealed class Plugin : IDalamudPlugin
         var c = Session.Current;
         if (c == null || Session.Busy)
             return;
+        UI.Moderators.Ensure();
 
         if (Config.WelcomeMessage && !welcomed)
         {
@@ -367,6 +390,8 @@ public sealed class Plugin : IDalamudPlugin
         try { Framework.RunOnFrameworkThread(() => { CombatStage.Dispose(); Unseen.ShowAll(); }).Wait(1000); }   // everyone back where they were
         catch (Exception e) { Log.Warning(e, "Commsphere battle: clean-up"); }
         BattleScreen.Dispose();
+        HudStats.Dispose();
+        Typing.Dispose();
         Pi.UiBuilder.Draw -= UI.BattleHud.Draw;
         Framework.Update -= Main.TakeKeys;
         Framework.Update -= Doc.TakeKeys;

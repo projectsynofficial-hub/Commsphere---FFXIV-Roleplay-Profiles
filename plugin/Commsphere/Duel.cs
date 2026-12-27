@@ -19,11 +19,13 @@ public class DuelPerson
     public bool You { get; set; }
     public int[] Points { get; set; } = [];
     public uint Win { get; set; }                  // their victory pose
+    public int Song { get; set; }                  // and theme
     public long Via { get; set; }                  // who they've asked to let them in
     public bool Late { get; set; }                 // they came in after it had begun
     /// <summary>They were there at the start. Every copy of the battle begins from those, and the rest come in when the moves say.</summary>
     public bool Began => !Late && State is not ("out" or "asked");
     public int[] Carried { get; set; } = [];       // how they come into it, from their last one
+    public int[] Plus { get; set; } = [];          // what a moderator's added to their stats, as the server has it
     /// <summary>Which version of the battle they play by, and in the hundreds, their class. It goes as one number so it needs nothing new of the server.</summary>
     [System.Text.Json.Serialization.JsonPropertyName("rules")] public int Sent { get; set; }
     [System.Text.Json.Serialization.JsonIgnore] public int Rules => Sent % 100;
@@ -50,8 +52,10 @@ public class DuelMove
     public int Left { get; set; }                  // 1: this isn't a move, they've gone. 2: they've come in, or back
     public int Cnt { get; set; }                   // coming in: how many turns had been taken,
     public int[] Car { get; set; } = [];           // how they are,
+    public int[] Plu { get; set; } = [];           // what's been added to their stats,
     public int Rul { get; set; }                   // their version and class,
     public uint Vic { get; set; }                  // and their victory pose
+    public int Sng { get; set; }                   // and theme
     public int B { get; set; }                     // who did it, by place in the list, when one player's playing everybody
     public int T { get; set; }                     // who it's on, by place in the list
     public int K { get; set; }
@@ -206,7 +210,7 @@ public static class Duel
     {
         if (Now != Stage.None) return;
         Note = "";
-        var sent = npcs.Select(f => new { id = f.ObjectId.ToString("X"), name = f.Name, side = f.Ours ? 0 : 1, boss = f.Boss, points = f.Points }).ToList();
+        var sent = npcs.Select(f => new { id = f.ObjectId.ToString("X"), name = f.Name, side = f.Ours ? 0 : 1, boss = f.Boss, kind = f.Kind, points = f.Points }).ToList();
         // looking at them is how the others' plugins know to check for a battle
         if (npcs.FirstOrDefault(f => !f.Ours) is { } first && Plugin.Ot.FirstOrDefault(o => o.GameObjectId == first.ObjectId) is { } it) Plugin.Tm.Target = it;
         (alone, aloneWild) = (npcs, wild);
@@ -330,8 +334,9 @@ public static class Duel
         if (f == null)
         {
             var o = p.You ? Plugin.Ot.LocalPlayer : Here(p.Name, p.World);
-            f = p.You ? UI.BattleSetupWindow.Mine(true) : new Fighter { Name = p.Display, ObjectId = o?.GameObjectId ?? 0, Picture = o == null ? "" : UI.BattleSetupWindow.PictureOf(o.GameObjectId), Win = m.Vic };
+            f = p.You ? UI.BattleSetupWindow.Mine(true) : new Fighter { Name = p.Display, ObjectId = o?.GameObjectId ?? 0, Picture = o == null ? "" : UI.BattleSetupWindow.PictureOf(o.GameObjectId), Win = m.Vic, Song = m.Sng };
             (f.Ours, f.Player, f.Job) = (p.Side == State.People.FirstOrDefault(x => x.You)?.Side, true, (uint)Math.Max(0, m.Rul / 100));
+            f.Plus = m.Plu;
             order.Add(f);
             ids[f] = p.Id;
         }
@@ -646,8 +651,9 @@ public static class Duel
             f.Ours = p.Side == me.Side;
             f.Player = true;
             f.Job = p.Job;
+            f.Plus = p.Plus;
             f.From = p.Carried;          // as the server has it, yours too, so everyone starts from the same
-            if (!p.You) f.Win = p.Win;
+            if (!p.You) (f.Win, f.Song) = (p.Win, p.Song);
             order.Add(f);
             ids[f] = p.Id;
         }
@@ -670,6 +676,9 @@ public static class Duel
     }
 
     private static readonly Dictionary<Fighter, long> ids = [];
+
+    /// <summary>The same order on everybody's screen.</summary>
+    public static List<Fighter> InOrder(IEnumerable<Fighter> who) => [.. who.OrderBy(f => ids.GetValueOrDefault(f))];
 
     /// <summary>Your move, already rolled: off to the others.</summary>
     public static void Sent(Blow b) { unsent.Enqueue(DuelMove.From(b, order.IndexOf, order.IndexOf(b.By))); nextPoll = DateTime.MinValue; }

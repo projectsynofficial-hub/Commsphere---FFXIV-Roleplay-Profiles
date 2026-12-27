@@ -53,12 +53,12 @@ public sealed partial class MainWindow
         return y + h + 10 * S;
     }
 
-    private static int KindOf(Move m) => m.Shown switch { MoveKind.Special => 1, MoveKind.White => 2, MoveKind.Black => 3, MoveKind.Overdrive => 5, _ => 0 };
+    private static int KindOf(Move m) => m.Shown switch { MoveKind.Special => 1, MoveKind.White => 2, MoveKind.Black => 3, MoveKind.Overdrive => 5, MoveKind.Summon => 6, _ => 0 };
 
     /// <summary>The light a category gives off: steel, sea, moon, dusk, and fire for an Overdrive.</summary>
     private static Vector4 Glow(int kind) => kind switch
     {
-        1 => new(0.22f, 0.92f, 0.78f, 1), 2 => new(0.86f, 0.94f, 1f, 1), 3 => new(0.66f, 0.38f, 1f, 1), 5 => new(1f, 0.55f, 0.16f, 1), _ => new(0.36f, 0.68f, 1f, 1),
+        1 => new(0.22f, 0.92f, 0.78f, 1), 2 => new(0.86f, 0.94f, 1f, 1), 3 => new(0.66f, 0.38f, 1f, 1), 5 => new(1f, 0.55f, 0.16f, 1), 6 => new(1f, 0.52f, 0.78f, 1), _ => new(0.36f, 0.68f, 1f, 1),
     };
 
     private void SynthesisTab(float x0, float x1, float y, float bottom, Vector2 max)
@@ -125,8 +125,8 @@ public sealed partial class MainWindow
 
         void Changed() { synthPulse = DateTime.UtcNow; synthNote = ""; Plugin.Config.Save(); }
         var plain = it.Name == "Attack";
-        var usual = it.Job?.Kind switch { MoveKind.Special => 1, MoveKind.White => 2, MoveKind.Black => 3, _ => 0 };
-        var group = it.Job == null ? 4 : m.Group is >= 0 and <= 4 ? m.Group : usual;
+        var usual = it.Job == null ? 0 : BattleSetupWindow.Usual(it.Job);
+        var group = it.Job == null ? 4 : m.Group is >= 0 and <= 5 ? m.Group : usual;
         var seen = CombatStage.Seen(m.Effects != 0 ? m.Effects : m.Action != 0 ? m.Action : it.Job?.Id ?? 0);
         var hits = Math.Clamp(m.Hits, 0, 8);
         string Times(int n) => n == 0 ? seen > 0 ? $"Automatic ({seen})" : "Automatic" : n == 1 ? "1 hit" : $"{n} hits";

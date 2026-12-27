@@ -62,6 +62,7 @@ public class SceneState
     public bool Shown { get; set; }                 // you're on the RP Map
     public int Gifts { get; set; }                  // waiting for you
     public long LastGift { get; set; }
+    public List<Grant> Grants { get; set; } = [];   // from a moderator
 }
 
 public class TeamBank

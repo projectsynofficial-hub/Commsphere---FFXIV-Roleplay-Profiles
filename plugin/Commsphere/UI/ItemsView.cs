@@ -213,7 +213,7 @@ public sealed partial class MainWindow
                 var a = new Vector2(x0 + 12 * S + col * (colW + 0 * S), y + 6 * S + r * rh);
                 var b = a + new Vector2(colW - 6 * S, rh - 4 * S);
                 var (clicked, hov) = Hit($"##bag{e.Id}", a, b - a);
-                ItemRow(a, b, e.Item, e.Count, hov, e.Shown, e.Slot != "");
+                ItemRow(a, b, e.Item, e.Count, hov, e.Shown, e.Slot);
                 if (hov)
                 {
                     itemsHelp = HelpFor(e.Item);
@@ -271,7 +271,7 @@ public sealed partial class MainWindow
     /// One line of the item list, as FFX has it: a pale blue bar that fades away at both ends with a light edge above and a dark one
     /// below, the icon and name on it, and how many in a black disc at the end.
     /// </summary>
-    private static void ItemRow(Vector2 a, Vector2 b, WsItem it, int count, bool hov, bool shown = false, bool equipped = false, bool dim = false)
+    private static void ItemRow(Vector2 a, Vector2 b, WsItem it, int count, bool hov, bool shown = false, string slot = "", bool dim = false)
     {
         var h = b.Y - a.Y;
         var isz = h - 10 * S;
@@ -281,17 +281,15 @@ public sealed partial class MainWindow
         FadeBar(a with { Y = a.Y + 2 * S }, b with { Y = b.Y - 3 * S }, hov ? new Vector4(0.42f, 0.66f, 1f, 0.62f) : new Vector4(0.28f, 0.48f, 0.90f, 0.46f));
         FadeBar(a with { Y = a.Y + 2 * S }, new Vector2(b.X, a.Y + 3.4f * S), new Vector4(0.85f, 0.94f, 1f, 0.85f));
         FadeBar(a with { Y = b.Y - 3 * S }, new Vector2(b.X, b.Y - 1 * S), new Vector4(0.01f, 0.03f, 0.12f, 0.9f));
-        if (it.Icon > 0) GameIcon(it.Icon, ip, isz);
-        else DL.AddRectFilled(ip, ip + new Vector2(isz), U(0.05f, 0.2f, 0.4f, 1));
+        Marks.Draw(Marks.Of(it, slot), new Vector2(ip.X + isz / 2, a.Y + h / 2 - 1 * S), h * 0.31f, dim ? 0.55f : 1);
         using (Use(Menu))
         {
             var nx = ip.X + isz + 14 * S;
             var name = Fit(it.Name, bc.X - r - 10 * S - nx);
             Text(new Vector2(nx, a.Y + (h - Measure(name).Y) / 2), name, dim ? Soft with { W = 0.6f } : Workshop.QualityColour(it.Quality));
             if (count > 0) CountBall(bc, r, count.ToString());
-            if (it.IsQuest) Diamond(new Vector2(ip.X + isz - 2 * S, ip.Y + 4 * S), 4, Gold);
             // equipped: a small gold E in the icon's top corner, like the game's equipped mark
-            if (equipped)
+            if (slot != "")
                 using (Use(Small))
                 {
                     var ep = new Vector2(ip.X - 4 * S, ip.Y - 4 * S);

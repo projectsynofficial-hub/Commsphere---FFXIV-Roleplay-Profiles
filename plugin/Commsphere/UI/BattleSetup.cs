@@ -147,6 +147,7 @@ public sealed class BattleSetupWindow : Window
         var card = MyCard();
         var mine = new Fighter { Name = card?.DisplayName(me.Name.TextValue) ?? me.Name.TextValue, Me = true, Ours = true, ObjectId = me.GameObjectId, Job = me.ClassJob.RowId, Picture = Plugin.Session.Current is { } sc ? ImageCache.PortraitUrl(sc.Status, card) : "" };
         mine.Win = Setup(sheet, "Victory pose").Action;
+        mine.Song = Cfg.VictorySong;
         var hit = Setup(sheet, "Attack");
         mine.Moves.Add(Move.Attack with { Action = hit.Action, Effects = hit.Effects, Hits = hit.Hits });
         // everything else is one of your job's actions, under your name for it
@@ -165,6 +166,7 @@ public sealed class BattleSetupWindow : Window
             if (a.Text.Trim() != "" && mine.Moves.FindIndex(m => m.Name.Equals(a.Name.Trim(), StringComparison.OrdinalIgnoreCase)) is >= 0 and var at) mine.Moves[at] = mine.Moves[at] with { Text = a.Text.Trim() };
         BattleItems.Pack(mine, !online);
         mine.From = Vitals.Now(Vitals.Mine);
+        mine.Plus = Vitals.Mine.Plus;
         mine.Frame = Cfg.Frames.GetValueOrDefault(mine.Picture);
         return mine;
     }
@@ -198,7 +200,7 @@ public sealed class BattleSetupWindow : Window
     }
 
     /// <summary>What the others need to know about you before a battle.</summary>
-    public static object Sheet() => new { n = MyCard()?.DisplayName(Plugin.Ot.LocalPlayer?.Name.TextValue ?? "") ?? "", p = new[] { 5, 5, 5, 5, 5, 5 }, r = Fight.Rules + 100 * (Plugin.Ot.LocalPlayer?.ClassJob.RowId ?? 0), w = Setup(MySheet(), "Victory pose").Action, c = Vitals.Now(Vitals.Mine) };
+    public static object Sheet() => new { n = MyCard()?.DisplayName(Plugin.Ot.LocalPlayer?.Name.TextValue ?? "") ?? "", p = new[] { 5, 5, 5, 5, 5, 5 }, r = Fight.Rules + 100 * (Plugin.Ot.LocalPlayer?.ClassJob.RowId ?? 0), w = Setup(MySheet(), "Victory pose").Action, v = Cfg.VictorySong, c = Vitals.Now(Vitals.Mine) };
 
     private bool Begin()
     {
@@ -209,7 +211,7 @@ public sealed class BattleSetupWindow : Window
         foreach (var e in others)
         {
             if (Plugin.Ot.All(x => x.GameObjectId != e.Id)) { note = $"{e.Name} isn't here any more."; return false; }
-            var f = new Fighter { Name = e.Name, Ours = e.Ours, ObjectId = e.Id, Points = [.. LevelPoints[e.Ours ? 2 : e.Level]], Boss = !e.Ours && e.Level == 4, HpTimes = e.Ours ? 1 : Fight.FoeHp(1, others.Count(x => !x.Ours), e.Level == 4), Picture = PictureOf(e.Id) };
+            var f = new Fighter { Name = e.Name, Ours = e.Ours, ObjectId = e.Id, Points = [.. LevelPoints[e.Ours ? 2 : e.Level]], Boss = !e.Ours && e.Level == 4, Kind = Plugin.Ot.SearchById(e.Id) is { } it ? Kin.Of(it) : 0, HpTimes = e.Ours ? 1 : Fight.FoeHp(1, others.Count(x => !x.Ours), e.Level == 4), Picture = PictureOf(e.Id) };
             f.Moves.AddRange(FoeMoves.For(f));
             list.Add(f);
         }
@@ -314,10 +316,10 @@ public sealed class BattleSetupWindow : Window
         if (note != "") { ImGui.SameLine(); ImGui.TextColored(Orange, note); }
 
         var sheet = MySheet();
-        var mineIs = new Characteristics { Kit = Kit.Battle, Class = BattleStats.Job };
+        var mineIs = new Characteristics { Kit = Kit.Battle, Class = BattleStats.Job, Plus = Vitals.Mine.Plus };
         var (hp, mp) = BattleStats.Pools(mineIs);
         Head("Your stats");
-        ImGui.TextColored(Soft, "Set by your class, the same for everyone who plays it. Battles only ever use these.\nDuring one, point at anyone to see theirs.");
+        ImGui.TextColored(Soft, "Set by your class, plus anything a moderator has changed. Battles only ever use these.\nDuring one, point at anyone to see theirs.");
         ImGui.TextColored(White, "HP"); ImGui.SameLine(110 * S); ImGui.TextColored(Gold, $"{Vitals.Of(Vitals.Mine.Hp, hp)} / {hp}");
         ImGui.SameLine(220 * S); ImGui.TextColored(White, "MP"); ImGui.SameLine(330 * S); ImGui.TextColored(Gold, $"{Vitals.Of(Vitals.Mine.Mp, mp)} / {mp}");
         ImGui.TextColored(White, "Overdrive"); ImGui.SameLine(110 * S); ImGui.TextColored(Gold, $"{Vitals.Mine.Od / 10}%");
@@ -357,7 +359,6 @@ public sealed class BattleSetupWindow : Window
 
         Head("Music");
         save |= Song("Battle", "battle", Cfg.BattleSongs.Count == 0 ? "The game's boss themes, at random" : string.Join(", ", Cfg.BattleSongs.Select(x => ThemeSong.NameOf(x))));
-        save |= Song("Victory", "victory", Cfg.VictorySong == 0 ? "The game's fanfare" : ThemeSong.NameOf(Cfg.VictorySong));
         save |= Song("Defeat", "defeat", Cfg.DefeatSong == 0 ? "Silence" : ThemeSong.NameOf(Cfg.DefeatSong));
         if (Options.Btn("Open the battle music folder"))
             try { Directory.CreateDirectory(BattleMusic.Folder); System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(BattleMusic.Folder) { UseShellExecute = true }); }
@@ -391,8 +392,9 @@ public sealed class BattleSetupWindow : Window
         }
         if (Cfg.MenuX >= 0 && Options.Btn("Put the battle menu back")) { Cfg.MenuX = Cfg.MenuY = -1; save = true; }
 
+        if (!Plugin.Session.Moderator) { if (save) Plugin.Config.Save(); return; }
         Head("Testing");
-        ImGui.TextColored(Soft, "Test items and a full overdrive aren't used against other players.");
+        ImGui.TextColored(Soft, "Only moderators see this. Everything here is for you alone: to give things to others, use Moderation, Tools. Test items and a full overdrive aren't used against other players.");
         var a7 = Cfg.FullOverdrive;
         if (ImGui.Checkbox("Start with a full overdrive", ref a7)) { Cfg.FullOverdrive = a7; save = true; }
         var v = Vitals.Mine;
@@ -473,7 +475,9 @@ public sealed class BattleSetupWindow : Window
         }
     }
 
-    internal static readonly string[] Groups = ["Skill", "Special", "White Magic", "Black Magic", "Overdrive"];     // the first four as on your profile
+    internal static readonly string[] Groups = ["Skill", "Special", "White Magic", "Black Magic", "Overdrive", "Summon"];     // the first four as on your profile
+    /// <summary>The menu one of a class's actions is under until somebody moves it.</summary>
+    internal static int Usual(JobMove j) => Guests.Summons(j.Id) ? 5 : j.Kind switch { MoveKind.Special => 1, MoveKind.White => 2, MoveKind.Black => 3, _ => 0 };
     internal static readonly string[] HitCounts = ["Hits: auto", "1 hit", "2 hits", "3 hits", "4 hits", "5 hits", "6 hits", "7 hits", "8 hits"];
 
     /// <summary>One move: on or off, your name for it, its menu, its looks; and underneath, what it is and does.</summary>
@@ -503,7 +507,7 @@ public sealed class BattleSetupWindow : Window
         ImGui.SameLine(w * 0.33f);
         if (job != null)
         {
-            var g = m.Group is >= 0 and <= 4 ? m.Group : job.Kind switch { MoveKind.Special => 1, MoveKind.White => 2, MoveKind.Black => 3, _ => 0 };
+            var g = m.Group is >= 0 and <= 5 ? m.Group : Usual(job);
             if (Options.Dropdown("##group", "The menu it's under", ref g, Groups, w * 0.16f)) { m.Group = g; save = true; }
         }
         ImGui.SameLine(w * 0.51f);
@@ -664,9 +668,9 @@ public sealed class BattleSetupWindow : Window
         ImGui.TextColored(White, label);
         ImGui.SameLine(90 * S);
         ImGui.TextColored(Soft, now);
-        if (!ThemeSong.Orchestrion) return false;
+        if (!ThemeSong.Orchestrion && which != "victory") return false;
         ImGui.SameLine();
-        if (Options.SmallBtn($"Pick##{which}")) { songFor = which; songSearch = ""; openSong = true; }
+        if (Options.SmallBtn($"Pick##{which}")) { songFor = which; songSearch = ""; openSong = true; songMain = false; }
         if (which == "battle" ? Cfg.BattleSongs.Count > 0 : which == "victory" ? Cfg.VictorySong != 0 : Cfg.DefeatSong != 0)
         {
             ImGui.SameLine();
@@ -679,17 +683,32 @@ public sealed class BattleSetupWindow : Window
         return changed;
     }
 
-    private void SongPicker(ref bool save)
+    private bool songMain;
+
+    /// <summary>Choosing a victory theme from Settings.</summary>
+    internal void PickVictory() => (songFor, songSearch, openSong, songMain) = ("victory", "", true, true);
+    internal void VictoryPicker(ref bool save) { if (songMain) Songs(ref save); }
+    private void SongPicker(ref bool save) { if (!songMain) Songs(ref save); }
+
+    private void Songs(ref bool save)
     {
         if (openSong) { ImGui.OpenPopup("##battlesong"); openSong = false; }
         ImGui.SetNextWindowSize(new Vector2(360, 360) * S);
-        if (!ImGui.BeginPopup("##battlesong")) return;
+        if (!ImGui.BeginPopup("##battlesong")) { songMain = false; return; }
         ImGui.SetNextItemWidth(-1);
         if (ImGui.IsWindowAppearing()) ImGui.SetKeyboardFocusHere();
         ImGui.InputTextWithHint("##songsearch", "Search songs or places", ref songSearch, 80);
         if (ImGui.BeginChild("##songlist", new Vector2(0, 0)))
         {
             var q = songSearch.Trim();
+            if (songFor == "victory")
+                foreach (var (id, name) in BattleMusic.Fanfares)
+                {
+                    if (q != "" && !name.Contains(q, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (!ImGui.Selectable($"{name}##own{id}", Cfg.VictorySong == id || id == BattleMusic.GameFanfare && Cfg.VictorySong == 0)) continue;
+                    (Cfg.VictorySong, save) = (id, true);
+                    ImGui.CloseCurrentPopup();
+                }
             foreach (var t in ThemeSong.Tracks())
             {
                 if (q != "" && !t.Name.Contains(q, StringComparison.OrdinalIgnoreCase) && !t.Where.Contains(q, StringComparison.OrdinalIgnoreCase)) continue;

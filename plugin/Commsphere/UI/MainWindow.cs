@@ -610,6 +610,7 @@ public sealed partial class MainWindow : Window
         if (edit.Card != null) return dry || edit.Back();
         if (bigPortrait != null) { if (!dry) bigPortrait = null; return true; }
         if (ReadingStory) { if (!dry) { readFor = null; readScroll = null; } return true; }
+        if (use is { } u && (u.Where == "bag" ? Page == Page.Items : ProfileOpen && u.Where == (show == Show.Inventory ? "inventory" : show == Show.Abilities ? "abilities" : ""))) { if (!dry) use = null; return true; }
         if (ProfileOpen && show == Show.Pets && petOpen != null) { if (!dry) petOpen = null; return true; }
         switch (Page)
         {
@@ -1551,6 +1552,7 @@ public sealed partial class MainWindow : Window
 
     // ---------- Settings ----------
 
+    private bool hearing;     // a victory theme's being tried
     private static readonly string[] SettingsGroups = ["Server", "Window", "Names & Cards", "Toolbar", "Mature Filter", "RP Map & Items", "Menus & Chat", "Account", "Battles"];
 
     private string blockName = "", blockNote = "";
@@ -1573,7 +1575,7 @@ public sealed partial class MainWindow : Window
                 + (c.Requests != 2 ? "\n\nIf it's only the requests, keep battles on and use \"Auto-deny player battles\" below instead." : ""),
                 "Turn off battles", () => { c.On = false; Plugin.Config.Save(); if (!CombatStage.Watching) CombatStage.Stop(); }, no: "Keep them on");
         if (!c.On) return;
-        if (Options.Plate("Battle setup", new Vector2(o.ValueX, o.Y), 170 * S)) Plugin.BattleSetup.Show();
+        if (Options.Plate("Battle settings", new Vector2(o.ValueX, o.Y), 170 * S)) Plugin.BattleSetup.Show();
         if (Options.Plate("Ability Synthesis", new Vector2(o.ValueX + 182 * S, o.Y), 190 * S)) OpenSynthesis();
         o.Y += 48 * S;
 
@@ -1623,12 +1625,22 @@ public sealed partial class MainWindow : Window
         o.Heading("In a Battle");
         bool wait = c.WaitForPost, cam = c.Camera, glass = c.Glass, clear = c.ClearScreen, music = c.Music;
         o.Toggle("Moves wait for your post", ref wait, "Your move goes off once you've written it in chat.");
-        o.Toggle("Battle camera", ref cam, "It changes angle by itself as people act. Turn it yourself and it's yours until the next move.");
+        o.Toggle("Battle camera", ref cam, "It changes angle by itself as people act, and can't be turned during a battle. Off, it stays yours.");
         o.Toggle("Screen shatters", ref glass, "At the start.");
         o.Toggle("Hide the game's interface", ref clear, "Everything but the chat, until it's over.");
         o.Toggle("Battle music", ref music, "");
         if (wait != c.WaitForPost || cam != c.Camera || glass != c.Glass || clear != c.ClearScreen || music != c.Music)
         { c.WaitForPost = wait; c.Camera = cam; c.Glass = glass; c.ClearScreen = clear; c.Music = music; save = true; }
+
+        o.Heading("When You Win");
+        o.Begin("Victory theme", "In a party it's one of everyone's, at random, and you all hear the same one.");
+        ImGui.TextColored(Gold, BattleMusic.File("victory") != null && c.VictorySong == 0 ? "Your own file" : BattleMusic.NameOf(c.VictorySong));
+        ImGui.SameLine();
+        if (Options.SmallBtn("Choose##victory")) Plugin.BattleSetup.PickVictory();
+        ImGui.SameLine();
+        if (Options.SmallBtn(hearing ? "Stop##victory" : "Hear it##victory")) { hearing = !hearing; if (hearing) BattleMusic.Hear(c.VictorySong); else BattleMusic.Stop(); }
+        Plugin.BattleSetup.VictoryPicker(ref save);
+        o.Finish();
 
         o.Heading("Blocked Players");
         o.TextField("Player", ref blockName, 54, blockNote != "" ? blockNote : "They can't ask you to battle, and aren't told why. People you ignore are blocked too.", "First Last@World");
@@ -1849,6 +1861,9 @@ public sealed partial class MainWindow : Window
                 o.Toggle("Links in chat", ref cl, "Item and profile tags people paste in chat ([Healing Drop|IT-...]) show as gold names you can click.");
                 o.Toggle("Looking for RP over heads", ref pl, "Shows \"Looking for RP\" in green above people who've switched it on.");
                 o.Toggle("Conditions over heads", ref pc, "Shows Injured, Drunk and so on after people's titles.");
+                bool hs = Cfg.HudStats;
+                o.Toggle("Profile stats in Blitz HUD", ref hs, "While you're In Character, Blitz HUD shows the HP, MP and level on your profile, and on those of other In Character players. Your real ones come back in fights and duties.");
+                if (hs != Cfg.HudStats) { Cfg.HudStats = hs; save = true; }
                 if (cl != Cfg.ChatLinks || pl != Cfg.PlateLfrp || pc != Cfg.PlateConditions) { Cfg.ChatLinks = cl; Cfg.PlateLfrp = pl; Cfg.PlateConditions = pc; save = true; NamePlates.Bump(); }
                 break;
             }
@@ -1859,6 +1874,9 @@ public sealed partial class MainWindow : Window
                 o.Toggle("Profile names", ref cn, "In chat, Commsphere players show under their profile name, in its colour. Only your chat changes; nothing extra is sent.");
                 o.Toggle("Emote and OOC colours", ref cc, "Colours *emote text* and ((OOC text)) inside chat lines.");
                 if (cn != Cfg.ChatNames || cc != Cfg.ChatColours) { Cfg.ChatNames = cn; Cfg.ChatColours = cc; save = true; }
+                bool ty = Cfg.TypingLine;
+                o.Toggle("Who's typing", ref ty, "Shows \"Alex is typing...\" for Commsphere players near you, in your party or writing you a tell, and lets them see it of you. What you write is never sent.");
+                if (ty != Cfg.TypingLine) { Cfg.TypingLine = ty; save = true; }
                 string ce = Cfg.ChatEmoteColour, co = Cfg.ChatOocColour, cp = Cfg.ChatNpcColour;
                 o.Color("Emote colour", ref ce, "For *emote text*. Chat can only use the game's own colours, so the closest one is used.");
                 o.Color("OOC colour", ref co, "For ((OOC text)).");

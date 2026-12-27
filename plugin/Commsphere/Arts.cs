@@ -10,6 +10,14 @@ public sealed record Part(string Code, int Turns, int Chance, bool Self);
 public readonly record struct Nums(int Strength, int Defense, int Magic, int MagicDefense, int Agility, int Luck, int Evasion, int Accuracy)
 {
     public int[] InOrder => [Strength, Defense, Magic, MagicDefense, Agility, Luck, Evasion, Accuracy];      // as in Labels.StatPresets
+
+    /// <summary>With HP and MP first and then these eight added on. Never under 1, nor so high that turns stop meaning anything.</summary>
+    public Nums With(int[] plus)
+    {
+        var n = InOrder;
+        int At(int i) => Math.Clamp(n[i] + plus[i + 2], 1, 20);
+        return new(At(0), At(1), At(2), At(3), At(4), At(5), At(6), At(7));
+    }
 }
 
 /// <summary>What an action does in a battle, by its number in the game.</summary>

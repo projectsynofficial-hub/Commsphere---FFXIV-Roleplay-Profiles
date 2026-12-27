@@ -26,7 +26,13 @@ function cleanSheet(v: unknown): string {
   while (p.reduce((a, b) => a + b, 0) > 30) p[p.indexOf(Math.max(...p))]--;
   // how they come into it: HP, MP and overdrive in thousandths, then how many turns of poison, silence, darkness and slow are left
   const c = Array.isArray(s.c) && s.c.length === 7 ? s.c.map((x, i) => int(x, i === 0 ? 1 : 0, i < 3 ? 1000 : 9)) : [];
-  return JSON.stringify({ n: String(s.n ?? "").trim().slice(0, 40), p, r: int(s.r, 0, 9999), w: int(s.w, 0, 4000000), c });
+  return JSON.stringify({ n: String(s.n ?? "").trim().slice(0, 40), p, r: int(s.r, 0, 9999), w: int(s.w, 0, 4000000), v: int(s.v, 0, 65535), c });
+}
+
+/** The same, with whatever a moderator has added to their stats. That's ours to say, not theirs, and it's fixed for the length of a battle. */
+async function sheetOf(env: Env, who: unknown, v: unknown): Promise<string> {
+  const b = await env.DB.prepare("SELECT plus FROM boons WHERE character_id = ?").bind(who).first<{ plus: string }>();
+  return b ? JSON.stringify({ ...(JSON.parse(cleanSheet(v)) as Obj), z: JSON.parse(b.plus) }) : cleanSheet(v);
 }
 
 /** A move, cut down to what the others need to play it. */
@@ -36,17 +42,17 @@ function cleanMove(v: unknown): string {
   const b = (k: string) => (m[k] === true ? 1 : 0);
   return JSON.stringify({
     b: n("b", 31), t: n("t", 31), k: n("k", 8), m: String(m.m ?? "").replace(/[\u0000-\u001f]/g, " ").trim().slice(0, 40), c: n("c", 999), w: n("w", 2), h: b("h"), f: b("f"), s: b("s"), bo: b("bo"), x: n("x", 8), a: n("a", 2000000), v: n("v", 2000000), bs: n("bs", 200000),
-    o: n("o", 5), d: n("d", 999), g: n("g", 999), ra: n("ra", 20), rb: n("rb", 20), ok: b("ok"), dn: b("dn"), hp: n("hp", 999), mp: n("mp", 999), wk: n("wk", 100), hu: n("hu", 999),
+    o: n("o", 5), d: n("d", 9999), g: n("g", 999), ra: n("ra", 20), rb: n("rb", 20), ok: b("ok"), dn: b("dn"), hp: n("hp", 999), mp: n("mp", 999), wk: n("wk", 100), hu: n("hu", 999),
     ar: b("ar"), al: (Array.isArray(m.al) ? m.al : []).slice(0, 11).map((v) => {
       const x = (v ?? {}) as Obj;
-      return { t: int(x.t, 0, 31), o: int(x.o, 0, 5), d: int(x.d, 0, 999), ra: int(x.ra, 0, 20), rb: int(x.rb, 0, 20), ok: x.ok === true ? 1 : 0, dn: x.dn === true ? 1 : 0 };
+      return { t: int(x.t, 0, 31), o: int(x.o, 0, 5), d: int(x.d, 0, 9999), ra: int(x.ra, 0, 20), rb: int(x.rb, 0, 20), ok: x.ok === true ? 1 : 0, dn: x.dn === true ? 1 : 0 };
     }),
   });
 }
 
 /** The NPCs in a battle, as everyone there needs to find and play them. */
 const cleanNpcs = (v: unknown) => (Array.isArray(v) ? v : []).slice(0, 11).map((x: Obj) => ({
-  id: /^[0-9A-Fa-f]{1,16}$/.test(String(x.id)) ? String(x.id) : "0", name: String(x.name ?? "").replace(/[\u0000-\u001f]/g, " ").trim().slice(0, 40), side: x.side === 0 ? 0 : 1, boss: x.boss === true,
+  id: /^[0-9A-Fa-f]{1,16}$/.test(String(x.id)) ? String(x.id) : "0", name: String(x.name ?? "").replace(/[\u0000-\u001f]/g, " ").trim().slice(0, 40), side: x.side === 0 ? 0 : 1, boss: x.boss === true, kind: int(x.kind, 0, 99),
   points: Array.isArray(x.points) && x.points.length === 6 ? x.points.map((p: unknown) => int(p, 1, 30)) : [5, 5, 5, 5, 5, 5],
 }));
 
@@ -130,8 +136,8 @@ async function addCome(env: Env, id: string, who: number, sheet: string) {
   for (let i = 0; i < 6; i++) {
     const r = await env.DB.prepare(
       `INSERT OR IGNORE INTO battle_moves (battle_id, n, character_id, data, created)
-       SELECT ?1, coalesce(MAX(n), 0) + 1, ?2, json_object('left', 2, 'cnt', coalesce(SUM(CASE WHEN json_extract(data, '$.left') IS NULL AND json_extract(data, '$.k') <> 8 THEN 1 ELSE 0 END), 0), 'car', json(?3), 'rul', ?4, 'vic', ?5), ?6 FROM battle_moves WHERE battle_id = ?1`)
-      .bind(id, who, JSON.stringify(s.c ?? []), Number(s.r ?? 0), Number(s.w ?? 0), now()).run();
+       SELECT ?1, coalesce(MAX(n), 0) + 1, ?2, json_object('left', 2, 'cnt', coalesce(SUM(CASE WHEN json_extract(data, '$.left') IS NULL AND json_extract(data, '$.k') <> 8 THEN 1 ELSE 0 END), 0), 'car', json(?3), 'plu', json(?8), 'rul', ?4, 'vic', ?5, 'sng', ?7), ?6 FROM battle_moves WHERE battle_id = ?1`)
+      .bind(id, who, JSON.stringify(s.c ?? []), Number(s.r ?? 0), Number(s.w ?? 0), now(), Number(s.v ?? 0), JSON.stringify(s.z ?? [])).run();
     if (r.meta.changes) return;
   }
   throw new HttpError(409, "Everyone's moving at once. Try again.");
@@ -185,7 +191,7 @@ async function state(env: Env, id: string, me: number, after: number, watch = fa
     people: list.filter((p) => p.state !== "knock" || now() - p.seen < KNOCK_MS).map((p) => {
       let s: Obj = {};
       try { s = JSON.parse(p.sheet || "{}"); } catch { /* none */ }
-      return { id: p.character_id, name: p.name, world: p.world, display: shownName(p), face: p.face ?? "", side: p.side, state: p.state, lead: p.character_id === b!.from_char || p.character_id === b!.to_char, you: p.character_id === me, points: s.p ?? [], rules: s.r ?? 0, win: s.w ?? 0, carried: s.c ?? [], via: p.via ?? 0, late: p.late === 1 };
+      return { id: p.character_id, name: p.name, world: p.world, display: shownName(p), face: p.face ?? "", side: p.side, state: p.state, lead: p.character_id === b!.from_char || p.character_id === b!.to_char, you: p.character_id === me, points: s.p ?? [], rules: s.r ?? 0, win: s.w ?? 0, song: s.v ?? 0, carried: s.c ?? [], plus: s.z ?? [], via: p.via ?? 0, late: p.late === 1 };
     }),
     npcs: JSON.parse(b.npcs || "[]"),
     wide: true,                              // moves for a whole side get through whole
@@ -294,7 +300,7 @@ export async function battleRoutes(req: Request, env: Env, m: string, path: stri
       await env.DB.batch([
         env.DB.prepare("INSERT INTO battles (id, status, from_char, to_char, mine, theirs, created, started, place, open, npcs, wild) VALUES (?, 'open', ?,?,?,1,?,0,?,?,?,?)")
           .bind(id, me.id, me.id, 1 + come.length, now(), cleanPlace(b.place), b.open === true && cleanPlace(b.place) !== "" ? 1 : 0, JSON.stringify(npcs), wild ? 1 : 0),
-        env.DB.prepare("INSERT INTO battle_people (battle_id, character_id, side, spot, state, sheet, seen) VALUES (?,?,0,0,'in',?,?)").bind(id, me.id, cleanSheet(b.sheet), now()),
+        env.DB.prepare("INSERT INTO battle_people (battle_id, character_id, side, spot, state, sheet, seen) VALUES (?,?,0,0,'in',?,?)").bind(id, me.id, await sheetOf(env, me.id, b.sheet), now()),
         ...come.map((c, i) => env.DB.prepare("INSERT INTO battle_people (battle_id, character_id, side, spot, state, sheet, seen) VALUES (?,?,0,?,'asked','',?)").bind(id, c.id, 1 + i, now())),
       ]);
       return json(await state(env, id, Number(me.id), 0));
@@ -318,7 +324,7 @@ export async function battleRoutes(req: Request, env: Env, m: string, path: stri
       env.DB.prepare("INSERT INTO battle_people (battle_id, character_id, side, spot, state, sheet, seen) VALUES (?,?,?,?,?,?,?)").bind(id, c, side, spot, st, sheet, now());
     await env.DB.batch([
       env.DB.prepare("INSERT INTO battles (id, status, from_char, to_char, mine, theirs, created, started, place, open) VALUES (?, 'open', ?,?,?,?,?,0,?,?)").bind(id, me.id, t.id, mine, theirs, now(), cleanPlace(b.place), b.open === true ? 1 : 0),
-      add(me.id, 0, 0, "in", cleanSheet(b.sheet)), add(t.id, 1, 1, "asked"),
+      add(me.id, 0, 0, "in", await sheetOf(env, me.id, b.sheet)), add(t.id, 1, 1, "asked"),
       ...sideA.map((c, i) => add(c.id, 0, 2 + i, "asked")), ...sideB.map((c, i) => add(c.id, 1, 20 + i, "asked")),
     ]);
     return json(await state(env, id, Number(me.id), 0));
@@ -335,7 +341,7 @@ export async function battleRoutes(req: Request, env: Env, m: string, path: stri
     const id = "B-" + randomToken(9).replace(/[-_]/g, "x");
     await env.DB.batch([
       env.DB.prepare("INSERT INTO battles (id, status, from_char, to_char, mine, theirs, created, started, place, open, npcs, wild) VALUES (?, 'on', ?, ?, 1, 1, ?, ?, ?, 1, ?, ?)").bind(id, me.id, me.id, now(), now(), cleanPlace(b.place), JSON.stringify(npcs), b.wild === true ? 1 : 0),
-      env.DB.prepare("INSERT INTO battle_people (battle_id, character_id, side, spot, state, sheet, seen) VALUES (?,?,0,0,'in',?,?)").bind(id, me.id, cleanSheet(b.sheet), now()),
+      env.DB.prepare("INSERT INTO battle_people (battle_id, character_id, side, spot, state, sheet, seen) VALUES (?,?,0,0,'in',?,?)").bind(id, me.id, await sheetOf(env, me.id, b.sheet), now()),
     ]);
     return json(await state(env, id, Number(me.id), 0));
   }
@@ -358,7 +364,7 @@ export async function battleRoutes(req: Request, env: Env, m: string, path: stri
     const list = await people(env, x.id);
     const side = list.find((p) => p.character_id === t.id)!.side;
     if (list.filter((p) => p.side === side && p.state === "in").length >= MAX_SIDE) throw new HttpError(409, "Their side's full.");
-    const sheet = cleanSheet(b.sheet);
+    const sheet = await sheetOf(env, me.id, b.sheet);
     const rules = (s: string) => { try { return Number(JSON.parse(s).r ?? 0) % 100; } catch { return 0; } };
     if (rules(sheet) !== rules(list.find((p) => p.character_id === t.id)!.sheet)) throw new HttpError(409, "You and they need the same version of Commsphere.");
     const was = list.find((p) => p.character_id === me.id);
@@ -411,7 +417,7 @@ export async function battleRoutes(req: Request, env: Env, m: string, path: stri
   const me = await ownCharacter(env, account, int(b.characterId, 0, 1e12));
   if (what === "answer") {
     await env.DB.prepare("UPDATE battle_people SET state = ?, sheet = ?, seen = ? WHERE battle_id = ? AND character_id = ? AND state = 'asked' AND EXISTS (SELECT 1 FROM battles WHERE id = ? AND status = 'open')")
-      .bind(b.yes === true ? "in" : "out", b.yes === true ? cleanSheet(b.sheet) : "", now(), id, me.id, id).run();
+      .bind(b.yes === true ? "in" : "out", b.yes === true ? await sheetOf(env, me.id, b.sheet) : "", now(), id, me.id, id).run();
     return json(await state(env, id, Number(me.id), 0));
   }
   // whoever asked their party can go without the ones still deciding
@@ -435,7 +441,7 @@ export async function battleRoutes(req: Request, env: Env, m: string, path: stri
   }
   // back into one I left, while it's still going on
   if (what === "back") {
-    const sheet = cleanSheet(b.sheet);
+    const sheet = await sheetOf(env, me.id, b.sheet);
     const c = await env.DB.prepare("UPDATE battle_people SET state = 'in', seen = ? WHERE battle_id = ? AND character_id = ? AND state = 'gone' AND EXISTS (SELECT 1 FROM battles WHERE id = ? AND status = 'on' AND npcs <> '')").bind(now(), id, me.id, id).run();
     if (!c.meta.changes) throw new HttpError(409, "That battle's over.");
     await addCome(env, id, Number(me.id), sheet);

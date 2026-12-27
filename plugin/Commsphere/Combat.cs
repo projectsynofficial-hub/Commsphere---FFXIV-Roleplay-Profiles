@@ -66,7 +66,7 @@ public sealed class CombatConfig
     public Dictionary<string, float> Lunges { get; set; } = [];   // how far each of your animations carries you forward by itself
     public Dictionary<string, StrikeTiming> Swings { get; set; } = [];   // what's been learned about your own animations
     public List<int> BattleSongs { get; set; } = [];
-    public int VictorySong { get; set; }
+    public int VictorySong { get; set; }          // yours. In a party it's one of everybody's, at random, and the same for all of you
     public int DefeatSong { get; set; }
     public int Requests { get; set; }             // who may ask you to battle: 0 anyone, 1 your bonds, 2 nobody
     public bool Share { get; set; } = true;       // people near you see your battles
@@ -80,7 +80,7 @@ public sealed class CombatConfig
     public Dictionary<string, Vital> Vitals { get; set; } = [];     // how each of your characters is between battles
 }
 
-public enum MoveKind { Attack, Skill, Special, White, Black, Item, Defend, Overdrive, Switch }
+public enum MoveKind { Attack, Skill, Special, White, Black, Item, Defend, Overdrive, Switch, Summon }     // Summon is only a menu to keep things under
 
 public sealed record Move(string Name, MoveKind Kind)
 {
@@ -182,7 +182,7 @@ public sealed record Move(string Name, MoveKind Kind)
         }
     }
 
-    private static MoveKind Under(MoveSetup? set, MoveKind usual) => set?.Group switch { 0 => MoveKind.Skill, 1 => MoveKind.Special, 2 => MoveKind.White, 3 => MoveKind.Black, 4 => MoveKind.Overdrive, _ => usual };
+    private static MoveKind Under(MoveSetup? set, MoveKind usual) => set?.Group switch { 0 => MoveKind.Skill, 1 => MoveKind.Special, 2 => MoveKind.White, 3 => MoveKind.Black, 4 => MoveKind.Overdrive, 5 => MoveKind.Summon, _ => usual };
 
     private static string Named(string own, MoveSetup? set) => set?.Called.Trim() is { Length: > 0 } c ? c : own;
 
@@ -197,7 +197,7 @@ public sealed record Move(string Name, MoveKind Kind)
         return new(Named(j.Name, set), od ? MoveKind.Overdrive : j.Kind)
         {
             Cost = od ? 0 : j.Cost, Weight = j.Default.Weight, Heals = j.Default.Heals, Shields = j.Default.Shields, Boosts = j.Default.Boosts, SelfOnly = j.SelfOnly, Area = j.Area,
-            Wakes = Arts.For(j.Id) is { Kind: 'r' } ? 25 : 0, FromAfar = j.Default.FromAfar, Shown = Under(set, j.Kind), Hits = set.Hits, Action = set.Action != 0 ? set.Action : j.Id, Effects = set.Effects, Base = j.Id,
+            Wakes = Arts.For(j.Id) is { Kind: 'r' } ? 25 : 0, FromAfar = j.Default.FromAfar, Shown = Under(set, Guests.Summons(j.Id) ? MoveKind.Summon : j.Kind), Hits = set.Hits, Action = set.Action != 0 ? set.Action : j.Id, Effects = set.Effects, Base = j.Id,
         };
     }
 }
@@ -227,13 +227,18 @@ public sealed class Fighter
     public int Due;               // on their way in: how many turns will have been taken when they are
     public float HpTimes = 1;     // a whole party's enemies can take more
     public ulong ObjectId;
+    public int Song;                  // the victory theme they picked, 0 if they haven't
     public uint Win;              // how they celebrate: 0 as their class does, otherwise see WinPoses
     public float[]? Frame;           // your own framing of it, if you set one
     public string Picture = "";    // their profile picture, for the turn order
     public bool Boss;
+    public int Kind;              // what sort of creature, which says what doesn't work on it (Kin). Only NPCs have one
     /// <summary>An NPC's: vitality, strength, magic, defense, agility, reflex. Everyone else's come from their class.</summary>
     public int[] Points = [5, 5, 5, 5, 5, 5];
-    public Nums Stats => Job != 0 ? Arts.Of(Job) : new(Points[1], Points[3], Points[2], Points[3], Points[4], 5, Points[5], Points[5]);
+    /// <summary>What a moderator has added: HP, MP, then the eight in Nums' order. Nothing for almost everyone.</summary>
+    public int[] Plus = [];
+    private int More(int i) => i < Plus.Length ? Plus[i] : 0;
+    public Nums Stats => Job != 0 ? Plus.Length == 10 ? Arts.Of(Job).With(Plus) : Arts.Of(Job) : new(Points[1], Points[3], Points[2], Points[3], Points[4], 5, Points[5], Points[5]);
     public List<Move> Moves = [];
     public Dictionary<string, int> Bag = [];   // how many of each item are left
     public Dictionary<string, int> Packed = [];   // and how many there were
@@ -271,11 +276,15 @@ public sealed class Fighter
 
     private static bool Tires(Ail s) => s is Ail.Sleep or Ail.Threaten or Ail.Silence or Ail.Slow;
 
-    /// <summary>What a boss can't be given, as in FFX.</summary>
-    public bool Proof(string code) => Boss && code is ("slp" or "pet" or "die" or "doo" or "dem");
+    /// <summary>What it can't be given at all, going by FFX's families and its bosses. People have nothing of the kind.</summary>
+    public bool Proof(string code) => Job == 0 && !Player && Kin.Left(Kind, Boss, code) == 0;
 
     /// <summary>The chance of something taking, less each time it has: 90, 45, 23...</summary>
-    public int Odds(Part p) => Proof(p.Code) ? 0 : Arts.Of(p.Code) is { } s && Tires(s) ? p.Chance >> worn.GetValueOrDefault(s) : p.Chance;
+    public int Odds(Part p)
+    {
+        var chance = Job != 0 || Player ? p.Chance : p.Chance * Kin.Left(Kind, Boss, p.Code) / 100;
+        return Arts.Of(p.Code) is { } s && Tires(s) ? chance >> worn.GetValueOrDefault(s) : chance;
+    }
 
     public void Put(Ail s, int turns)
     {
@@ -306,8 +315,8 @@ public sealed class Fighter
     public float Clock;           // lower goes sooner
     public int Turns;
 
-    public int MaxHp => (int)MathF.Round((180 + 36 * (Job != 0 ? 5 : Points[0])) * HpTimes * Arts.Build(Job).Hp);
-    public int MaxMp => 20 + 6 * Stats.Magic;
+    public int MaxHp => Math.Max(1, (int)MathF.Round((180 + 36 * (Job != 0 ? 5 : Points[0])) * HpTimes * Arts.Build(Job).Hp) + More(0));
+    public int MaxMp => Math.Max(1, 20 + 6 * Stats.Magic + More(1));
     public bool Up => Hp > 0;
     public bool Low => Up && Hp * 4 <= MaxHp;
     /// <summary>One tick of waiting: 13 at agility 1 down to 8.5 at 10, so quick people come up sooner.</summary>
@@ -364,7 +373,7 @@ public sealed record Blow(int Number, Fighter By, Fighter To, Move Move, Outcome
 public sealed class Fight(Func<int, int>? roll = null)
 {
     /// <summary>Goes up whenever a change here would make the same battle come out differently. Only the same ones can play together.</summary>
-    public const int Rules = 10;
+    public const int Rules = 12;
 
     /// <summary>How many players a side has on the field at once, as in FFX. The others wait and are switched in.</summary>
     public const int Front = 3;
@@ -386,8 +395,8 @@ public sealed class Fight(Func<int, int>? roll = null)
     /// <summary>Everyone has their own copy of this fight, so nothing may depend on which side is yours.</summary>
     public bool Shared;
 
-    /// <summary>Everyone who isn't waiting.</summary>
-    public IEnumerable<Fighter> Field => All.Where(f => !f.Benched);
+    /// <summary>Everyone who isn't waiting and hasn't gone.</summary>
+    public IEnumerable<Fighter> Field => All.Where(f => !f.Benched && !f.Gone);
     public IEnumerable<Fighter> Side(bool ours) => Field.Where(f => f.Ours == ours);
     /// <summary>Those waiting who could come in.</summary>
     public IEnumerable<Fighter> Bench(bool ours) => All.Where(f => f.Benched && f.Up && !f.Gone && f.Ours == ours);

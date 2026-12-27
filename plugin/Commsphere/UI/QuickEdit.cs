@@ -18,7 +18,7 @@ public sealed partial class MainWindow
     }
 
     /// <summary>A line to pick. Do = null makes it a small heading between lines.</summary>
-    private sealed record QuickPick(string Label, Action? Do, uint Icon = 0, Vector4? Colour = null, bool On = false, string Right = "");
+    private sealed record QuickPick(string Label, Action? Do, uint Icon = 0, Vector4? Colour = null, bool On = false, string Right = "", Marks.Mark Mark = Marks.Mark.None);
 
     private sealed class Quick
     {
@@ -116,7 +116,8 @@ public sealed partial class MainWindow
         var (clicked, hov) = Hit(id, a, b - a);
         if (hov) DL.AddRectFilledMultiColor(a, b, U(0.25f, 0.55f, 1f, 0.7f), U(0.25f, 0.55f, 1f, 0.1f), U(0.25f, 0.55f, 1f, 0.1f), U(0.25f, 0.55f, 1f, 0.7f));
         var x = a.X + 10 * S;
-        if (p.Icon > 0) { GameIcon(p.Icon, new Vector2(x, a.Y + 3 * S), h - 6 * S); x += h + 4 * S; }
+        if (p.Mark != Marks.Mark.None) { Marks.Draw(p.Mark, new Vector2(x + h / 2, a.Y + h / 2), h * 0.36f); x += h + 6 * S; }
+        else if (p.Icon > 0) { GameIcon(p.Icon, new Vector2(x, a.Y + 3 * S), h - 6 * S); x += h + 4 * S; }
         var room = b.X - x - 10 * S;
         using (Use(Small))
             if (p.Right != "")
@@ -341,8 +342,8 @@ public sealed partial class MainWindow
         var on = bag.FirstOrDefault(e => e.Slot == slot);
         var fits = bag.Where(e => e.Slot == slot || Workshop.WornAs(e.Item) == fam).OrderByDescending(e => e.Slot == slot).ThenBy(e => e.Item.Name).ToList();
         var loose = bag.Where(e => e.Slot != slot && Workshop.WornAs(e.Item) == "").OrderBy(e => e.Item.Name).ToList();
-        QuickPick Line(BagEntry e) => new(e.Item.Name, () => { if (e.Slot != slot) EquipTo(e, slot); }, e.Item.Icon, Workshop.QualityColour(e.Item.Quality), e.Slot == slot,
-            e.Slot == slot ? "Equipped" : e.Slot != "" ? $"On: {SlotName(e.Slot)}" : e.Item.Data.Category);
+        QuickPick Line(BagEntry e) => new(e.Item.Name, () => { if (e.Slot != slot) EquipTo(e, slot); }, 0, Workshop.QualityColour(e.Item.Quality), e.Slot == slot,
+            e.Slot == slot ? "Equipped" : e.Slot != "" ? $"On: {SlotName(e.Slot)}" : e.Item.Data.Category, Marks.Of(e.Item, slot));
         var picks = fits.Select(Line).ToList();
         if (on != null) picks.Insert(1, new("Take it off", () => Unequip(on)));
         if (fits.Count == 0) picks.Add(new($"Nothing in your bag for {label}", null));

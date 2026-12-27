@@ -174,7 +174,7 @@ public static unsafe partial class CombatStage
         // coming in later: everything up to now happens first, unseen
         if (replay != null && !replay()) { Fight = null; Online = false; return false; }
         testing = !online;
-        if (!online && Cfg.FullOverdrive) foreach (var f in who.Where(f => f.Me)) f.Overdrive = 1;
+        if (!online && Cfg.FullOverdrive && Plugin.Session.Moderator) foreach (var f in who.Where(f => f.Me)) f.Overdrive = 1;
         Open(replay != null);
         if (!online) Spectate.Show(who);
         return true;
@@ -270,7 +270,8 @@ public static unsafe partial class CombatStage
             beats.Clear(); Pops.Clear(); Marks.Clear();
             Acting = null;
             foreach (var a in actors.Values) a.Restore();
-            actors.Clear(); Pins.Clear();
+            foreach (var r in runners) r.Who.Restore();
+            runners.Clear(); actors.Clear(); Pins.Clear();
             Dismiss();
             Spectate.Forget();
             return;
@@ -284,8 +285,10 @@ public static unsafe partial class CombatStage
         Acting = null;
         Unpick();
         foreach (var a in actors.Values) a.Restore();
-        actors.Clear(); Pins.Clear();
+        foreach (var r in runners) r.Who.Restore();
+        runners.Clear(); actors.Clear(); Pins.Clear();
         Dismiss();
+        Held.Free();
         Sheathe();
         CameraRestore();
         BattleScreen.Clear(false);
@@ -367,9 +370,21 @@ public static unsafe partial class CombatStage
     /// <summary>Where they're drawn right now, or null if they've gone.</summary>
     public static Vector3? At(Fighter f) => Of(f) is { } a ? a.Home + a.Shift : null;
     public static float HeightOf(Fighter f) => Of(f)?.Tall ?? 2f;
+    /// <summary>The middle of their head wherever the pose has put it, and which way they face.</summary>
+    public static bool HeadOf(Fighter f, out Vector3 at, out Vector3 way)
+    {
+        at = way = default;
+        if (Of(f) is not { } a) return false;
+        var (sin, cos) = MathF.SinCos(a.Yaw);
+        way = new Vector3(sin, 0, cos);
+        if (a.Crown is not { } h) { at = a.Home + a.Shift + new Vector3(0, a.Tall * 0.93f, 0); return true; }
+        at = a.Home + a.Shift + new Vector3(h.X * cos + h.Z * sin, h.Y, h.Z * cos - h.X * sin);
+        return true;
+    }
 
     private static Actor? Of(Fighter f)
     {
+        if (f.Gone) return null;           // they've left: whoever that is out there now is nothing to do with this
         if (Find(f.ObjectId) is not ICharacter o || o.Address == 0) return null;
         if (!actors.TryGetValue(f, out var a) || a.Address != o.Address)
             actors[f] = a = new Actor(o.Address, f.ObjectId);
@@ -478,6 +493,7 @@ public static unsafe partial class CombatStage
         {
             if (!Human) return true;
             var (cast, go, _) = Animation(new Move("", MoveKind.Skill) { Action = action }, new Fighter());
+            if (LoopOf(cast) is > 0 and var hold) WinPoses.Lend(hold, Index, Job, Build);
             return WinPoses.Lend(cast, Index, Job, Build) & WinPoses.Lend(go, Index, Job, Build);
         }
 
@@ -596,6 +612,9 @@ public static unsafe partial class CombatStage
             pace = 1;
             Ch->Timeline.TimelineSequencer.SetSlotSpeed(0, 1);
         }
+
+        /// <summary>Seen this much, 1 being solid, until they're put back.</summary>
+        public void Fade(float k) { faded = true; Ch->Alpha = k; }
 
         private void Appear()
         {
@@ -928,6 +947,38 @@ public static unsafe partial class CombatStage
             }
         }
 
+        /// <summary>The head bone, measured from their feet; nothing for a thing without one.</summary>
+        public Vector3? Crown
+        {
+            get
+            {
+                var body = Body;
+                if (body == null || body->Skeleton == null || body->Skeleton->PartialSkeletonCount == 0 || body->Skeleton->PartialSkeletons == null) return null;
+                var pose = body->Skeleton->PartialSkeletons[0].GetHavokPose(0);
+                if (pose == null || pose->Skeleton == null || pose->ModelPose.Data == null || pose->Skeleton->Bones.Data == null) return null;
+                var count = Math.Min(pose->ModelPose.Length, pose->Skeleton->Bones.Length);
+                if (count is <= 0 or > 2000) return null;
+                if (crownFor != (nint)pose->Skeleton)
+                {
+                    crownFor = (nint)pose->Skeleton;
+                    crown = -1;
+                    for (var i = 0; i < count && crown < 0; i++)
+                    {
+                        var n = (byte*)((ulong)pose->Skeleton->Bones.Data[i].Name.StringAndFlag & ~1UL);
+                        if (n != null && n[0] == 'j' && n[1] == '_' && n[2] == 'k' && n[3] == 'a' && n[4] == 'o' && n[5] == 0) crown = i;
+                    }
+                }
+                if (crown < 0 || crown >= count) return null;
+                var at = pose->ModelPose.Data[crown].Translation;
+                var scale = body->Skeleton->Transform.Scale;
+                var p = new Vector3(at.X * scale.X, at.Y * scale.Y, at.Z * scale.Z);
+                if (!float.IsFinite(p.X + p.Y + p.Z) || p.Length() > 40) return null;
+                return Human ? p + new Vector3(0, 0.045f * Tall, 0) : p;       // the bone's at the jaw
+            }
+        }
+
+        private nint crownFor;
+        private int crown = -1;
         private nint hipsFor;
         private int hips = -1;
 
@@ -1112,6 +1163,22 @@ public static unsafe partial class CombatStage
         static ushort Row(uint r) => r is > 0 and < ushort.MaxValue ? (ushort)r : (ushort)0;
     }
 
+    private static readonly Dictionary<ushort, ushort> loops = [];
+
+    /// <summary>What's held after the start of a cast: the row after it, magic_blk_start then magic_blk_loop. 0 if it hasn't one.</summary>
+    private static ushort LoopOf(ushort start)
+    {
+        if (loops.TryGetValue(start, out var had)) return had;
+        ushort found = 0;
+        try
+        {
+            var sheet = Plugin.Dm.GetExcelSheet<Lumina.Excel.Sheets.ActionTimeline>();
+            if (sheet.TryGetRow(start, out var a) && a.Key.ExtractText() is var key && key.EndsWith("_start") && sheet.TryGetRow(start + 1u, out var b) && b.Key.ExtractText() == key[..^6] + "_loop") found = (ushort)(start + 1);
+        }
+        catch { }
+        return loops[start] = found;
+    }
+
     /// <summary>How far a move reaches, from the action it is: its range, and if it strikes all around you, how far out.</summary>
     private static (float Range, float Circle) Reach(Move m, Fighter by)
     {
@@ -1166,7 +1233,7 @@ public static unsafe partial class CombatStage
 
         // somebody else's move is only known now
         if (me.Human && m.Kind != MoveKind.Item && m.Action is > 0 and < Commsphere.Move.Emote) me.Lend(m.Action);
-        var (cast, go, hit) = m.Kind == MoveKind.Item ? (me.Drawn ? (ushort)89 : (ushort)83, me.Drawn ? (ushort)91 : (ushort)85, m.Hurts > 0 ? Struck : Animation(new Move("", MoveKind.White), b.By).Hit) : Animation(m, b.By);
+        var (cast, go, hit) = m.Kind == MoveKind.Item ? ((ushort)0, me.Drawn ? (ushort)91 : (ushort)85, m.Hurts > 0 ? Struck : Animation(new Move("", MoveKind.White), b.By).Hit) : Animation(m, b.By);
         if (b.To != b.By) me.Face(it.Home);
         if (!m.Friendly) foreach (var x in b.Every) if (x.To != b.By && x.To.Up && Of(x.To) is { } h) h.Face(me.Home);
         // whoever this calls up does the work
@@ -1240,7 +1307,7 @@ public static unsafe partial class CombatStage
             if (run > 0) { CameraRush(me, it, false, there); Run(); On(t, () => { if (od) Announce(me, it); else CameraCast(me, it, true, false); }); }
             else if (od) Announce(me, it);
             else CameraCast(me, it, big || cast != 0, false);
-            if (cast != 0) On(t, () => me.Play(cast, it));
+            if (cast != 0) Gather(t, t + 1.5);
             else if (big) On(t, () => me.Play(ChargeLoop));
             t += cast != 0 || big ? 1.5 : 0.3;
             On(t, () => { Swinging(); if (many) CameraAll(); else if (!od) CameraRelease(me, it); if (b.Outcome == Outcome.Critical) Flash = DateTime.UtcNow.AddSeconds(0.35); });
@@ -1299,6 +1366,28 @@ public static unsafe partial class CombatStage
             var lands = file is { Hits.Length: > 0 } ? file.Hits[0] : 0.4;
             var from = t + (lands > 0.7 ? lands * 0.35 : 0.03);
             Slide(from, Math.Max(from + run, lands > 0.7 ? t + lands : 0));
+        }
+
+        // Raising their hands to cast is a short movement of its own, and then the game has them hold it for as long as the cast lasts.
+        // Without the hold they'd be back to standing about before it goes off, and have to start all over again
+        void Gather(double from, double to)
+        {
+            On(from, () => me.Play(cast, it));
+            if (LoopOf(cast) is not (> 0 and var hold)) return;
+            var held = false;
+            var begun = false;
+            var len = AnimationFile.For(cast, me.Index, me.Build)?.Length ?? 0;
+            During(from + 0.1, to - 0.02, _ =>
+            {
+                if (held && me.Playing(hold)) return;
+                var on = me.Playing(cast);
+                begun |= on;
+                // a moment before the end, so there's no gap for the ordinary stance to show through
+                if (on && (len < 0.3f || Clock - from < len - 0.07)) return;
+                if (!on && !begun && Clock - from < 0.5) return;       // still loading
+                held = true;
+                me.Play(hold, it);
+            });
         }
 
         void Slide(double from, double to)
@@ -1841,15 +1930,50 @@ public static unsafe partial class CombatStage
         var theirs = Fight!.Now == f || Calling == f;
         if (theirs) Calling = null;
         var aimed = PickedTarget == f;
+        RunOff(f);
         if (Fight.Leave(f)) { Finish(); return; }
         // and if they were playing the NPCs, somebody else is now
         if (theirs || aimed || Now == Phase.Theirs && Duel.Runs(Fight.Now)) NextTurn();
     }
 
+    /// <summary>Somebody turning and running for it, and the way they went.</summary>
+    private sealed record Runner(Actor Who, Vector3 Way, DateTime At);
+    private static readonly List<Runner> runners = [];
+
+    /// <summary>They turn, run and are gone from the line, as in FFX. Nobody who's left lies there as if they'd been beaten.</summary>
+    private static void RunOff(Fighter f)
+    {
+        if (Of(f) is not { } a) return;
+        actors.Remove(f);
+        var foes = Fight!.Side(!f.Ours).Where(x => x.Up).Select(Of).Where(x => x != null).Select(x => x!.Home).ToList();
+        var way = foes.Count == 0 ? -new Vector3(MathF.Sin(a.Yaw), 0, MathF.Cos(a.Yaw)) : a.Home - foes.Aggregate(Vector3.Zero, (x, y) => x + y) / foes.Count;
+        way.Y = 0;
+        if (!f.Up || f.Benched || !a.Human || way.LengthSquared() < 0.01f) { a.Restore(); return; }
+        way = Vector3.Normalize(way);
+        a.Unpose();
+        a.Face(a.Home + way * 10);
+        a.Pose(a.Drawn ? BattleRun : Sprint);
+        runners.Add(new Runner(a, way, DateTime.UtcNow));
+    }
+
+    /// <summary>Every frame: a few strides, fading as they go, and then they're back to being wherever they really are.</summary>
+    private static void Running()
+    {
+        foreach (var r in runners.ToArray())
+        {
+            var k = (float)(DateTime.UtcNow - r.At).TotalSeconds / 1.3f;
+            if (Find(r.Who.Id) is not { } o || o.Address != r.Who.Address) { runners.Remove(r); continue; }
+            if (k >= 1) { runners.Remove(r); r.Who.Restore(); continue; }
+            r.Who.Hold();
+            r.Who.Move(r.Way * k * 8.5f);
+            r.Who.Fade(1 - Math.Clamp((k - 0.45f) / 0.5f, 0, 1));
+        }
+    }
+
     private static void Finish()
     {
         var won = Fight!.Won;
-        Spoils = won && Wild && !Watching ? Loot.Take(Fight) : [];
+        Spoils = won && !Watching && (Wild || Loot.Worth(Fight)) ? Loot.Take(Fight) : [];
         To(won ? Phase.Won : Phase.Lost);
         beats.Clear();
         beatStart = DateTime.UtcNow;
@@ -1872,7 +1996,7 @@ public static unsafe partial class CombatStage
             On(PoseAt, () =>
             {
                 Celebrate(true);
-                BattleMusic.Victory();
+                BattleMusic.Victory(Theme());
                 CameraWin();
             });
         }
@@ -1881,6 +2005,20 @@ public static unsafe partial class CombatStage
             On(0.7, BattleMusic.Defeat);
             On(0.9, CameraLose);
         }
+    }
+
+    /// <summary>
+    /// Which victory theme it is: one of those your side have picked, at random. Everyone works it out from the battle itself, so
+    /// it's the same one for all of you. 0 if nobody's picked any.
+    /// </summary>
+    private static (int Song, bool Mine) Theme()
+    {
+        if (Fight == null) return default;
+        if (!Online) return (Cfg.VictorySong, true);
+        var picks = Fight.All.Where(f => f is { Player: true, Gone: false } && f.Ours == Fight.All.FirstOrDefault(x => x.Me)?.Ours && f.Song > 0).ToList();
+        if (picks.Count == 0) return (0, true);
+        var one = Duel.InOrder(picks)[Number("theme" + Duel.State?.Id) % picks.Count];
+        return (one.Song, one.Me);
     }
 
     private static void Celebrate(bool side)
@@ -1985,6 +2123,7 @@ public static unsafe partial class CombatStage
     {
         get
         {
+            if (Held.Still) return false;          // you aren't going anywhere
             try { return !Dalamud.Bindings.ImGui.ImGui.GetIO().WantTextInput && !BattleScreen.Typing && MoveKeys.Any(k => Plugin.Keys[k]); }
             catch { return false; }
         }
@@ -2029,6 +2168,7 @@ public static unsafe partial class CombatStage
         Play();
         if (Fight == null) return;
         foreach (var a in actors.Values) { a.Check(); a.Hold(); a.Lead(); a.Stand(); a.Vanish(); }
+        Running();
         Attend();
         Show();
         Pops.RemoveAll(p => (DateTime.UtcNow - p.At).TotalSeconds > 1.6); Marks.RemoveAll(m => (DateTime.UtcNow - m.At).TotalSeconds > 2.4);
@@ -2077,6 +2217,8 @@ public static unsafe partial class CombatStage
                 Show(a);
             }
             Pops.RemoveAll(p => (DateTime.UtcNow - p.At).TotalSeconds > 1.6); Marks.RemoveAll(m => (DateTime.UtcNow - m.At).TotalSeconds > 2.4);
+            Running();
+            Held.Tick();
             Attend();
             CameraTick();
             Posing();
@@ -2322,7 +2464,7 @@ public static unsafe partial class CombatStage
         catch (Exception e) { pivotBad = true; Plugin.Log.Warning(e, "Commsphere battle: the camera will stay on you"); }
     }
 
-    public static void Dispose() { Stop(); if (trying is { } t && Find(t.Who.Id) is { } o && o.Address == t.Who.Address) t.Who.Unpose(); trying = null; WinPoses.Dispose(); Pins.Dispose(); pivotHook?.Dispose(); pivotHook = null; }
+    public static void Dispose() { Stop(); if (trying is { } t && Find(t.Who.Id) is { } o && o.Address == t.Who.Address) t.Who.Unpose(); trying = null; WinPoses.Dispose(); Pins.Dispose(); Held.Dispose(); pivotHook?.Dispose(); pivotHook = null; }
 
     private static float Side() => Random.Shared.Next(2) == 0 ? 1 : -1;
     private static bool Chance(int inHundred) => Random.Shared.Next(100) < inHundred;
@@ -2805,7 +2947,20 @@ public static class BattleMusic
     /// <summary>The zone's music stops.</summary>
     public static void Hush() { if (Plugin.Config.Combat.Music) Track(Silence); }
 
-    public static void Victory() => Play(File("victory"), Plugin.Config.Combat.VictorySong is > 0 and var v ? v : GameFanfare, false);
+    /// <summary>A file of your own goes with your own pick; when it's somebody else's theme, theirs is what plays.</summary>
+    public static void Victory((int Song, bool Mine) t) => Play(t.Mine ? File("victory") : null, t.Song > 0 ? t.Song : GameFanfare, false);
+
+    /// <summary>To hear one while you're choosing.</summary>
+    public static void Hear(int song) => Play(null, song > 0 ? song : GameFanfare, false);
+
+    /// <summary>The game's own, for anybody without Orchestrion: the fanfares and what plays when something's won.</summary>
+    public static readonly (int Id, string Name)[] Fanfares =
+    [
+        (GameFanfare, "Victory Fanfare"), (18, "Victory, A Realm Reborn"), (20, "Duty Complete 1"), (21, "Duty Complete 2"), (22, "Duty Complete 3"), (23, "Duty Complete 4"),
+        (258, "Chocobo Racing, 1st Place"), (259, "Chocobo Racing, 2nd Place"), (642, "Air Force One, Won"),
+    ];
+
+    public static string NameOf(int song) => song <= 0 ? "Victory Fanfare" : Fanfares.FirstOrDefault(f => f.Id == song).Name ?? ThemeSong.NameOf(song);
 
     public static void Defeat() => Play(File("defeat"), Plugin.Config.Combat.DefeatSong, false);
 

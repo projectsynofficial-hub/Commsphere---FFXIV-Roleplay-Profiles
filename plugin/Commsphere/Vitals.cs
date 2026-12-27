@@ -17,6 +17,9 @@ public sealed class Vital
     public DateTime Bitten { get; set; }                            // when poison last took something
     public Dictionary<string, int> Used { get; set; } = [];         // the game's medicines: how many of those you carry have been used in battles
     public Dictionary<string, int> Found { get; set; } = [];        // left behind by enemies in random battles
+    public List<string> Started { get; set; } = [];                 // the kinds of class they've been given something to begin with for
+    public int[] Plus { get; set; } = [];                           // what a moderator's added to your battle stats
+    public long Granted { get; set; }                               // the last thing a moderator gave you that's been put in
     public Dictionary<string, int> Given { get; set; } = [];        // for testing: ones you don't really carry
 }
 
@@ -92,7 +95,7 @@ public static class Vitals
     /// <summary>The number behind so many thousandths.</summary>
     public static int Of(int part, int max) => part <= 0 ? 0 : Math.Clamp((int)Math.Round(max * part / 1000.0), 1, max);
 
-    private static Fighter Self => new() { Job = BattleStats.Job };
+    private static Fighter Self => new() { Job = BattleStats.Job, Plus = Mine.Plus };
 
     /// <summary>What a profile shows: HP, MP and overdrive. Your own is as it is now, anyone else's as it was last sent.</summary>
     public static int[] Shown(Characteristics c, bool mine)
@@ -272,6 +275,11 @@ public static class Vitals
         if (now < next || Plugin.Ot.LocalPlayer is not { } me || CombatStage.Busy) return;
         next = now.AddSeconds(1);
         var v = Mine;
+        if (Cfg.On && BattleItems.Begin(v, me.ClassJob.RowId) is { Length: > 0 } kit)
+        {
+            Plugin.Config.Save();
+            Plugin.Chat.Print($"[Commsphere] Battle items to start you off: {kit}. They're in your Inventory.");
+        }
         if (Pass(v, now) is { Count: > 0 } gone)
         {
             Plugin.Config.Save();

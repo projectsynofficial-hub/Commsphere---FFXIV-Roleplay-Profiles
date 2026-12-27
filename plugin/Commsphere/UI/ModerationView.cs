@@ -5,12 +5,14 @@ using static Commsphere.UI.Blitz;
 namespace Commsphere.UI;
 
 /// <summary>
-/// Moderation: only shown to accounts whose Lodestone ID is in the server's ADMINS list.
+/// Moderation: only shown to the server's owner (whose Lodestone ID is in its ADMINS list) and the moderators they've picked.
 /// Review reports, hide a card, post or team, and suspend an account.
 /// </summary>
 public sealed partial class MainWindow
 {
-    private bool modClosed;
+    private bool modClosed, modTeam, modTools;
+    private int teamAt = -1;
+    private string modName = "", modWorld = "";
     private List<AdminReport> reports = [];
     private bool reportsLoaded;
     private long reportSel = -1;
@@ -45,12 +47,26 @@ public sealed partial class MainWindow
             {
                 var sz = Measure(label);
                 var (c, h) = Hit($"##modtab{label}", new Vector2(tx - 6 * S, top - 8 * S), new Vector2(sz.X + 12 * S, 30 * S));
-                if (c && modClosed != closed) { modClosed = closed; reportSel = -1; LoadReports(); }
-                Text(new Vector2(tx, top - 6 * S), label, modClosed == closed ? Gold : h ? White : Dim);
-                if (modClosed == closed) DL.AddRectFilled(new Vector2(tx, top + 20 * S), new Vector2(tx + sz.X, top + 22.5f * S), U(Gold));
+                if (c && (modTeam || modTools || modClosed != closed)) { modTeam = modTools = false; modClosed = closed; reportSel = -1; LoadReports(); }
+                var here = !modTeam && !modTools && modClosed == closed;
+                Text(new Vector2(tx, top - 6 * S), label, here ? Gold : h ? White : Dim);
+                if (here) DL.AddRectFilled(new Vector2(tx, top + 20 * S), new Vector2(tx + sz.X, top + 22.5f * S), U(Gold));
                 tx += sz.X + 34 * S;
             }
+            var ts = Measure("Team");
+            var (tc, th) = Hit("##modtabTeam", new Vector2(tx - 6 * S, top - 8 * S), new Vector2(ts.X + 12 * S, 30 * S));
+            if (tc && !modTeam) { modTeam = true; modTools = false; reportSel = -1; teamAt = -1; Moderators.Load(); }
+            Text(new Vector2(tx, top - 6 * S), "Team", modTeam ? Gold : th ? White : Dim);
+            if (modTeam) DL.AddRectFilled(new Vector2(tx, top + 20 * S), new Vector2(tx + ts.X, top + 22.5f * S), U(Gold));
+            tx += ts.X + 34 * S;
+            var ls = Measure("Tools");
+            var (lc, lh) = Hit("##modtabTools", new Vector2(tx - 6 * S, top - 8 * S), new Vector2(ls.X + 12 * S, 30 * S));
+            if (lc) { modTools = true; modTeam = false; reportSel = -1; }
+            Text(new Vector2(tx, top - 6 * S), "Tools", modTools ? Gold : lh ? White : Dim);
+            if (modTools) DL.AddRectFilled(new Vector2(tx, top + 20 * S), new Vector2(tx + ls.X, top + 22.5f * S), U(Gold));
         }
+        if (modTools) { ToolsPage(lx, lw, top, pMin, pMax, max); return; }
+        if (modTeam) { TeamPage(lx, lw, top, pMin, pMax, max); return; }
 
         var listTop = top + 40 * S;
         var listH = FillList(listTop + 2 * S, pMax, 24 * S, 7);
@@ -170,5 +186,109 @@ public sealed partial class MainWindow
                 Ses.Act(api => api.AdminSetReport(rep.Id, rep.Status == "open", modNote), _ => LoadReports(), rep.Status == "open" ? "Report closed." : "Report reopened.")),
             ("N", "Save note", () => Ses.Act(api => api.AdminSetReport(rep.Id, rep.Status != "open", modNote), _ => LoadReports(), "Note saved.")),
             ("F", "Refresh", LoadReports));
+    }
+
+    /// <summary>Who moderates. Everyone on the team can see it; the owner adds and removes people.</summary>
+    private void TeamPage(float lx, float lw, float top, Vector2 pMin, Vector2 pMax, Vector2 max)
+    {
+        var owner = Ses.Me?.Owner == true;
+        var listTop = top + 40 * S;
+        ColumnHeader(lx, lw, listTop - 10 * S, "Moderator", "World", "");
+        ImGui.SetCursorScreenPos(new Vector2(lx - 40 * S, listTop + 2 * S));
+        Options.PushFieldStyle();
+        if (ImGui.BeginChild("##modteam", new Vector2(lw + 40 * S, FillList(listTop + 2 * S, pMax, 24 * S, 7))))
+        {
+            ImGui.SetWindowFontScale(Blitz.Fs);
+            var y = ImGui.GetCursorScreenPos().Y;
+            for (var i = 0; i < Moderators.All.Count; i++)
+            {
+                var t = Moderators.All[i];
+                if (ListRow($"##mt{i}", lx, lw, y, teamAt == i, Short(t.Name, 24), t.Online ? White : Soft, t.World, Aqua, t.Owner ? "Owner" : t.Online ? "Online" : "", t.Owner ? Gold : Green)) teamAt = i;
+                var (n, w0, o) = (t.Name, t.World, t.Owner);
+                RightClickMenu(new Vector2(lx, y), new Vector2(lx + lw, y + 38 * S), n, () =>
+                {
+                    var l = new List<MenuItem> { new("View profile", () => SeeModerator(n, w0)) };
+                    if (owner && !o) l.Add(new MenuItem("Remove Moderator", () => Moderators.Ask(n, w0, false), Danger: true, Gap: true));
+                    return l;
+                });
+                y += 40 * S;
+            }
+            if (Moderators.All.Count == 0)
+                using (Use(Small)) Text(new Vector2(lx + 14 * S, y + 10 * S), Ses.Busy ? "Loading..." : "Nobody yet.", Soft);
+            ImGui.SetCursorScreenPos(new Vector2(lx, y));
+            ImGui.Dummy(new Vector2(1, 1));
+        }
+        ImGui.EndChild();
+
+        Panel(pMin, pMax);
+        var x = pMin.X + 30 * S;
+        var yy = pMin.Y + 24 * S;
+        ImGui.SetCursorScreenPos(new Vector2(x, yy));
+        WrapAt(pMax.X - 30 * S);
+        UText(White, "Moderators review reports, hide things and suspend accounts, and can give items and change stats under Tools." + (owner ? "" : " The server's owner picks them."));
+        ImGui.PopTextWrapPos();
+        yy = ImGui.GetCursorScreenPos().Y + 20 * S;
+        if (owner)
+        {
+            using (Use(Small)) { Text(new Vector2(x, yy), "Name", Teal); Text(new Vector2(x + 270 * S, yy), "Home world", Teal); }
+            ImGui.SetCursorScreenPos(new Vector2(x, yy + 22 * S)); ImGui.SetNextItemWidth(250 * S); ImGui.InputText("##modname", ref modName, 40);
+            ImGui.SetCursorScreenPos(new Vector2(x + 270 * S, yy + 22 * S)); ImGui.SetNextItemWidth(170 * S); ImGui.InputText("##modworld", ref modWorld, 24);
+            if (Options.Plate("Make moderator", new Vector2(x, yy + 66 * S), 190 * S) && modName.Trim() != "" && modWorld.Trim() != "")
+                Moderators.Ask(modName.Trim(), modWorld.Trim(), true);
+            yy += 130 * S;
+        }
+        Options.PopFieldStyle();
+        if (teamAt < 0 || teamAt >= Moderators.All.Count) return;
+        var m = Moderators.All[teamAt];
+        VioletLine(x - 4 * S, pMax.X - 26 * S, yy);
+        using (Use(Blitz.Title)) Text(new Vector2(x, yy + 12 * S), m.Name, White);
+        using (Use(Small)) Text(new Vector2(x, yy + 52 * S), m.World + (m.Owner ? "   \u00B7   Owner" : $"   \u00B7   Moderator since {DateTimeOffset.FromUnixTimeMilliseconds(m.Since).ToLocalTime():MMM d, yyyy}"), Teal);
+        if (Options.Plate("View profile", new Vector2(x, yy + 82 * S), 150 * S)) SeeModerator(m.Name, m.World);
+        if (owner && !m.Owner && Options.Plate("Remove moderator", new Vector2(x + 165 * S, yy + 82 * S), 200 * S, danger: true)) Moderators.Ask(m.Name, m.World, false);
+    }
+
+    private void SeeModerator(string name, string world)
+    {
+        Page = Page.Directory;
+        dirTab = 0;
+        ShowPlayerHere(name, world);
+    }
+}
+
+/// <summary>The moderation team, as the server has it, and the owner's way of changing it.</summary>
+public static class Moderators
+{
+    public static List<Moderator> All { get; private set; } = [];
+    private static bool asked;
+
+    /// <summary>Once, for the owner: their right-click menus say Make or Remove going by it.</summary>
+    public static void Ensure()
+    {
+        if (asked || Plugin.Session.Me?.Owner != true) return;
+        Load();
+    }
+
+    public static void Load()
+    {
+        asked = true;
+        Plugin.Session.Act(api => api.AdminTeam(), r => All = r.Results);
+    }
+
+    /// <summary>Whether the owner could make them one (true), take it away (false), or neither (null): not the owner, yourself, or somebody who isn't on Commsphere.</summary>
+    public static bool? Offer(string name, string world)
+    {
+        if (Plugin.Session.Me is not { Owner: true } me || me.Characters.Any(c => c.Name == name && c.World == world)) return null;
+        if (All.FirstOrDefault(m => m.Name == name && m.World == world) is { } on) return on.Owner ? null : false;
+        return Plugin.Cache.GetGentle(name, world) is { Found: true } ? true : null;
+    }
+
+    public static void Ask(string name, string world, bool on)
+    {
+        if (!Plugin.Main.IsOpen) Plugin.Main.IsOpen = true;     // the question's asked in the main window
+        Confirm.Ask(on ? $"Make {name} a moderator?" : $"Remove {name} from the team?",
+            on ? "Are you sure? They'll see every report, can hide profiles, posts and pictures and suspend accounts, and can give people items and change their battle stats. It starts the next time they log in."
+                : "Are you sure? They lose the Moderation page and the battle test tools. What they've already done stays as it is.",
+            on ? "Make moderator" : "Remove",
+            () => Plugin.Session.Act(api => api.AdminTeam(name, world, on), r => All = r.Results, on ? $"{name} is a moderator." : $"{name} is off the team."), danger: !on);
     }
 }

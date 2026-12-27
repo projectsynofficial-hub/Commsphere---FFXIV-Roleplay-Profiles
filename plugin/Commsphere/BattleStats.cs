@@ -74,7 +74,7 @@ public static class BattleStats
     {
         if (c.Kit == Kit.Battle)
         {
-            var n = Arts.Of(c.Class).InOrder;
+            var n = (c.Plus.Length == 10 ? Arts.Of(c.Class).With(c.Plus) : Arts.Of(c.Class)).InOrder;
             return Labels.StatPresets.Select((x, i) => new Stat { Name = x, Bonus = n[i] }).ToList();
         }
         // the real ones run to thousands, so a roll adds 1 to 10 by how it stands against their best
@@ -86,7 +86,7 @@ public static class BattleStats
     /// <summary>Writes the class's battle numbers onto a sheet that's kept by hand, to change from there.</summary>
     public static void Fill(Characteristics c)
     {
-        var from = new Characteristics { Kit = Kit.Battle, Class = Job };
+        var from = new Characteristics { Kit = Kit.Battle, Class = Job, Plus = Vitals.Mine.Plus };
         var (hp, mp) = Pools(from);
         (c.Hp, c.Mp) = (hp.ToString(), mp.ToString());
         foreach (var n in Of(from))
@@ -100,7 +100,7 @@ public static class BattleStats
     public static (int Hp, int Mp) Pools(Characteristics c)
     {
         if (c.Kit == Kit.InGame) return c.Real.Length > 1 ? (c.Real[0], c.Real[1]) : default;
-        var f = new Fighter { Job = c.Class };
+        var f = new Fighter { Job = c.Class, Plus = c.Plus };
         return (f.MaxHp, f.MaxMp);
     }
 
@@ -126,7 +126,7 @@ public static class BattleStats
     // ---------- abilities ----------
 
     /// <summary>In FFX's order, then what only a profile has.</summary>
-    private static readonly Dictionary<MoveKind, int> Menu = new() { [MoveKind.Skill] = 0, [MoveKind.Special] = 1, [MoveKind.White] = 2, [MoveKind.Black] = 3, [MoveKind.Overdrive] = 5 };
+    private static readonly Dictionary<MoveKind, int> Menu = new() { [MoveKind.Skill] = 0, [MoveKind.Special] = 1, [MoveKind.White] = 2, [MoveKind.Black] = 3, [MoveKind.Overdrive] = 5, [MoveKind.Summon] = 6 };
 
     private static readonly Dictionary<string, List<CharAbility>> known = [];
 
@@ -177,6 +177,7 @@ public static class BattleStats
         if (!Set(c)) return;
         if (Plugin.Ot.LocalPlayer is not { } me || Job == 0) return;
         c.Class = Job;
+        c.Plus = c.Kit == Kit.Battle ? Vitals.Mine.Plus : [];
         if (me.ClassJob.RowId == Job) c.ClassLevel = me.Level;
         else if (c.ClassLevel == 0 && Best() is var b && b.Job == Job) c.ClassLevel = b.Level;
         c.Moves = c.Kit == Kit.Battle ? UI.BattleSetupWindow.Own() : [];
@@ -194,7 +195,7 @@ public static class BattleStats
         return [.. list];
     }
 
-    private static string Look(Characteristics c) => $"{c.Kit}|{c.Class}|{c.ClassLevel}|{string.Join(",", c.Real)}|{string.Join(",", c.Vital)}|{string.Join(";", c.Moves.OrderBy(m => m.Key, StringComparer.Ordinal).Select(m => m.Key + "=" + m.Value))}";
+    private static string Look(Characteristics c) => $"{c.Kit}|{c.Class}|{c.ClassLevel}|{string.Join(",", c.Real)}|{string.Join(",", c.Vital)}|{string.Join(",", c.Plus)}|{string.Join(";", c.Moves.OrderBy(m => m.Key, StringComparer.Ordinal).Select(m => m.Key + "=" + m.Value))}";
 
     /// <summary>Battles used to be off until somebody switched them on. They come on for everyone, once.</summary>
     private static void Offer()
@@ -248,7 +249,7 @@ public static class BattleStats
             if (at >= 0)
             {
                 var k = Plugin.Session.Me!.Cards[at].Characteristics;
-                (k.Kit, k.Class, k.ClassLevel, k.Real, k.Vital, k.Moves) = (copy.Characteristics.Kit, copy.Characteristics.Class, copy.Characteristics.ClassLevel, copy.Characteristics.Real, copy.Characteristics.Vital, copy.Characteristics.Moves);
+                (k.Kit, k.Class, k.ClassLevel, k.Real, k.Vital, k.Plus, k.Moves) = (copy.Characteristics.Kit, copy.Characteristics.Class, copy.Characteristics.ClassLevel, copy.Characteristics.Real, copy.Characteristics.Vital, copy.Characteristics.Plus, copy.Characteristics.Moves);
             }
             Plugin.Cache.Forget();
             if (first) Tell(wrote);

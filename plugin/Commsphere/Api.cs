@@ -148,6 +148,8 @@ public sealed partial class Api : IDisposable
     public Task<JsonElement> AdminSetReport(long id, bool closed, string note) =>
         Send<JsonElement>(HttpMethod.Post, $"/admin/reports/{id}", new { status = closed ? "closed" : "open", note });
     public Task<JsonElement> AdminHide(string what, string id, bool hidden) => Send<JsonElement>(HttpMethod.Post, "/admin/hide", new { what, id, hidden });
+    public Task<ModeratorList> AdminTeam() => Send<ModeratorList>(HttpMethod.Get, "/admin/team");
+    public Task<ModeratorList> AdminTeam(string name, string world, bool on) => Send<ModeratorList>(HttpMethod.Post, "/admin/team", new { name, world, on });
     public Task<JsonElement> AdminBan(string account, bool banned) => Send<JsonElement>(HttpMethod.Post, "/admin/ban", new { account, banned });
 
     // LFRP board

@@ -161,7 +161,7 @@ public static unsafe class Wander
         return who.Select(o =>
         {
             var f = Make(who.Count);
-            (f.Name, f.ObjectId) = (o.Name.TextValue, o.GameObjectId);
+            (f.Name, f.ObjectId, f.Kind) = (o.Name.TextValue, o.GameObjectId, Kin.Of(o));
             f.Moves.AddRange(FoeMoves.For(f));
             return f;
         }).ToList();
@@ -183,10 +183,14 @@ public static class Loot
     /// <summary>How likely each of them is to leave something, in hundredths.</summary>
     public static int Chance(int foes) => foes <= 1 ? 60 : 35;
 
+    /// <summary>One you picked yourself is worth something too, if it was a real enemy: not a striking dummy, and nobody from a town.</summary>
+    public static bool Worth(Fight fight) => fight.All.All(f => f.Ours || !f.Player) && fight.All.Any(f => !f.Ours && !f.Up && Plugin.Ot.SearchById(f.ObjectId) is { } o && Unseen.Foe(o));
+
+    /// <summary>What one person finds. Everyone who was in it rolls for themselves, and nobody who saw it through leaves with nothing.</summary>
     public static Dictionary<string, int> Roll(Fight fight, Func<int, int> roll)
     {
         var got = new Dictionary<string, int>();
-        var foes = fight.All.Where(f => !f.Ours && !f.Up).ToList();
+        var foes = fight.All.Where(f => !f.Ours && !f.Up && !f.Gone).ToList();
         foreach (var f in foes)
         {
             if (roll(100) > Chance(foes.Count)) continue;
@@ -194,6 +198,11 @@ public static class Loot
             var n = roll(from.Sum(x => x.Weight));
             var item = from.First(x => (n -= x.Weight) <= 0).Item;
             got[item] = got.GetValueOrDefault(item) + (fight.Log.Any(b => b.Every.Any(x => x.To == f && x.Down && x.Overkill)) ? 2 : 1);
+        }
+        if (got.Count == 0 && foes.Count > 0)
+        {
+            var n = roll(Common.Sum(x => x.Weight));
+            got[Common.First(x => (n -= x.Weight) <= 0).Item] = 1;
         }
         return got;
     }
@@ -209,6 +218,7 @@ public static class Loot
             v.Found[item] = Math.Min(Most, had + n);
             list.Add((BattleItems.NameOf(item), n));
         }
+        Plugin.Log.Information($"Commsphere battle: found {(list.Count == 0 ? "nothing" : string.Join(", ", list.Select(x => $"{x.Item2} {x.Item1}")))}");
         if (list.Count == 0) return list;
         Plugin.Config.Save();
         Plugin.Chat.Print("[Commsphere] You found " + string.Join(", ", list.Select(x => x.Item2 > 1 ? $"{x.Item2} {x.Item1}" : x.Item1)) + ".");

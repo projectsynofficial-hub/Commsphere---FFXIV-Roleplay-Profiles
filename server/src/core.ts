@@ -103,12 +103,18 @@ export async function auth(req: Request, env: Env): Promise<string> {
   return row.account_id;
 }
 
-export async function isAdmin(env: Env, account: string): Promise<boolean> {
+/** The ones who run the server, named in ADMINS. They pick the other moderators, and only the server's own settings can change them. */
+export async function isOwner(env: Env, account: string): Promise<boolean> {
   const ids = (env.ADMINS ?? "").split(",").map((x) => x.trim()).filter((x) => /^\d+$/.test(x));
   if (ids.length === 0) return false;
   const r = await env.DB.prepare(`SELECT 1 AS ok FROM characters WHERE account_id = ? AND lodestone_id IN (${ids.map(() => "?").join(",")}) LIMIT 1`)
     .bind(account, ...ids).first<{ ok: number }>();
   return !!r;
+}
+
+/** Any moderator: whoever runs the server, or somebody they've picked. */
+export async function isAdmin(env: Env, account: string): Promise<boolean> {
+  return (await isOwner(env, account)) || !!(await env.DB.prepare("SELECT 1 AS ok FROM moderators WHERE account_id = ?").bind(account).first());
 }
 
 export async function requireAdmin(req: Request, env: Env): Promise<string> {
@@ -236,6 +242,12 @@ const LATE_COLUMNS = [
 ];
 // Tables from 1.1.0, also in schema.sql: made here too, so updating a server is just "deploy".
 const LATE_TABLES = [
+  "CREATE TABLE IF NOT EXISTS grants ( id INTEGER PRIMARY KEY AUTOINCREMENT, to_char INTEGER NOT NULL, by_account TEXT NOT NULL, data TEXT NOT NULL, created INTEGER NOT NULL )",
+  "CREATE INDEX IF NOT EXISTS grants_to ON grants(to_char, id)",
+  "CREATE TABLE IF NOT EXISTS boons ( character_id INTEGER PRIMARY KEY, plus TEXT NOT NULL, by_account TEXT NOT NULL, updated INTEGER NOT NULL )",
+  "CREATE TABLE IF NOT EXISTS typing ( character_id INTEGER PRIMARY KEY, kind TEXT NOT NULL, to_key TEXT NOT NULL DEFAULT '', until INTEGER NOT NULL )",
+  "CREATE INDEX IF NOT EXISTS typing_until ON typing(until)",
+  "CREATE TABLE IF NOT EXISTS moderators ( account_id TEXT PRIMARY KEY, character_id INTEGER NOT NULL, added_by TEXT NOT NULL, created INTEGER NOT NULL )",
   "CREATE TABLE IF NOT EXISTS team_asks ( team_id TEXT NOT NULL, character_id INTEGER NOT NULL, kind TEXT NOT NULL, message TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL, PRIMARY KEY (team_id, character_id) )",
   "CREATE INDEX IF NOT EXISTS team_asks_char ON team_asks(character_id, kind)",
   "CREATE INDEX IF NOT EXISTS team_members_char ON team_members(character_id)",

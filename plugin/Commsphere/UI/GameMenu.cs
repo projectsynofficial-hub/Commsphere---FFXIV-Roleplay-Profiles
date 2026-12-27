@@ -111,6 +111,11 @@ public static unsafe class GameMenu
             list.Add(new MainWindow.MenuItem("Kick From Party", () => Confirm.Ask($"Kick {name}?", $"{name} will be removed from your party.", "Kick",
                 () => Run("Kick From Party", () => AgentPartyMember.Instance()->Kick(name, 0, who))), Danger: true));
         }
+        if (Moderators.Offer(name, world) is { } team)
+        {
+            var on = team;
+            list.Add(new MainWindow.MenuItem(on ? "Make Moderator" : "Remove Moderator", () => Moderators.Ask(name, world, on), Danger: !on, Gap: true));
+        }
         if (near != null) Add("More game options", () => { if (Find(name, home) is { } o) AgentHUD.Instance()->OpenContextMenuFromTarget((GameObject*)o.Address); });
     }
 

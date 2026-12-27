@@ -15,6 +15,7 @@ public static class BattleHud
     private static float u = 1;                 // 1 at 1080 lines
     private static Vector2 o, screen;
     private static string group = "";           // the open list of moves ("" = the first menu)
+    private static bool sub;                    // the side menu, off the strip: Defend, Switch, Escape
     private static Move? aiming;                // picked a move, choosing who
     private static Move? pointed;               // the one under the cursor
     private static string groupHelp = "";
@@ -54,7 +55,7 @@ public static class BattleHud
         var phase = CombatStage.Now;
         if (phase != was)
         {
-            if (phase == CombatStage.Phase.Pick) { group = ""; aiming = null; scroll = 0; pointed = null; }
+            if (phase == CombatStage.Phase.Pick) { group = ""; sub = false; aiming = null; scroll = 0; pointed = null; }
             was = phase;
         }
 
@@ -590,6 +591,7 @@ public static class BattleHud
         else if (CombatStage.Now != CombatStage.Phase.Pick) return false;
         else if (aiming != null) aiming = null;
         else if (group != "") group = "";
+        else if (sub) sub = false;
         else return false;
         scroll = 0;
         Sfx.Request(Sfx.Kind.Back);
@@ -605,9 +607,9 @@ public static class BattleHud
         var f = fight.Now;
         if (f == null) return;
         var lines = new List<Line>();
-        string foot = "Commands", tab = "MAIN";
+        string foot = "Commands", tab = sub ? "MAIN" : "SUB";
         var wide = false;
-        Action? back = null;
+        Action? back = null, side = null;
         if (aiming is { } m)
         {
             foot = m.Name; tab = "BACK";
@@ -617,22 +619,30 @@ public static class BattleHud
         }
         else if (group != "")
         {
-            foot = group; tab = "BACK";
+            foot = Short(group); tab = "BACK";
             back = () => { group = ""; scroll = 0; };
-            wide = true;
-            foreach (var x in f.Moves.Where(x => group == "Overdrive" ? x.Kind == MoveKind.Overdrive : GroupOf(x) == group)) lines.Add(MoveLine(fight, f, x));
+            // summons are names down one column, with a box above for the one you're on
+            wide = group != "Summon";
+            foreach (var x in f.Moves.Where(x => group == "Overdrive" ? x.Kind == MoveKind.Overdrive : GroupOf(x) == group)) lines.Add(wide ? MoveLine(fight, f, x) : MoveLine(fight, f, x) with { Label = Guests.NameOf(x.Name), Right = "" });
+        }
+        else if (sub)
+        {
+            back = () => { sub = false; scroll = 0; };
+            lines.Add(MoveLine(fight, f, Move.Defend));
+            if (f.Me && fight.Can(f, Move.Switch)) lines.Add(MoveLine(fight, f, Move.Switch));
+            lines.Add(new Line("Escape", "", true, CombatStage.Flee, Help: "Escape from battle."));
         }
         else
         {
+            // FFX's order
             lines.Add(MoveLine(fight, f, f.Moves.FirstOrDefault(x => x.Kind == MoveKind.Attack) ?? Move.Attack));
-            foreach (var g in f.Moves.OrderBy(x => x.Shown).Select(GroupOf).Where(g => g != "").Distinct()) lines.Add(new Line(g, "", true, () => { group = g; scroll = 0; }, Help: g switch { "White Magic" => "Cast white magic spells.", "Black Magic" => "Cast black magic spells.", "Special" => "Use special abilities.", "Item" => "Use an item.", _ => "Use skills." }));
-            lines.Add(MoveLine(fight, f, Move.Defend));
-            if (f.Me && fight.Can(f, Move.Switch)) lines.Add(MoveLine(fight, f, Move.Switch));
-            lines.Add(new Line("Flee", "", true, CombatStage.Flee, Help: "Escape from battle."));
+            foreach (var g in Lists.Where(g => f.Moves.Any(x => GroupOf(x) == g))) lines.Add(new Line(Short(g), "", true, () => { group = g; scroll = 0; }, Help: g switch { "White Magic" => "Cast white magic spells.", "Black Magic" => "Cast black magic spells.", "Special" => "Use special abilities.", "Item" => "Use an item.", "Summon" => "Summon an aeon.", _ => "Use skills." }));
+            side = () => { sub = true; scroll = 0; };
         }
         var ods = back == null && f.Overdrive >= 1 ? f.Moves.Where(x => x.Kind == MoveKind.Overdrive).ToList() : [];
         // one goes straight to choosing who; several open a list first
-        Menu(lines, foot, tab, wide, back, ods.Count == 0 ? null : ods.Count == 1 ? MoveLine(fight, f, ods[0]) : new Line("Overdrive", "", true, () => { group = "Overdrive"; scroll = 0; }, Help: "Choose an Overdrive."));
+        Menu(lines, foot, tab, wide, back, ods.Count == 0 ? null : ods.Count == 1 ? MoveLine(fight, f, ods[0]) : new Line("Overdrive", "", true, () => { group = "Overdrive"; scroll = 0; }, Help: "Choose an Overdrive."), side);
+        if (group == "Summon" && aiming == null && pointed is { } called) Called(f, called);
 
         // choosing who: from the list, or by clicking them. The list wins where somebody's standing behind it
         Vector2 spot = MenuSpot(MenuSize * u), size = MenuSize * u, mouse = ImGui.GetMousePos();
@@ -654,7 +664,37 @@ public static class BattleHud
             }
     }
 
-    private static string GroupOf(Move m) => m.Shown switch { MoveKind.Skill => "Skill", MoveKind.Special => "Special", MoveKind.White => "White Magic", MoveKind.Black => "Black Magic", MoveKind.Item => "Item", _ => "" };
+    /// <summary>Everything that opens a list, in the order FFX has them.</summary>
+    private static readonly string[] Lists = ["Summon", "Skill", "Special", "White Magic", "Black Magic", "Item"];
+
+    /// <summary>As the menu writes them.</summary>
+    private static string Short(string g) => g switch { "White Magic" => "Wht Magic", "Black Magic" => "Blk Magic", _ => g };
+
+    /// <summary>Over the list of summons: who you're pointing at, and what calling them takes.</summary>
+    private static void Called(Fighter f, Move m)
+    {
+        var size = new Vector2(330, 104) * u;
+        var at = MenuSpot(MenuSize * u) + new Vector2(100, -76) * u;
+        Area("##battleaeon", at, size, () =>
+        {
+            Vector2 P(float x, float y) => at + new Vector2(x, y) * u;
+            Vector2 a = P(4, 4), b = P(326, 100);
+            DL.AddRectFilledMultiColor(a, b, U(0.20f, 0.18f, 0.30f, 0.74f), U(0.30f, 0.26f, 0.38f, 0.66f), U(0.30f, 0.26f, 0.38f, 0.66f), U(0.20f, 0.18f, 0.30f, 0.74f));
+            DL.AddRect(a, b, U(0.07f, 0.07f, 0.12f, 0.95f), 0, ImDrawFlags.None, 3.4f * u);
+            DL.AddRect(a, b, U(0.70f, 0.70f, 0.84f, 0.9f), 0, ImDrawFlags.None, 1.3f * u);
+            Put(P(165, 14), Guests.NameOf(m.Name), 29, new Look { Align = 0.5f, Fit = 290 * u });
+            Bar(P(22, 52), P(308, 84), (0, new Vector4(0.18f, 0.20f, 0.52f, 0.2f)), (0.4f, new Vector4(0.24f, 0.20f, 0.62f, 0.9f)), (1, new Vector4(0.42f, 0.16f, 0.62f, 0.9f)));
+            var why = Gems.Needs(f, m) is { Length: > 0 } needs ? needs.Split(':')[0].TrimEnd('.') : f.Pet == m.Base && Gems.Stays(m.Base) ? "Already here" : "";
+            if (why != "") Put(P(165, 55), why, 24, new Look { Align = 0.5f, Fit = 270 * u, Top = new(1f, 0.86f, 0.55f, 1), Low = new(0.95f, 0.70f, 0.35f, 1) });
+            else
+            {
+                Put(P(40, 55), "MP", 25, new Look { Top = new(0.86f, 0.70f, 1f, 1), Low = new(0.66f, 0.44f, 0.94f, 1) });
+                Put(P(292, 55), m.Cost > 0 ? $"{m.Cost} / {f.Mp}" : "Free", 25, new Look { Align = 1 });
+            }
+        }, Bare | ImGuiWindowFlags.NoInputs);
+    }
+
+    private static string GroupOf(Move m) => m.Shown switch { MoveKind.Skill => "Skill", MoveKind.Special => "Special", MoveKind.White => "White Magic", MoveKind.Black => "Black Magic", MoveKind.Item => "Item", MoveKind.Summon => "Summon", _ => "" };
 
     private static Line MoveLine(Fight fight, Fighter f, Move m) => new(m.Name, m.Kind == MoveKind.Item ? f.Bag.GetValueOrDefault(m.Name).ToString() : m.Cost > 0 ? m.Cost.ToString() : "", fight.Can(f, m), () =>
     {
@@ -664,7 +704,7 @@ public static class BattleHud
     }, m);
 
     /// <summary>Three rows at a time over a dark strip, one column wide or two, with a slim scroll bar.</summary>
-    private static void Menu(List<Line> lines, string foot, string tab, bool wide, Action? back, Line? overdrive)
+    private static void Menu(List<Line> lines, string foot, string tab, bool wide, Action? back, Line? overdrive, Action? side = null)
     {
         const int most = 3;
         var cols = wide ? 2 : 1;
@@ -735,7 +775,7 @@ public static class BattleHud
                 var ink = l.Can ? new Look() : new Look { Top = new(0.60f, 0.61f, 0.64f, 1), Low = new(0.42f, 0.43f, 0.47f, 1) };
                 if (wide)
                 {
-                    Mark(P(x + 34, y + 22), l.Move);
+                    if (l.Move is { } kind) Marks.Draw(Marks.Of(kind), P(x + 34, y + 22), 13 * u);
                     Put(P(x + 52, y + 8), l.Label, 28, ink with { Fit = (len - 110) * u, Wide = 0.96f });
                     Put(P(x + len - 14, y + 8), l.Right, 28, ink with { Align = 1 });
                 }
@@ -754,49 +794,10 @@ public static class BattleHud
                 Scroller(P(sx, 42), P(sx + 9, 193), scroll / (float)rows, (scroll + most) / (float)rows);
                 if (ImGui.IsWindowHovered()) scroll -= (int)ImGui.GetIO().MouseWheel;
             }
-            Footer(w, foot, tab, back);
+            Footer(w, foot, tab, back ?? side, back == null);
             if (back != null && ImGui.IsWindowHovered() && ImGui.IsMouseClicked(ImGuiMouseButton.Right)) { Sfx.Request(Sfx.Kind.Back); back(); }
             if (act != null) { Sfx.Request(Sfx.Kind.Confirm); act.Do(); }
         });
-    }
-
-    /// <summary>What kind of move it is: a cut stone for spells, a banded ring for everything else.</summary>
-    private static void Mark(Vector2 c, Move? m)
-    {
-        var pale = U(0.86f, 0.89f, 0.96f, 1);
-        var deep = U(0.10f, 0.10f, 0.22f, 1);
-        if (m?.Kind == MoveKind.Item)
-        {
-            // a round flask, coloured by what's in it
-            var fill = m.Hurts > 0 ? new Vector4(0.95f, 0.36f, 0.24f, 1) : m.Wakes > 0 ? new Vector4(1f, 0.72f, 0.22f, 1) : m is { Hp: > 0, Mp: > 0 } ? new Vector4(0.62f, 0.42f, 0.95f, 1) : m.Mp > 0 ? new Vector4(0.30f, 0.82f, 0.40f, 1) : new Vector4(0.28f, 0.58f, 0.98f, 1);
-            var b = c + new Vector2(0, 4 * u);
-            DL.AddCircleFilled(b, 11 * u, deep, 24);
-            DL.AddRectFilled(c + new Vector2(-5, -14) * u, c + new Vector2(5, -2) * u, deep);
-            DL.AddRectFilled(c + new Vector2(-3, -9) * u, c + new Vector2(3, 0) * u, pale);
-            DL.AddRectFilled(c + new Vector2(-6, -14) * u, c + new Vector2(6, -10) * u, pale);
-            DL.AddCircleFilled(b, 9 * u, pale, 24);
-            DL.AddCircleFilled(b, 7 * u, U(fill), 24);
-            DL.AddCircleFilled(b + new Vector2(-2.5f, -2.5f) * u, 2.2f * u, U(1, 1, 1, 0.75f), 12);
-            return;
-        }
-        if (m?.Shown is MoveKind.White or MoveKind.Black)
-        {
-            var r = 12 * u;
-            DL.AddRectFilled(c - new Vector2(r + 1.5f * u), c + new Vector2(r + 1.5f * u), deep);
-            DL.AddRectFilled(c - new Vector2(r), c + new Vector2(r), m.Shown == MoveKind.White ? pale : U(0.50f, 0.46f, 0.70f, 1));
-            foreach (var d in new Vector2[] { new(0, -1), new(1, 0), new(0, 1), new(-1, 0) })
-            {
-                var n = new Vector2(-d.Y, d.X);
-                DL.AddTriangleFilled(c + d * 2.5f * u, c + d * 8 * u + n * 5 * u, c + d * 8 * u - n * 5 * u, deep);
-            }
-            return;
-        }
-        DL.AddCircleFilled(c, 13.5f * u, deep, 28);
-        DL.AddCircle(c, 11 * u, pale, 28, 2.4f * u);
-        DL.AddLine(c - new Vector2(0, 11 * u), c + new Vector2(0, 11 * u), pale, 2.4f * u);
-        DL.AddLine(c - new Vector2(11 * u, 0), c + new Vector2(11 * u, 0), pale, 2.4f * u);
-        DL.AddLine(c + new Vector2(-5.5f, -9) * u, c + new Vector2(-5.5f, 9) * u, pale, 1.8f * u);
-        DL.AddLine(c + new Vector2(5.5f, -9) * u, c + new Vector2(5.5f, 9) * u, pale, 1.8f * u);
     }
 
     private static Vector2? rightAt;
@@ -832,7 +833,7 @@ public static class BattleHud
     private static bool dragging;
 
     /// <summary>The strip under the commands. Drag it to move the menu; its tab goes back when there's somewhere to go back to.</summary>
-    private static void Footer(Vector2 w, string name, string tab, Action? back)
+    private static void Footer(Vector2 w, string name, string tab, Action? back, bool aside = false)
     {
         var dial = w + new Vector2(60, 210) * u;
         Hit("##bmdrag", w + new Vector2(30, 192) * u, new Vector2(340, 40) * u);
@@ -849,7 +850,7 @@ public static class BattleHud
         if (back != null)
         {
             (var click, hov) = Hit("##bmback", w + new Vector2(375, 194) * u, new Vector2(118, 32) * u);
-            if (click) { Sfx.Request(Sfx.Kind.Back); back(); }
+            if (click) { Sfx.Request(aside ? Sfx.Kind.Move : Sfx.Kind.Back); back(); }
         }
         Strip(dial, w.X + 470 * u, name, tab, hov);
     }
@@ -981,62 +982,106 @@ public static class BattleHud
         var t = (float)ImGui.GetTime();
         foreach (var f in fight.Field)
         {
-            if (f.Up && Head(f, 1.12f, out var p) && Head(f, 0.55f, out var mid)) Ailing(f, p, mid, t);
+            if (!f.Up || !CombatStage.HeadOf(f, out var at, out var way) || !Plugin.Gui.WorldToScreen(at, out var head) || !Head(f, 0.55f, out var mid)) continue;
+            // in the world with them, so they're bigger up close; a giant's are no more than half as big again
+            var m = Math.Clamp(CombatStage.HeightOf(f), 1.2f, 2.7f);
+            if (!Plugin.Gui.WorldToScreen(at - new Vector3(0, m, 0), out var under)) continue;
+            var tall = Math.Clamp(Vector2.Distance(head, under), 70 * u, 900 * u);
+            // Darkness hangs in front of the face, so which side it's on goes by which way they look
+            if (!Plugin.Gui.WorldToScreen(at + way * m * 0.16f, out var face)) face = head;
+            Ailing(f, head, face, mid, tall, t);
         }
     }
 
-    public static void Ailing(Fighter f, Vector2 p, Vector2 mid, float t)
+    public static void Ailing(Fighter f, Vector2 head, Vector2 face, Vector2 mid, float tall, float t)
     {
+        // measured off FFX against how tall whoever has it is standing
+        Vector2 By(float x, float y) => head + new Vector2(x, y) * tall;
+        void Glow(Vector2 at, float r, Vector4 col, int steps = 6)
+        {
+            for (var i = steps; i > 0; i--) DL.AddCircleFilled(at, r * i / steps, U(A(col, col.W * 1.7f / steps)), 24);
+        }
         if (f.Has(Ail.Regen))
-            for (var i = 0; i < 9; i++)
+            for (var i = 0; i < 4; i++)
             {
-                // small pink sparkles, coming and going around the body
-                var k = (t * 0.45f + i * 0.37f) % 1;
-                var turn = MathF.Floor(t * 0.45f + i * 0.37f);
-                var at = mid + new Vector2(MathF.Sin(i * 2.1f + turn * 1.7f) * 44, MathF.Cos(i * 3.3f + turn * 2.9f) * 66 - k * 26) * u;
-                Star(at, (3.5f + i % 3 * 1.8f) * MathF.Sin(k * MathF.PI) * u, new Vector4(1f, 0.70f, 0.90f, 0.95f * MathF.Sin(k * MathF.PI)));
+                // a violet glint here and there about them, down to the ground, drawn out thin sideways; one or two at a time
+                var k = (t * 0.7f + i * 0.29f) % 1 / 0.6f;
+                if (k >= 1) continue;
+                var turn = MathF.Floor(t * 0.7f + i * 0.29f);
+                var at = mid + new Vector2(MathF.Sin(i * 2.1f + turn * 1.7f) * 0.30f, MathF.Cos(i * 3.3f + turn * 2.9f) * 0.46f) * tall;
+                var on = MathF.Sin(k * MathF.PI);
+                Glow(at, 0.055f * tall * on, new Vector4(0.86f, 0.42f, 1f, 0.34f * on));
+                Ray(at, new Vector2(0.13f * tall * on, 0), 0.0045f * tall, new Vector4(0.95f, 0.55f, 1f, 0.85f * on));
+                Ray(at, new Vector2(0, 0.075f * tall * on), 0.0045f * tall, new Vector4(0.95f, 0.55f, 1f, 0.75f * on));
+                DL.AddCircleFilled(at, 0.010f * tall * on, U(new Vector4(1f, 0.90f, 1f, on)), 12);
             }
         if (f.Has(Ail.Nul))
         {
-            // a small light going round them, as FFX's Nul spells have; behind them it's dimmer
-            var (y, x) = MathF.SinCos(t * 2.2f);
-            var at = mid + new Vector2(x * 62, y * 14) * u;
-            var near = 0.75f + 0.25f * y;
-            for (var i = 5; i > 0; i--) DL.AddCircleFilled(at, i * 5f * u, U(new Vector4(0.40f, 0.78f, 1f, 0.24f * near)), 20);
-            DL.AddCircleFilled(at, 5.5f * u, U(new Vector4(0.92f, 0.98f, 1f, 0.95f * near)), 16);
+            // a ball of light going round them at the waist with its own trail behind it, as FFX's Nul spells have
+            for (var i = 7; i >= 0; i--)
+            {
+                var (y, x) = MathF.SinCos(t * 2.2f - i * 0.13f);
+                var at = mid + new Vector2(x * 0.30f, 0.02f + y * 0.07f) * tall;
+                var near = (0.80f + 0.20f * y) * (1 - i / 8f);
+                Glow(at, (0.085f - i * 0.006f) * tall, new Vector4(0.36f, 0.80f, 1f, 0.42f * near));
+                if (i == 0) Glow(at, 0.034f * tall, new Vector4(0.90f, 0.98f, 1f, 0.95f * near));
+            }
         }
         if (f.Has(Ail.Poison))
         {
-            // a green bloom over the head that swells and goes, with drops coming off it
-            var swell = t * 0.8f % 1;
-            var bloom = MathF.Sin(swell * MathF.PI);
-            for (var i = 0; i < 6; i++)
+            // a green blob on top of the head that bursts into a ring of eight drops, which opens out and thins away
+            var k = t * 0.8f % 1 * 1.15f;
+            var c = By(0, -0.135f);
+            if (k < 0.17f)
             {
-                var (s, k) = MathF.SinCos(i * MathF.PI / 3 + t * 0.7f);
-                DL.AddCircleFilled(p + new Vector2(k, s) * (4 + 6 * swell) * u + new Vector2(0, 12 * u), (3.4f + 2.6f * bloom) * u, U(new Vector4(0.30f, 0.92f, 0.42f, 0.85f * bloom)), 14);
+                var on = Math.Min(1, k / 0.07f);
+                Glow(c, 0.045f * tall, new Vector4(0.10f, 0.85f, 0.35f, 0.50f * on));
+                DL.AddCircleFilled(c, 0.022f * tall, U(new Vector4(0.24f, 0.92f, 0.45f, 0.95f * on)), 18);
+                DL.AddCircleFilled(c - new Vector2(0.004f, 0.005f) * tall, 0.010f * tall, U(new Vector4(0.70f, 1f, 0.78f, 0.95f * on)), 12);
             }
-            DL.AddCircleFilled(p + new Vector2(0, 12) * u, 3.2f * u, U(new Vector4(0.80f, 1f, 0.80f, 0.9f * bloom)), 12);
+            else if (k < 1)
+            {
+                var open = (k - 0.17f) / 0.83f;
+                var on = Math.Clamp((1 - open) * 1.7f, 0, 1);
+                var ring = (0.040f + 0.056f * open) * tall;
+                for (var i = 0; i < 8; i++)
+                {
+                    var (s, x) = MathF.SinCos(i * MathF.PI / 4 + 0.39f);
+                    var at = c + new Vector2(x, s) * ring;
+                    var r = (0.0170f - 0.0060f * open) * tall;
+                    Glow(at, r * 2, new Vector4(0.10f, 0.85f, 0.35f, 0.34f * on));
+                    DL.AddCircleFilled(at, r, U(new Vector4(0.20f, 0.90f, 0.42f, 0.92f * on)), 16);
+                    DL.AddCircleFilled(at - new Vector2(0.2f, 0.25f) * r, r * 0.42f, U(new Vector4(0.66f, 1f, 0.74f, 0.90f * on)), 12);
+                }
+            }
             for (var i = 0; i < 6; i++)
             {
-                var k = (t * 0.55f + i / 6f) % 1;
-                DL.AddCircleFilled(p + new Vector2(MathF.Sin(i * 2.4f + t) * 22, 26 - k * 52) * u, (2.5f + i % 3 * 1.4f) * u, U(new Vector4(0.45f, 0.95f, 0.35f, 0.75f * MathF.Sin(k * MathF.PI))), 12);
+                var g = (t * 0.6f + i * 0.167f) % 1;
+                var at = By(0.02f + 0.15f * g + 0.02f * MathF.Sin(i * 2.4f), -0.10f - 0.09f * MathF.Sin(g * 2.6f) + 0.045f * MathF.Sin(i * 1.9f));
+                var r = (0.007f + i % 3 * 0.003f) * tall;
+                Glow(at, r * 2, new Vector4(0.10f, 0.85f, 0.35f, 0.25f * MathF.Sin(g * MathF.PI)));
+                DL.AddCircleFilled(at, r, U(new Vector4(0.28f, 0.92f, 0.46f, 0.70f * MathF.Sin(g * MathF.PI))), 12);
             }
         }
         if (f.Has(Ail.Darkness))
-            for (var i = 0; i < 9; i++)
+        {
+            // one soft black smudge over the eyes, thick in the middle and gone by the edge, never quite still
+            for (var i = 0; i < 7; i++)
             {
-                var a = i * MathF.Tau / 9 + t * 0.6f;
-                DL.AddCircleFilled(p + new Vector2(MathF.Cos(a) * 24, 16 + MathF.Sin(a) * 7) * u, (11 + 2 * MathF.Sin(t * 2 + i)) * u, U(new Vector4(0.02f, 0.02f, 0.05f, 0.42f)), 16);
+                var at = face + new Vector2(MathF.Sin(i * 2.4f + t * 0.9f) * 0.022f, MathF.Cos(i * 1.7f + t * 0.7f) * 0.030f) * tall;
+                Glow(at, (0.105f + 0.018f * MathF.Sin(i * 1.3f + t * 1.4f)) * tall, new Vector4(0.01f, 0.01f, 0.02f, 0.34f), 9);
             }
+        }
         if (f.Has(Ail.Silence))
         {
-            // level with the head and to the right of it: a soft-edged white bubble, no tail, with three blurred dots coming one by one
-            var c = p + new Vector2(62, 24) * u;
-            Bubble(3.0f, 0.18f); Bubble(1.6f, 0.45f); Bubble(0, 1);
+            // level with the head and to its right: a white bubble with soft edges, no tail, three small dots coming one by one
+            var c = By(0.30f, 0.01f);
+            var k = tall * 0.0043f;
+            Bubble(4.0f, 0.12f); Bubble(2.4f, 0.28f); Bubble(1.0f, 0.55f); Bubble(0, 1);
             for (var i = 0; i < 3; i++)
             {
                 var on = Math.Clamp(t * 2.2f % 4.4f - i, 0, 1);
-                for (var r = 4; r >= 1; r--) DL.AddCircleFilled(c + new Vector2((i - 1) * 13f, 0) * u, r * (i == 1 ? 1.3f : 1.1f) * u, U(new Vector4(0.04f, 0.04f, 0.06f, (0.12f + 0.40f * on) * (r == 1 ? 1.6f : 0.75f))), 12);
+                for (var r = 4; r >= 1; r--) DL.AddCircleFilled(c + new Vector2((i - 1) * 12.5f, 0) * k, r * 1.05f * k, U(new Vector4(0.05f, 0.05f, 0.07f, on * (r == 1 ? 0.80f : 0.30f))), 14);
             }
             void Bubble(float more, float a)
             {
@@ -1044,20 +1089,39 @@ public static class BattleHud
                 Vector2 At(int i)
                 {
                     var (y, x) = MathF.SinCos(i * MathF.Tau / 40);
-                    return c + new Vector2(MathF.Sign(x) * MathF.Pow(MathF.Abs(x), 0.72f) * (25 + more), MathF.Sign(y) * MathF.Pow(MathF.Abs(y), 0.72f) * (17 + more)) * u;
+                    return c + new Vector2(MathF.Sign(x) * MathF.Pow(MathF.Abs(x), 0.68f) * (22 + more), MathF.Sign(y) * MathF.Pow(MathF.Abs(y), 0.68f) * (14 + more)) * k;
                 }
                 for (var i = 0; i < 40; i++) DL.AddTriangleFilled(c, At(i), At(i + 1), U(new Vector4(1, 1, 1, a)));
             }
         }
         if (f.Has(Ail.Sleep))
         {
-            // a big Z and a small one up beside the head, with a trail of dots down to it
-            var sway = new Vector2(0, MathF.Sin(t * 1.8f) * 3);
-            Put(p + (new Vector2(-46, -26) + sway) * u, "Z", 38, new Look { Align = 0.5f, Edge = 1.4f });
-            Put(p + (new Vector2(-22, -6) + sway * 0.6f) * u, "Z", 26, new Look { Align = 0.5f, Edge = 1.4f });
-            for (var i = 0; i < 3; i++) DL.AddCircleFilled(p + (new Vector2(-10 + i * 7, 27 + i * 4) + sway * 0.3f) * u, (2.6f - i * 0.5f) * u, U(new Vector4(1, 1, 1, 0.95f)), 10);
+            // a big Z and a smaller one going up to the left, with three dots between them and the head
+            var k = MathF.Sin(t * 1.8f) * 0.010f;
+            Zed(By(-0.47f, -0.12f + k), 0.115f * tall, 0.135f * tall);
+            Zed(By(-0.345f, -0.035f + k * 0.7f), 0.090f * tall, 0.105f * tall);
+            for (var i = 0; i < 3; i++)
+            {
+                var at = By(-0.325f + i * 0.050f, 0.070f + i * 0.026f + k * 0.4f);
+                Glow(at, 0.022f * tall, new Vector4(1, 1, 1, 0.22f));
+                DL.AddCircleFilled(at, (0.0125f - i * 0.0015f) * tall, U(White), 14);
+            }
+            void Zed(Vector2 at, float w, float h)
+            {
+                // two bars and a slant, the bars heavier than the slant, leaning a little
+                foreach (var (more, a) in new[] { (0.012f * tall, 0.16f), (0.006f * tall, 0.30f), (0f, 1f) })
+                {
+                    var col = U(new Vector4(1, 1, 1, a));
+                    float x = w / 2 + more, y = h / 2 + more, bar = h * 0.24f + more * 2, lean = w * 0.06f;
+                    Vector2 P(float px, float py) => at + new Vector2(px - lean * py / (h / 2), py);
+                    DL.AddQuadFilled(P(-x, -y), P(x, -y), P(x, -y + bar), P(-x, -y + bar), col);
+                    DL.AddQuadFilled(P(-x, y - bar), P(x, y - bar), P(x, y), P(-x, y), col);
+                    DL.AddQuadFilled(P(x - w * 0.36f, -y + bar), P(x, -y + bar), P(-x + w * 0.36f, y - bar), P(-x, y - bar), col);
+                }
+            }
         }
-        if (f.On.TryGetValue(Ail.Doom, out var left)) Put(p - new Vector2(0, 44) * u, left.ToString(), 40, new Look { Align = 0.5f, Edge = 2.6f, Top = new(1f, 0.76f, 0.76f, 1), Low = new(0.94f, 0.42f, 0.44f, 1) });
+        var p = By(0, -0.10f);
+        if (f.On.TryGetValue(Ail.Doom, out var left)) Put(By(0, -0.29f), left.ToString(), Math.Clamp(tall * 0.17f / u, 26, 60), new Look { Align = 0.5f, Edge = 2.6f, Top = new(1f, 0.76f, 0.76f, 1), Low = new(0.94f, 0.42f, 0.44f, 1) });
         if (f.Ours) return;
         var tags = Tags(f);
         for (var i = 0; i < tags.Count; i++)
@@ -1086,13 +1150,13 @@ public static class BattleHud
             if (n.Text != "" && Head(n.On, 0.62f, out var p)) Number(p + new Vector2((n.Index - (n.Count - 1) / 2f) * 96, n.Index % 2 * -26) * u, n.Text, n.Kind, n.Overkill, (float)(DateTime.UtcNow - n.At).TotalSeconds);
     }
 
-    private static void Star(Vector2 c, float r, Vector4 col)
+    /// <summary>A line of light through a point, thickest there and tapering off both ways.</summary>
+    private static void Ray(Vector2 c, Vector2 d, float w, Vector4 col)
     {
-        if (r < 0.4f) return;
-        DL.AddCircleFilled(c, r * 0.9f, U(A(col, col.W * 0.28f)), 12);
-        var w = r * 0.20f;
-        DL.AddQuadFilled(c - new Vector2(0, r), c + new Vector2(w, 0), c + new Vector2(0, r), c - new Vector2(w, 0), U(col));
-        DL.AddQuadFilled(c - new Vector2(r, 0), c + new Vector2(0, w), c + new Vector2(r, 0), c - new Vector2(0, w), U(col));
+        if (d.Length() < 1) return;
+        var side = Vector2.Normalize(new Vector2(-d.Y, d.X)) * w;
+        DL.AddQuadFilled(c - d, c + side, c + d, c - side, U(col));
+        DL.AddQuadFilled(c - d * 0.7f, c + side * 2.6f, c + d * 0.7f, c - side * 2.6f, U(A(col, col.W * 0.25f)));
     }
 
     /// <summary>What's just come over somebody, seen arriving.</summary>
@@ -1309,16 +1373,44 @@ public static class BattleHud
                 }
             return;
         }
-        var gold = by == Ail.Shell;
-        var tone = gold ? new Vector4(1f, 0.74f, 0.20f, 1) : new Vector4(0.72f, 0.92f, 1f, 1);
-        var grow = 0.82f + 0.18f * Math.Min(1, t / 0.12f);
-        for (var i = 6; i >= 1; i--) DL.AddCircleFilled(c, r * grow * 0.15f * i, U(A(Vector4.Lerp(tone, White, 0.25f), (gold ? 0.10f : 0.06f) * fade)), 48);
-        for (var i = 0; i < (gold ? 3 : 1); i++)
+        if (by == Ail.Shell)
         {
-            var at = r * grow * (0.94f - i * 0.10f);
-            DL.AddCircle(c, at, U(A(tone, (0.30f - i * 0.05f) * fade)), 64, r * 0.085f);
-            DL.AddCircle(c, at, U(A(Vector4.Lerp(tone, White, 0.55f), (0.85f - i * 0.22f) * fade)), 64, r * 0.028f);
+            // a golden shell standing on the ground around them: orange down the sides and near white over the top, thinner ones
+            // inside it, a clear bubble riding a little above, and the spell burning out against it by the head
+            var big = r * 1.18f * (0.86f + 0.14f * Math.Min(1, t / 0.10f));
+            var mid = new Vector2(c.X, c.Y + tall * 0.5f - big * 1.02f);
+            Vector4 deep = new(1f, 0.55f, 0.12f, 1), pale = new(1f, 0.95f, 0.62f, 1);
+            for (var i = 6; i >= 1; i--) DL.AddCircleFilled(mid, big * 0.155f * i, U(A(new Vector4(1f, 0.78f, 0.30f, 1), 0.055f * fade)), 48);
+            Shell(1.00f, 1f, 0.105f); Shell(0.88f, 0.55f, 0.050f); Shell(0.79f, 0.40f, 0.032f);
+            DL.AddCircleFilled(mid - new Vector2(0, big * 0.17f), big * 1.08f, U(new Vector4(1f, 1f, 0.92f, 0.05f * fade)), 64);
+            DL.AddCircle(mid - new Vector2(0, big * 0.17f), big * 1.08f, U(new Vector4(1f, 1f, 0.92f, 0.28f * fade)), 64, 2.2f * u);
+            var hot = mid - new Vector2(0, big * 0.36f);
+            var flare = MathF.Pow(1 - t / life, 2) * Math.Min(1, t / 0.04f);
+            for (var i = 9; i >= 1; i--) DL.AddCircleFilled(hot, big * 0.075f * i, U(new Vector4(1f, 0.93f - i * 0.02f, 0.80f - i * 0.045f, 0.34f * flare)), 40);
+            for (var i = 0; i < 10; i++)
+            {
+                var (s, x) = MathF.SinCos(i * 2.4f);
+                var at = hot + new Vector2(x, s * 0.7f - 0.2f) * big * (0.30f + 0.55f * t + i % 3 * 0.10f);
+                DL.AddCircleFilled(at, big * 0.016f * (1 + i % 2), U(new Vector4(1f, 0.97f, 0.80f, 0.9f * flare)), 10);
+            }
+            return;
+            void Shell(float size, float a, float thick)
+            {
+                // soft at both edges and nearly white down the middle of the band
+                foreach (var (half, lit, white) in new[] { (1.00f, 0.16f, 0f), (0.72f, 0.24f, 0.1f), (0.45f, 0.38f, 0.3f), (0.20f, 0.70f, 0.65f) })
+                    for (var i = 0; i < 72; i++)
+                    {
+                        Vector2 At(int n, float side) { var (y, x) = MathF.SinCos(n * MathF.Tau / 72); return mid + new Vector2(x * 0.97f, y) * big * (size + thick * half * side); }
+                        var top = Math.Clamp(0.5f - MathF.Sin(i * MathF.Tau / 72) * 0.6f, 0, 1);      // paler toward the top
+                        DL.AddQuadFilled(At(i, -1), At(i + 1, -1), At(i + 1, 1), At(i, 1), U(A(Vector4.Lerp(Vector4.Lerp(deep, pale, top), White, white), lit * a * fade)));
+                    }
+            }
         }
+        var tone = new Vector4(0.72f, 0.92f, 1f, 1);
+        var grow = 0.82f + 0.18f * Math.Min(1, t / 0.12f);
+        for (var i = 6; i >= 1; i--) DL.AddCircleFilled(c, r * grow * 0.15f * i, U(A(Vector4.Lerp(tone, White, 0.25f), 0.06f * fade)), 48);
+        DL.AddCircle(c, r * grow * 0.94f, U(A(tone, 0.30f * fade)), 64, r * 0.085f);
+        DL.AddCircle(c, r * grow * 0.94f, U(A(Vector4.Lerp(tone, White, 0.55f), 0.85f * fade)), 64, r * 0.028f);
         DL.AddCircle(c, r * grow * 1.10f, U(A(Vector4.Lerp(tone, White, 0.6f), 0.35f * fade)), 64, 2 * u);
 
         void Hex(Vector2 at, float size, float a, bool full)
@@ -1536,10 +1628,6 @@ public static class BattleHud
                     Put(P(560, sy + 64 + i * 46), "x" + spoils[i].Count, 30, new Look { Align = 1 });
                 }
             }
-            var done = won ? new Vector2(o.X + screen.X - 500 * u, o.Y + 950 * u) : new Vector2(o.X + screen.X / 2, o.Y + Math.Min(990, top + list.Count * rowH + 60) * u);
-            var (click, hov) = Hit("##bdone", done - new Vector2(260, 26) * u, new Vector2(520, 52) * u);
-            Plate(done, 340 * u, "Finish", 0, hov);
-            if (click) { Sfx.Request(Sfx.Kind.Confirm); CombatStage.Stop(); }
 
             void Row(Fighter f, float dx, float y)
             {
@@ -1584,6 +1672,17 @@ public static class BattleHud
                 Put(Q(1400, 30), (kind ? healed : hits.Count == 0 ? 0 : hits.Max(x => x.Amount)).ToString(), 27, new Look { Align = 1 });
                 Put(Q(1410, 29), kind ? "HP" : "DMG", 27, orange);
             }
+        }, Bare | ImGuiWindowFlags.NoInputs);
+        // Only the button takes clicks. When the whole screen did, a press that began just before all this came up could be let go of
+        // over it, and the game never heard
+        var done = won ? new Vector2(o.X + screen.X - 500 * u, o.Y + 950 * u) : new Vector2(o.X + screen.X / 2, o.Y + Math.Min(990, top + list.Count * rowH + 60) * u);
+        Area("##battledone", done - new Vector2(350, 34) * u, new Vector2(700, 68) * u, () =>
+        {
+            var (click, hov) = Hit("##bdone", done - new Vector2(260, 26) * u, new Vector2(520, 52) * u);
+            Plate(done, 340 * u, "Finish", 0, hov);
+            if (!click) return;
+            Sfx.Request(Sfx.Kind.Confirm);
+            CombatStage.Stop();
         });
     }
 }

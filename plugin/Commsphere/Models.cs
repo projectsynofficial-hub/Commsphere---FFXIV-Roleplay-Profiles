@@ -49,6 +49,7 @@ public class Characteristics
     public uint Class { get; set; }
     public int ClassLevel { get; set; }
     public int[] Real { get; set; } = [];               // In-Game: HP, MP, then the attributes in BattleStats' order
+    public int[] Plus { get; set; } = [];               // what a moderator's added to the class's battle stats
     public int[] Vital { get; set; } = [];              // battle HP, MP and overdrive as they stand, in thousandths
     public Dictionary<string, string> Moves { get; set; } = [];     // Battle Ready: what they've renamed, moved to another menu or left out
     public bool StatsSet { get; set; }                  // the eight have been put in once (so taking them all out sticks)
@@ -554,6 +555,19 @@ public class MeResponse
     public List<Card> Cards { get; set; } = [];
     public List<Pet> Pets { get; set; } = [];
     public bool Admin { get; set; }
+    public bool Owner { get; set; }        // runs the server, and picks the other moderators
+}
+
+public class ModeratorList { public List<Moderator> Results { get; set; } = []; }
+
+public class Moderator
+{
+    public string Name { get; set; } = "";
+    public string World { get; set; } = "";
+    public bool Online { get; set; }
+    public string Face { get; set; } = "";
+    public long Since { get; set; }
+    public bool Owner { get; set; }
 }
 
 public class StartResponse
