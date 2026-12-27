@@ -17,13 +17,30 @@ public sealed class BattleSetupWindow : Window
     private static readonly int[][] LevelPoints = [[3, 1, 3, 3, 2, 2], [3, 3, 3, 3, 4, 4], [5, 5, 5, 5, 5, 5], [6, 6, 6, 5, 6, 5], [16, 7, 7, 6, 6, 5]];
     private static readonly string[] StatHelp =
     [
-        "How hard weapon moves hit.", "How much of a weapon hit you shrug off.", "How strong spells and heals are, and how much MP you have.", "How much of a spell you shrug off.",
-        "How soon your turns come up.", "How often you land a critical, and how seldom one lands on you.", "How well you dodge weapons, shrug off ailments and get clear of the worst of a spell.", "How well you aim, how often your ailments take, and how squarely your spells hit.",
+        "How hard weapon moves hit, and some HP whatever you fight with.", "How much of a weapon hit you shrug off.", "How strong spells and heals are, and how much MP you have.", "How much of a spell you shrug off.",
+        "How soon your turns come up.", "How often you land a critical, and how seldom one lands on you.", "How well you dodge weapons, shrug off ailments and get clear of the worst of a spell.", "How often you hit, how often your ailments take, and a little damage.",
     ];
-    /// <summary>What to say under them: how many are waiting to be placed, or how it works.</summary>
+    /// <summary>What to say under them: how many are left to spend, or how it works.</summary>
     public static string PointsNote => Points.WhyNot != "" ? Points.WhyNot
-        : Points.Spare > 0 ? $"{Points.Spare} {(Points.Spare == 1 ? "point" : "points")} to place. It counts once {(Points.Spare == 1 ? "it's" : "they're all")} placed."
-        : $"Take a point from one stat to put it on another, up to {Arts.Most} each way and {Arts.Pool} in all. Each class keeps its own.";
+        : Points.Spare > 0 ? $"{Points.Spare} {(Points.Spare == 1 ? "point" : "points")} left to spend."
+        : $"{Arts.Points} points, {Arts.Least} to {Arts.Highest} in each, spent however you like. Every class keeps its own.";
+
+    /// <summary>What a stat does for you as it is, against having 5.</summary>
+    public static string Worth(int stat, int n)
+    {
+        static string By(double part) => Math.Round(part * 100) is var x && x == 0 ? "as usual" : $"{x:+0;-0}%";
+        return stat switch
+        {
+            0 => $"Weapon damage {By(Arts.Might(n) - 1)}, HP {By(Arts.Body(n) - 1)}",
+            1 => $"Weapon damage taken {By(Arts.Guard(n) - 1)}",
+            2 => $"Magic and healing {By(Arts.Might(n) - 1)}, {20 + 6 * n} MP",
+            3 => $"Spell damage taken {By(Arts.Guard(n) - 1)}",
+            4 => $"Turns {By(11 / Arts.Pace(n) - 1)}",
+            5 => n == 5 ? "Criticals as usual" : $"Criticals {(Arts.Edge(n) - 5) * 2.5f:+0.#;-0.#}%, and {(5 - Arts.Edge(n)) * 2.5f:+0.#;-0.#}% on you",
+            6 => $"You're hit {(n == 5 ? "as usual" : n > 5 ? "less often" : "more often")}, ailments too",
+            _ => $"You hit {(n == 5 ? "as usual" : n > 5 ? "more often" : "less often")}, ailments too{(n > 5 ? $", damage {By(Arts.Aim(n) - 1)}" : "")}",
+        };
+    }
 
     public static string HelpFor(int stat) => StatHelp[stat];
 
@@ -337,7 +354,7 @@ public sealed class BattleSetupWindow : Window
         var mineIs = new Characteristics { Kit = Kit.Battle, Class = BattleStats.Job, Plus = Points.Plus(BattleStats.Job) };
         var (hp, mp) = BattleStats.Pools(mineIs);
         Head("Your stats");
-        ImGui.TextColored(Soft, "Your class sets these, and you can move points between them. Battles only ever use these.\nDuring one, point at anyone to see theirs.");
+        ImGui.TextColored(Soft, "Your class starts you off, and the points are yours to spend. Battles only ever use these.\nDuring one, point at anyone to see theirs.");
         ImGui.TextColored(White, "HP"); ImGui.SameLine(110 * S); ImGui.TextColored(Gold, $"{Vitals.Of(Vitals.Mine.Hp, hp)} / {hp}");
         ImGui.SameLine(220 * S); ImGui.TextColored(White, "MP"); ImGui.SameLine(330 * S); ImGui.TextColored(Gold, $"{Vitals.Of(Vitals.Mine.Mp, mp)} / {mp}");
         ImGui.TextColored(White, "Overdrive"); ImGui.SameLine(110 * S); ImGui.TextColored(Gold, $"{Vitals.Mine.Od / 10}%");
@@ -353,13 +370,16 @@ public sealed class BattleSetupWindow : Window
             ImGui.SameLine(x + 130 * S);
             StatStep(i, -1);
             ImGui.SameLine(x + 164 * S);
-            ImGui.TextColored(Points.At(i) != 0 ? Aqua : Gold, eight[i].ToString());
+            ImGui.TextColored(Points.Differs(i) ? Aqua : Gold, eight[i].ToString());
+            if (ImGui.IsItemHovered()) ImGui.SetTooltip(Worth(i, eight[i]));
             ImGui.SameLine(x + 194 * S);
             StatStep(i, 1);
         }
 
         ImGui.TextColored(Points.Spare > 0 ? Orange : Soft, PointsNote);
-        if (Points.Changed) { ImGui.SameLine(0, 12 * S); if (Options.SmallBtn("Back to the class's own")) Points.Reset(); }
+        ImGui.SameLine(0, 12 * S);
+        if (Options.SmallBtn("Clear##points")) Points.Clear();
+        if (Points.Changed) { ImGui.SameLine(0, 8 * S); if (Options.SmallBtn("Class's own##points")) Points.Reset(); }
 
         if (BattleItems.Have() is { Count: > 0 } items)
         {

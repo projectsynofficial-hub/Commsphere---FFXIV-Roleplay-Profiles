@@ -19,7 +19,7 @@ public sealed class Vital
     public Dictionary<string, int> Found { get; set; } = [];        // left behind by enemies in random battles
     public List<string> Started { get; set; } = [];                 // the kinds of class they've been given something to begin with for
     public int[] Plus { get; set; } = [];                           // what a moderator's added to your battle stats
-    public Dictionary<string, int[]> Moved { get; set; } = [];     // for each class, the points you've moved from one stat to another
+    public Dictionary<string, int[]> Built { get; set; } = [];     // for each class, how you've spent your points on its stats
     public long Granted { get; set; }                               // the last thing a moderator gave you that's been put in
     public Dictionary<string, int> Given { get; set; } = [];        // for testing: ones you don't really carry
 }
@@ -117,7 +117,7 @@ public static class Vitals
     {
         if (m.Kind == MoveKind.Item) return (m.Hp, m.Mp, m.Cures);
         var r = roll?.Invoke(21) ?? Random.Shared.Next(1, 22);
-        var hp = m.Heals ? m.Power * (1 + 0.1 * (by.Stats.Magic - 5)) * (0.89 + r * 0.01) * Arts.Build(by.Job).Hit : 0;
+        var hp = m.Heals ? m.Power * Arts.Might(by.Stats.Magic) * (0.89 + r * 0.01) * Arts.Build(by.Job).Hit : 0;
         // what would have come back over the next few turns comes now
         if (m.Heals && m.Fx?.Has("rgn") == true) hp += by.MaxHp / 12 * 3;
         return ((int)Math.Round(hp), 0, m.Cures);

@@ -14,7 +14,7 @@ public static class BattleStats
     public static readonly string[] KitNames = ["Battle Ready", "In-Game", "Freeform"];
     public static readonly string[] KitHelp =
     [
-        "Your profile shows your battle stats: the HP, MP, stats and abilities your class has in Commsphere battles. You can move points between the stats.",
+        "Your profile shows your battle stats: the HP, MP, stats and abilities your class has in Commsphere battles. The points in the stats are yours to spend.",
         "Your character's real HP, MP, attributes and actions, kept up to date. They don't affect battles: your battle stats are kept separately, and you can see them during a battle.",
         "Your own numbers and abilities, for dice and storytelling. What you write here doesn't affect battles: your battle stats are kept separately, and you can see them during a battle.",
     ];

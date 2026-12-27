@@ -550,7 +550,7 @@ public sealed class EditView
         var yours = c.Stats.Count(s => !Hidden(s));
         var mine = c.Kit == Kit.Battle && set.Count == 8;     // battle stats: points can be moved between them
         var h = 32 * S + (Math.Max(1, (set.Count + 1) / 2 + yours) + (mine ? 1 : 0)) * rowH + 58 * S;
-        Pane(o, o + new Vector2(w, h), "Stats", set.Count > 0 ? c.Kit == Kit.Battle ? "battles use these. Move points between them, and add your own extras below" : "read from the game, and not used in battles. Add your own extras below" : "yours to write, and not used in battles. Rename them, untick the ones you don't want, or add more");
+        Pane(o, o + new Vector2(w, h), "Stats", set.Count > 0 ? c.Kit == Kit.Battle ? "battles use these. Spend your points how you like, and add your own extras below" : "read from the game, and not used in battles. Add your own extras below" : "yours to write, and not used in battles. Rename them, untick the ones you don't want, or add more");
         var y = o.Y + 42 * S;
         for (var i = 0; i < set.Count; i++)
         {
@@ -558,11 +558,11 @@ public sealed class EditView
             if (mine)
             {
                 var v = Points.Stats[i];
-                using (Use(Menu)) { Text(p, set[i].Name, White); Text(p + new Vector2(224 * S - Measure(v.ToString()).X / 2, 0), v.ToString(), Points.At(i) != 0 ? Aqua : Gold); }
+                using (Use(Menu)) { Text(p, set[i].Name, White); Text(p + new Vector2(224 * S - Measure(v.ToString()).X / 2, 0), v.ToString(), Points.Differs(i) ? Aqua : Gold); }
                 if (ImGui.IsMouseHoveringRect(p, p + new Vector2(170, 26) * S)) ImGui.SetTooltip(BattleSetupWindow.HelpFor(i));
                 ImGui.SetCursorScreenPos(p + new Vector2(182 * S, -2 * S)); BattleSetupWindow.StatStep(i, -1);
                 ImGui.SetCursorScreenPos(p + new Vector2(246 * S, -2 * S)); BattleSetupWindow.StatStep(i, 1);
-                using (Use(Small)) Text(p + new Vector2(290 * S, 3 * S), "rolls 1d20+" + v, Soft);
+                using (Use(Small)) Text(p + new Vector2(290 * S, 3 * S), Fit(BattleSetupWindow.Worth(i, v), w / 2 - 310 * S), Soft);
                 continue;
             }
             using (Use(Menu)) { Text(p, set[i].Name, White); Text(p + new Vector2(190 * S, 0), set[i].Real != "" ? set[i].Real : set[i].Bonus.ToString(), Gold); }
@@ -574,11 +574,9 @@ public sealed class EditView
             using (Use(Small))
             {
                 Text(new Vector2(o.X + 16 * S, y + 8 * S), BattleSetupWindow.PointsNote, Points.Spare > 0 ? Orange : Soft);
-                if (Points.Changed)
-                {
-                    ImGui.SetCursorScreenPos(new Vector2(o.X + 28 * S + Measure(BattleSetupWindow.PointsNote).X, y + 6 * S));
-                    if (Options.SmallBtn("Back to the class's own##points")) Points.Reset();
-                }
+                ImGui.SetCursorScreenPos(new Vector2(o.X + 28 * S + Measure(BattleSetupWindow.PointsNote).X, y + 6 * S));
+                if (Options.SmallBtn("Clear##points")) Points.Clear();
+                if (Points.Changed) { ImGui.SameLine(0, 8 * S); if (Options.SmallBtn("Class's own##points")) Points.Reset(); }
             }
             y += rowH;
         }

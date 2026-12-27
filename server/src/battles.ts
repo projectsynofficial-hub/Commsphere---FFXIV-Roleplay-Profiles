@@ -26,9 +26,9 @@ function cleanSheet(v: unknown): string {
   while (p.reduce((a, b) => a + b, 0) > 30) p[p.indexOf(Math.max(...p))]--;
   // how they come into it: HP, MP and overdrive in thousandths, then how many turns of poison, silence, darkness and slow are left
   const c = Array.isArray(s.c) && s.c.length === 7 ? s.c.map((x, i) => int(x, i === 0 ? 1 : 0, i < 3 ? 1000 : 9)) : [];
-  // points they've moved from some stats to others: as many taken as given. Whether the class has them to move is checked by everyone's game
-  const m = Array.isArray(s.q) && s.q.length === 8 ? s.q.map((x) => int(x, -2, 2)) : [];
-  const q = m.some((x) => x !== 0) && m.reduce((a, b) => a + b, 0) === 0 ? m : [];
+  // how they've spent their points on their eight stats: 1 to 10 each, 40 in all
+  const m = Array.isArray(s.q) && s.q.length === 8 ? s.q.map(Number) : [];
+  const q = m.every((x) => Number.isInteger(x) && x >= 1 && x <= 10) && m.reduce((a, b) => a + b, 0) <= 40 ? m : [];
   return JSON.stringify({ n: String(s.n ?? "").trim().slice(0, 40), p, r: int(s.r, 0, 9999), w: int(s.w, 0, 4000000), v: int(s.v, 0, 65535), c, ...(q.length ? { z: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, ...q] } : {}) });
 }
 

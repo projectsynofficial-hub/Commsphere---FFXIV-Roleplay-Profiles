@@ -315,12 +315,12 @@ public sealed class Fighter
     public float Clock;           // lower goes sooner
     public int Turns;
 
-    public int MaxHp => Math.Max(1, (int)MathF.Round((180 + 36 * (Job != 0 ? 5 : Points[0])) * HpTimes * Arts.Build(Job).Hp) + More(0));
+    public int MaxHp => Math.Max(1, (int)MathF.Round((180 + 36 * (Job != 0 ? 5 : Points[0])) * HpTimes * Arts.Build(Job).Hp * (Job != 0 ? Arts.Body(Stats.Strength) : 1)) + More(0));
     public int MaxMp => Math.Max(1, 20 + 6 * Stats.Magic + More(1));
     public bool Up => Hp > 0;
     public bool Low => Up && Hp * 4 <= MaxHp;
     /// <summary>One tick of waiting: 13 at agility 1 down to 8.5 at 10, so quick people come up sooner.</summary>
-    public float Tick => (13.5f - 0.5f * Stats.Agility) * Arts.Build(Job).Wait * (Has(Ail.Haste) ? 0.5f : Has(Ail.Slow) ? 2 : 1);
+    public float Tick => Arts.Pace(Stats.Agility) * Arts.Build(Job).Wait * (Has(Ail.Haste) ? 0.5f : Has(Ail.Slow) ? 2 : 1);
 
     /// <summary>How they come into it, as Vitals sends it; none at all is fresh.</summary>
     public int[]? From;
@@ -373,7 +373,7 @@ public sealed record Blow(int Number, Fighter By, Fighter To, Move Move, Outcome
 public sealed class Fight(Func<int, int>? roll = null)
 {
     /// <summary>Goes up whenever a change here would make the same battle come out differently. Only the same ones can play together.</summary>
-    public const int Rules = 13;
+    public const int Rules = 14;
 
     /// <summary>How many players a side has on the field at once, as in FFX. The others wait and are switched in.</summary>
     public const int Front = 3;
@@ -595,7 +595,7 @@ public sealed class Fight(Func<int, int>? roll = null)
         var magic = m.Spell || m.Heals;
         // someone who fights with magic does with all but a plain swing of their staff
         var might = magic || Arts.Casts(by.Job) && m.Kind != MoveKind.Attack ? by.Stats.Magic : by.Stats.Strength;
-        double power = m.Power * Gems.Power(by, m) * (1 + 0.1 * (might - 5)) * (0.9 + roll(21) * 0.01 - 0.01) * Arts.Build(by.Job).Hit;
+        double power = m.Power * Gems.Power(by, m) * Arts.Might(might) * (0.9 + roll(21) * 0.01 - 0.01) * Arts.Build(by.Job).Hit;
         if (by.Has(Ail.Cheer)) power *= 1.2;
         if (by.Has(Ail.Focus) && magic) power *= 1.3;
         if (by.Has(magic ? Ail.MagicBreak : Ail.PowerBreak) && !m.Heals) power *= 0.7;
@@ -603,7 +603,7 @@ public sealed class Fight(Func<int, int>? roll = null)
 
         int a = roll(20), b = roll(20);
         var sure = m.Spell || m.Kind == MoveKind.Overdrive;
-        var margin = a + by.Stats.Accuracy + 6 - (b + to.Stats.Evasion + (to.Evasive ? Fighter.Nimble : 0)) + (by.Has(Ail.Aim) ? 5 : 0);
+        var margin = a + Arts.Edge(by.Stats.Accuracy) + 6 - (b + Arts.Dodge(to.Stats.Evasion) + (to.Evasive ? Fighter.Nimble : 0)) + (by.Has(Ail.Aim) ? 5 : 0);
         // a share of what they have left, whoever throws it
         if (m.Fx?.Parts.FirstOrDefault(p => p.Code == "dem") is { } share && !to.Proof("dem"))
         {
@@ -614,12 +614,13 @@ public sealed class Fight(Func<int, int>? roll = null)
         if (to.Has(Ail.Sleep)) sure = true;
         if (by.Has(Ail.Darkness) && !m.Spell && m.Kind != MoveKind.Overdrive) { sure = false; margin = a >= 19 ? 0 : -9; }
         // your luck against theirs, as in FFX: one in twenty between equals, and one in forty more or less for each point between them
-        var lucky = a * 2 - (b & 1) >= 39 - (by.Has(Ail.Luck) ? 8 : 0) - (by.Stats.Luck - to.Stats.Luck);
+        var lucky = a * 2 - (b & 1) >= 39 - (by.Has(Ail.Luck) ? 8 : 0) - (Arts.Edge(by.Stats.Luck) - Arts.Edge(to.Stats.Luck));
         // a spell always reaches them, but somebody quick enough takes only the edge of it. Jumping aside doesn't help with those
-        var edge = m.Spell && !to.Has(Ail.Sleep) && a + by.Stats.Accuracy + 6 - (b + to.Stats.Evasion) < -4;
+        var edge = m.Spell && !to.Has(Ail.Sleep) && a + Arts.Edge(by.Stats.Accuracy) + 6 - (b + Arts.Dodge(to.Stats.Evasion)) < -4;
         var how = lucky && margin > -9 ? Outcome.Critical : edge ? Outcome.Graze : sure || margin >= 0 ? Outcome.Hit : margin >= -3 ? Outcome.Graze : Outcome.Miss;
         if (how == Outcome.Miss) return new Blow(n, by, to, m, how, 0, a, b, false, false, post);
-        power *= 1 - 0.05 * ((m.Spell ? to.Stats.MagicDefense : to.Stats.Defense) - 5);
+        power *= Arts.Aim(by.Stats.Accuracy);
+        power *= Arts.Guard(m.Spell ? to.Stats.MagicDefense : to.Stats.Defense);
         if (by.Has(Ail.Berserk)) power *= 1.5;
         if (to.Has(Ail.Sleep)) power *= 1.5;
         if (to.Has(m.Spell ? Ail.MentalBreak : Ail.ArmorBreak)) power *= 1.3;
@@ -732,7 +733,7 @@ public sealed class Fight(Func<int, int>? roll = null)
     private static bool Lands(Part p, int i, Fighter by, Fighter to, int a, int b)
     {
         var odds = to.Odds(p);
-        if (odds is > 0 and < 100 && by != to) odds = Math.Clamp(odds + 5 * (by.Stats.Accuracy - to.Stats.Evasion), 5, 95);
+        if (odds is > 0 and < 100 && by != to) odds = Math.Clamp(odds + (int)MathF.Round(5 * (Arts.Edge(by.Stats.Accuracy) - Arts.Dodge(to.Stats.Evasion))), 5, 95);
         return (a * 7 + b * 3 + i * 7) % 20 * 5 < odds;
     }
 
