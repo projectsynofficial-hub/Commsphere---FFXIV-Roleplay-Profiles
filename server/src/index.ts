@@ -108,6 +108,9 @@ function statusOut(c: Record<string, unknown>) {
   };
 }
 
+/** The effect on the weapon somebody's made and equipped, if it has one. */
+const GLOW = "(SELECT json_extract(gi.data, '$.glow') FROM inventory gv JOIN items gi ON gi.id = gv.item_id AND gi.hidden = 0 WHERE gv.character_id = ch.id AND gv.slot = 'weapon' LIMIT 1)";
+
 const DIRECTORY_PAGE = 50;
 
 // ---------- LFRP board ----------
@@ -823,7 +826,9 @@ async function route(req: Request, env: Env, ctx?: ExecutionContext): Promise<Re
          LEFT JOIN teams w ON w.id = mt.away_team JOIN team_members m ON m.team_id IN (mt.home_team, mt.away_team) AND m.character_id = ?
          WHERE mt.status IN ('planned','live') AND mt.starts > ? ORDER BY mt.starts LIMIT 1`).bind(c.id, now() - 3 * HOUR).first<Record<string, unknown>>();
     } catch { match = null; }
+    const glow = await env.DB.prepare(`SELECT ${GLOW} AS glow FROM characters ch WHERE ch.id = ?`).bind(c.id).first<{ glow: string | null }>();
     return json({
+      glow: glow?.glow ?? "",
       found: true, name: c.name, world: c.world, status: statusOut(c), card: card ? cardOut(card) : null, teams: teams.results, pets: pets.results.map(petOut),
       thanks: thanks.map((k) => ({ from: k.from_name, fromWorld: k.from_world, text: k.text, created: k.created })),
       bonds, match,
@@ -838,7 +843,7 @@ async function route(req: Request, env: Env, ctx?: ExecutionContext): Promise<Re
     const keys = list.map((x) => nameKey(String(x.name ?? ""), String(x.world ?? "")));
     const marks = keys.map(() => "?").join(",");
     const rows = await env.DB.prepare(
-      `SELECT ch.name_key, ch.v_status, ch.ic, ch.seen, ch.lfrp, ch.active_card, cd.v_c, cd.v_a, cd.v_m
+      `SELECT ch.name_key, ch.v_status, ch.ic, ch.seen, ch.lfrp, ch.active_card, cd.v_c, cd.v_a, cd.v_m, ${GLOW} AS glow
        FROM characters ch LEFT JOIN cards cd ON cd.id = ch.active_card AND cd.hidden = 0
        JOIN accounts acc ON acc.id = ch.account_id AND acc.banned = 0
        WHERE ch.name_key IN (${marks})`
@@ -848,7 +853,7 @@ async function route(req: Request, env: Env, ctx?: ExecutionContext): Promise<Re
       results: keys.map((k) => {
         const r = byKey.get(k);
         return r
-          ? { key: k, found: true, ic: r.ic, online: isOn(r.seen), lfrp: r.lfrp === 1, status: r.v_status, card: r.active_card, c: r.v_c ?? 0, a: r.v_a ?? 0, m: r.v_m ?? 0 }
+          ? { key: k, found: true, ic: r.ic, online: isOn(r.seen), lfrp: r.lfrp === 1, status: r.v_status, card: r.active_card, c: r.v_c ?? 0, a: r.v_a ?? 0, m: r.v_m ?? 0, glow: r.glow ?? "" }
           : { key: k, found: false };
       }),
     });

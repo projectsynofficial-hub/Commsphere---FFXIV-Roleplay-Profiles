@@ -533,6 +533,7 @@ public class VersionResult
     public int C { get; set; }
     public int A { get; set; }
     public int M { get; set; }
+    public string? Glow { get; set; }
 }
 
 public class VersionResponse
@@ -590,6 +591,7 @@ public class PublicProfile
     public List<ThanksNote> Thanks { get; set; } = [];
     public List<Bond> Bonds { get; set; } = [];
     public NextMatch? Match { get; set; }
+    public string Glow { get; set; } = "";             // the effect on the weapon they've made and equipped
 }
 
 /// <summary>A pet profile: a chocobo companion, minion or mount with its own little profile.</summary>

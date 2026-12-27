@@ -36,7 +36,7 @@ public class ItemData
     public string Description { get; set; } = "";
     public string Category { get; set; } = "";
     public string Slot { get; set; } = "";            // where it's worn or held ("" = not said)
-    public List<ItemAbility> Abilities { get; set; } = new();   // up to four, like the game's
+    public string Mark { get; set; } = "";            // the icon it has in lists, one of UI.Marks; "" = the usual for what it is
     public string Value { get; set; } = "";
     public string Weight { get; set; } = "";
     public bool Usable { get; set; }
@@ -46,8 +46,7 @@ public class ItemData
     public int Uses { get; set; } = 1;                // used up after this many
     public int Cooldown { get; set; }                 // minutes to wait between uses
     public List<Rule> Rules { get; set; } = new();     // when this happens, if that, then these
-    public string Battle { get; set; } = "";           // what it does in a battle: hp | mp | both | wake | hurt, "" = nothing
-    public int BattlePower { get; set; }               // 0 small, 1 medium, 2 large
+    public string Glow { get; set; } = "";             // another weapon's effect, on whatever they really hold: WeaponGlow. Looks only
     public bool Unique { get; set; }
     public string Dice { get; set; } = "";
     public string CraftNote { get; set; } = "";
@@ -64,12 +63,6 @@ public class ItemData
     public string Campaign { get; set; } = "";        // the bigger story it's part of
     public int Chapter { get; set; }
     public List<QuestStep> Steps { get; set; } = new();
-}
-
-public class ItemAbility
-{
-    public string Name { get; set; } = "";
-    public string Text { get; set; } = "";
 }
 
 public class AuraDef

@@ -98,7 +98,7 @@ public sealed class Plugin : IDalamudPlugin
         windows.AddWindow(Challenge);
 
         Cmd.AddHandler("/commsphere", new CommandInfo(OnCommand) { HelpMessage = "Open the Commsphere RP Network window." });
-        Cmd.AddHandler("/sphere", new CommandInfo(OnCommand) { HelpMessage = "Open Commsphere. \"/sphere on\" / \"/sphere off\": in or out of character. \"/sphere npc\": NPC speech. \"/sphere scene\": the Scene window. \"/sphere tutorial\": how it all works." });
+        Cmd.AddHandler("/sphere", new CommandInfo(OnCommand) { HelpMessage = "Open Commsphere. \"/sphere on\" / \"/sphere off\": in or out of character. \"/sphere npc\": NPC speech. \"/sphere scene\": the Scene window. \"/sphere help\": how it all works." });
 
         Pi.UiBuilder.Draw += windows.Draw;
         Pi.UiBuilder.Draw += Sfx.Flush;
@@ -145,6 +145,7 @@ public sealed class Plugin : IDalamudPlugin
         FoeMoves.Tick();
         try { HudStats.Tick(); Typing.Tick(); } catch (Exception e) { Log.Debug("Commsphere: for the HUD: " + e.Message); }
         try { Vitals.Tick(); } catch (Exception e) { Log.Error(e, "Commsphere: between battles"); }
+        try { WeaponGlow.Tick(); } catch (Exception e) { Log.Error(e, "Commsphere: weapon effects"); }
         try { Unseen.Tick(); Wander.Tick(); } catch (Exception e) { Log.Error(e, "Commsphere: out in the world"); }
         BattleTrace.Tick();
     }
@@ -190,9 +191,9 @@ public sealed class Plugin : IDalamudPlugin
             Npc.IsOpen = !Npc.IsOpen;
             return;
         }
-        if (a is "tutorial" or "help" or "tour")
+        if (a is "tutorial" or "help" or "tour" || a.StartsWith("help "))
         {
-            Tutorial.Open();
+            Tutorial.Open(find: a.StartsWith("help ") ? a[5..] : "");
             return;
         }
         if (a is "fight" or "battle")
@@ -387,7 +388,7 @@ public sealed class Plugin : IDalamudPlugin
         NamePlates.Dispose();
         Framework.Update -= OnUpdate;
         Framework.Update -= CombatTick;
-        try { Framework.RunOnFrameworkThread(() => { CombatStage.Dispose(); Unseen.ShowAll(); }).Wait(1000); }   // everyone back where they were
+        try { Framework.RunOnFrameworkThread(() => { CombatStage.Dispose(); Unseen.ShowAll(); WeaponGlow.Dispose(); }).Wait(1000); }   // everyone back where they were
         catch (Exception e) { Log.Warning(e, "Commsphere battle: clean-up"); }
         BattleScreen.Dispose();
         HudStats.Dispose();

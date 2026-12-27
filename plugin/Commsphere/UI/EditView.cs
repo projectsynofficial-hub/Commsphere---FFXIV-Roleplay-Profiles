@@ -548,16 +548,40 @@ public sealed class EditView
         var set = BattleStats.Set(c) ? BattleStats.Of(Now(c)) : [];
         bool Hidden(Stat s) => set.Count > 0 && away.Contains(s);
         var yours = c.Stats.Count(s => !Hidden(s));
-        var h = 32 * S + Math.Max(1, (set.Count + 1) / 2 + yours) * rowH + 58 * S;
-        Pane(o, o + new Vector2(w, h), "Stats", set.Count > 0 ? c.Kit == Kit.Battle ? "your class sets these, and battles use them. Add your own extras below" : "read from the game, and not used in battles. Add your own extras below" : "yours to write, and not used in battles. Rename them, untick the ones you don't want, or add more");
+        var mine = c.Kit == Kit.Battle && set.Count == 8;     // battle stats: points can be moved between them
+        var h = 32 * S + (Math.Max(1, (set.Count + 1) / 2 + yours) + (mine ? 1 : 0)) * rowH + 58 * S;
+        Pane(o, o + new Vector2(w, h), "Stats", set.Count > 0 ? c.Kit == Kit.Battle ? "battles use these. Move points between them, and add your own extras below" : "read from the game, and not used in battles. Add your own extras below" : "yours to write, and not used in battles. Rename them, untick the ones you don't want, or add more");
         var y = o.Y + 42 * S;
         for (var i = 0; i < set.Count; i++)
         {
             var p = new Vector2(o.X + 16 * S + i % 2 * (w / 2), y + i / 2 * rowH + 8 * S);
+            if (mine)
+            {
+                var v = Points.Stats[i];
+                using (Use(Menu)) { Text(p, set[i].Name, White); Text(p + new Vector2(224 * S - Measure(v.ToString()).X / 2, 0), v.ToString(), Points.At(i) != 0 ? Aqua : Gold); }
+                if (ImGui.IsMouseHoveringRect(p, p + new Vector2(170, 26) * S)) ImGui.SetTooltip(BattleSetupWindow.HelpFor(i));
+                ImGui.SetCursorScreenPos(p + new Vector2(182 * S, -2 * S)); BattleSetupWindow.StatStep(i, -1);
+                ImGui.SetCursorScreenPos(p + new Vector2(246 * S, -2 * S)); BattleSetupWindow.StatStep(i, 1);
+                using (Use(Small)) Text(p + new Vector2(290 * S, 3 * S), "rolls 1d20+" + v, Soft);
+                continue;
+            }
             using (Use(Menu)) { Text(p, set[i].Name, White); Text(p + new Vector2(190 * S, 0), set[i].Real != "" ? set[i].Real : set[i].Bonus.ToString(), Gold); }
             using (Use(Small)) Text(p + new Vector2(280 * S, 3 * S), "rolls " + set[i].Expr, Soft);
         }
         y += (set.Count + 1) / 2 * rowH;
+        if (mine)
+        {
+            using (Use(Small))
+            {
+                Text(new Vector2(o.X + 16 * S, y + 8 * S), BattleSetupWindow.PointsNote, Points.Spare > 0 ? Orange : Soft);
+                if (Points.Changed)
+                {
+                    ImGui.SetCursorScreenPos(new Vector2(o.X + 28 * S + Measure(BattleSetupWindow.PointsNote).X, y + 6 * S));
+                    if (Options.SmallBtn("Back to the class's own##points")) Points.Reset();
+                }
+            }
+            y += rowH;
+        }
         if (yours == 0 && set.Count == 0)
         {
             using (Use(Small)) Text(new Vector2(o.X + 16 * S, y + 8 * S), "No stats yet. Add one below.", Soft);

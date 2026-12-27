@@ -41,15 +41,18 @@ const txt = (v: unknown, max: number) => (typeof v === "string" ? v.slice(0, max
 const flag = (v: unknown) => v === true || v === 1;
 const DICE = /^\s*(\d{1,2})d(\d{1,3})\s*([+-]\s*\d{1,3})?\s*$/i;
 
+/** Only weapons have an effect: one that isn't said to go anywhere can still be one by its name, which the plugin works out. */
+const slotOf = (d: Obj) => ["", "weapon"].includes(SLOTS.includes(String(d.slot)) ? String(d.slot) : "");
+
 /** Keep only the fields we know, each trimmed to its size. */
 function itemData(kind: string, v: unknown): string {
   const d = obj(v);
   const out: Obj = {
     description: txt(d.description, 2000),
     category: txt(d.category, 40),
-    // where it's worn, and what it does (up to four, like the game's equipment)
+    // where it's worn. Nothing anybody makes changes their stats or how they fight
     slot: SLOTS.includes(String(d.slot)) ? String(d.slot) : "",
-    abilities: arr(d.abilities, 4).map((a) => ({ name: txt(obj(a).name, 40).trim(), text: txt(obj(a).text, 160).trim() })).filter((a) => a.name),
+    mark: /^[A-Za-z]{1,20}$/.test(String(d.mark ?? "")) ? String(d.mark) : "",   // its small icon in lists
     value: txt(d.value, 40),
     weight: txt(d.weight, 40),
     usable: flag(d.usable),
@@ -69,8 +72,7 @@ function itemData(kind: string, v: unknown): string {
       note: txt(obj(d.aura).note, 160),
     } : null,
     clearAura: txt(d.clearAura, 32).trim(),
-    battle: ["hp", "mp", "both", "wake", "hurt"].includes(String(d.battle)) ? String(d.battle) : "",   // what it does in a battle
-    battlePower: int(d.battlePower, 0, 2, 0),
+    glow: slotOf(d) && /^\d{1,4}-\d{1,4}-\d{1,3}$/.test(String(d.glow ?? "")) ? String(d.glow) : "",   // another weapon's effect, for looks
     // crafting: using this recipe takes these from your bag and gives the item itself
     recipe: arr(d.recipe, 6).map((r) => ({ item: txt(obj(r).item, 20), count: int(obj(r).count, 1, 99, 1) })).filter((r) => /^IT-[A-Za-z0-9]{6,20}$/.test(r.item)),
   };

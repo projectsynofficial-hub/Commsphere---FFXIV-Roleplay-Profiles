@@ -1110,7 +1110,7 @@ public sealed partial class MainWindow
         var lx0 = x0;
         var rx0 = x0 + colW + colGap;
         HeaderStrip(lx0, lx0 + colW, top, "Equipment");
-        HeaderStrip(rx0, x1, top, "Abilities");
+        HeaderStrip(rx0, x1, top, "Details");
         var listTop = top + 40 * S;
 
         // left: everything but the weapon and armour
@@ -1135,7 +1135,7 @@ public sealed partial class MainWindow
 
         // right: what the picked piece does
         worn.TryGetValue(eqSel, out var sel);
-        Abilities(rx0, x1, listTop, bottom, sel, MyChar(prof), got == null ? "Loading..." : worn.Count == 0
+        Piece(rx0, x1, listTop, bottom, sel, MyChar(prof), got == null ? "Loading..." : worn.Count == 0
             ? $"{card.DisplayName(prof.Name)} has nothing equipped."
             : $"Nothing in the {Workshop.SlotLabel(eqSel)} slot.");
     }
@@ -1189,7 +1189,7 @@ public sealed partial class MainWindow
         else { eqSel = key; Sfx.Request(Sfx.Kind.Move); }
     }
 
-    /// <summary>The dark title strips over the two columns ("Equipment", "Abilities"), fading at both ends.</summary>
+    /// <summary>The dark title strips over the two columns ("Equipment", "Details"), fading at both ends.</summary>
     private static void HeaderStrip(float x0, float x1, float y, string title)
     {
         var h = 30 * S;
@@ -1208,11 +1208,10 @@ public sealed partial class MainWindow
     }
 
     /// <summary>
-    /// What a piece of equipment does: its abilities on purple bars with a sphere mark (what each does under it), then
-    /// anything using it does, then its description. On something you made, a bar can be clicked to change it, and an
-    /// empty one adds another, up to four.
+    /// What there is to know about a piece of equipment: anything using it does, then its description. Nothing anybody makes changes
+    /// their stats or how they fight. On something you made, the icon it has in lists can be changed here.
     /// </summary>
-    private void Abilities(float x0, float x1, float y, float bottom, BagEntry? e, bool own, string empty)
+    private void Piece(float x0, float x1, float y, float bottom, BagEntry? e, bool own, string empty)
     {
         if (e == null)
         {
@@ -1243,29 +1242,16 @@ public sealed partial class MainWindow
                 Text(new Vector2(a.X + 36 * S, cy + (rh - Measure(t).Y) / 2), Fit(t, x1 - a.X - 50 * S), faint ? Soft : White);
             return true;
         }
-        var abil = d.Abilities.Take(MaxAbilities).ToList();
-        for (var i = 0; i < abil.Count; i++)
-        {
-            if (!Bar(abil[i].Name)) break;
-            var (a, b) = (new Vector2(x0, cy), new Vector2(x1, cy + rh));
-            if (QuickRow($"##abil{i}", a, b, can)) QuickAbility(a, b, e, i);
-            var text = abil[i].Text.Trim();
-            if (text != "")
-            {
-                if (ImGui.IsWindowHovered() && ImGui.IsMouseHoveringRect(a, b + new Vector2(0, 20 * S))) ImGui.SetTooltip(text);
-                using (Use(Small)) Text(new Vector2(x0 + 36 * S, cy + rh + 1 * S), Fit(text, x1 - x0 - 50 * S), Soft);
-                cy += 20 * S;
-            }
-            cy += rh + 6 * S;
-        }
-        if (can && abil.Count < MaxAbilities && Bar("Add an ability", true))
+        if (can && Bar($"List icon: {(Marks.Picked(it) is var mark && mark != Marks.Mark.None ? Marks.NameOf(mark) : "Automatic")}"))
         {
             var (a, b) = (new Vector2(x0, cy), new Vector2(x1, cy + rh));
-            if (QuickRow("##abiladd", a, b, true)) QuickAbility(a, b, e, abil.Count);
+            if (QuickRow("##eqmark", a, b, true)) QuickMark(a, b, e);
+            Marks.Draw(Marks.Of(it, eqSel), new Vector2(x1 - 22 * S, cy + rh / 2), rh * 0.36f);
             cy += rh + 6 * S;
         }
         // what using it does
         var does = new List<string>();
+        if (d.Glow != "") does.Add($"Effect: {WeaponGlow.NameOf(d.Glow)}");
         if (d.Usable)
         {
             if (d.Aura is { } au && au.Name.Trim() != "") does.Add($"{it.UseLabel}: {au.Name}" + (au.Minutes > 0 ? $" ({(au.Minutes >= 60 ? $"{au.Minutes / 60}h" : $"{au.Minutes}m")})" : ""));
@@ -1274,11 +1260,6 @@ public sealed partial class MainWindow
         }
         foreach (var t in does)
             if (Bar(t)) cy += rh + 6 * S;
-        if (abil.Count == 0 && does.Count == 0 && !can)
-        {
-            using (Use(Menu)) Text(new Vector2(x0 + 14 * S, cy + 4 * S), "No abilities.", Soft);
-            cy += 32 * S;
-        }
         var facts = string.Join("  \u00B7  ", new[] { d.Category.Trim(), d.Value.Trim() != "" ? $"Worth {d.Value.Trim()}" : "", d.Weight.Trim() != "" ? $"Weight {d.Weight.Trim()}" : "", d.Unique ? "Unique" : "" }.Where(t => t != ""));
         if (facts != "" && cy + 20 * S < bottom)
         {
@@ -1399,7 +1380,6 @@ public sealed partial class MainWindow
     {
         var list = new List<MenuItem>();
         if (e.Item.UseLabel != "") list.Add(new MenuItem(e.Item.UseLabel, () => UseEntry(e)));
-        AddHeal(list, e, "inventory");
         AddEquip(list, e);
         list.Add(new MenuItem(e.Shown ? "Stop showing" : "Show to others", () => ToggleShown(e)));
         list.Add(new MenuItem("Open in Items", () => { itemsFor = null; bankFor = null; giveTo = null; Page = Page.Items; itemsTab = 0; bagOpen = e.Id; }, Gap: true));

@@ -19,6 +19,7 @@ public sealed class Vital
     public Dictionary<string, int> Found { get; set; } = [];        // left behind by enemies in random battles
     public List<string> Started { get; set; } = [];                 // the kinds of class they've been given something to begin with for
     public int[] Plus { get; set; } = [];                           // what a moderator's added to your battle stats
+    public Dictionary<string, int[]> Moved { get; set; } = [];     // for each class, the points you've moved from one stat to another
     public long Granted { get; set; }                               // the last thing a moderator gave you that's been put in
     public Dictionary<string, int> Given { get; set; } = [];        // for testing: ones you don't really carry
 }
@@ -95,7 +96,7 @@ public static class Vitals
     /// <summary>The number behind so many thousandths.</summary>
     public static int Of(int part, int max) => part <= 0 ? 0 : Math.Clamp((int)Math.Round(max * part / 1000.0), 1, max);
 
-    private static Fighter Self => new() { Job = BattleStats.Job, Plus = Mine.Plus };
+    private static Fighter Self => new() { Job = BattleStats.Job, Plus = Points.Plus(BattleStats.Job) };
 
     /// <summary>What a profile shows: HP, MP and overdrive. Your own is as it is now, anyone else's as it was last sent.</summary>
     public static int[] Shown(Characteristics c, bool mine)

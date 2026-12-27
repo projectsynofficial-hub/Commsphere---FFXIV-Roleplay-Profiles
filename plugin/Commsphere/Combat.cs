@@ -235,10 +235,10 @@ public sealed class Fighter
     public int Kind;              // what sort of creature, which says what doesn't work on it (Kin). Only NPCs have one
     /// <summary>An NPC's: vitality, strength, magic, defense, agility, reflex. Everyone else's come from their class.</summary>
     public int[] Points = [5, 5, 5, 5, 5, 5];
-    /// <summary>What a moderator has added: HP, MP, then the eight in Nums' order. Nothing for almost everyone.</summary>
+    /// <summary>What a moderator has added: HP, MP, then the eight in Nums' order. After those, the points they've moved around themselves.</summary>
     public int[] Plus = [];
     private int More(int i) => i < Plus.Length ? Plus[i] : 0;
-    public Nums Stats => Job != 0 ? Plus.Length == 10 ? Arts.Of(Job).With(Plus) : Arts.Of(Job) : new(Points[1], Points[3], Points[2], Points[3], Points[4], 5, Points[5], Points[5]);
+    public Nums Stats => Job != 0 ? Arts.Of(Job, Plus) : new(Points[1], Points[3], Points[2], Points[3], Points[4], 5, Points[5], Points[5]);
     public List<Move> Moves = [];
     public Dictionary<string, int> Bag = [];   // how many of each item are left
     public Dictionary<string, int> Packed = [];   // and how many there were
@@ -373,7 +373,7 @@ public sealed record Blow(int Number, Fighter By, Fighter To, Move Move, Outcome
 public sealed class Fight(Func<int, int>? roll = null)
 {
     /// <summary>Goes up whenever a change here would make the same battle come out differently. Only the same ones can play together.</summary>
-    public const int Rules = 12;
+    public const int Rules = 13;
 
     /// <summary>How many players a side has on the field at once, as in FFX. The others wait and are switched in.</summary>
     public const int Front = 3;
@@ -583,7 +583,7 @@ public sealed class Fight(Func<int, int>? roll = null)
         if (m.Afflicts)
         {
             int x = roll(20), y = roll(20);
-            var took = m.Fx!.Parts.Select((p, i) => (p, Lands: Lands(p, i, to, x, y))).Where(t => t.Lands).Select(t => t.p.Code).ToList();
+            var took = m.Fx!.Parts.Select((p, i) => (p, Lands: Lands(p, i, by, to, x, y))).Where(t => t.Lands).Select(t => t.p.Code).ToList();
             if (took.Count == 0) return new Blow(n, by, to, m, Outcome.Miss, 0, x, y, false, false, post);
             // these don't leave anything behind: it's over
             if (took.Contains("pet") || took.Contains("die")) return new Blow(n, by, to, m, Outcome.Hit, to.Hp, x, y, false, !to.Has(Ail.AutoLife), post);
@@ -607,13 +607,17 @@ public sealed class Fight(Func<int, int>? roll = null)
         // a share of what they have left, whoever throws it
         if (m.Fx?.Parts.FirstOrDefault(p => p.Code == "dem") is { } share && !to.Proof("dem"))
         {
-            if (!Lands(share, 0, to, a, b)) return new Blow(n, by, to, m, Outcome.Miss, 0, a, b, false, false, post);
+            if (!Lands(share, 0, by, to, a, b)) return new Blow(n, by, to, m, Outcome.Miss, 0, a, b, false, false, post);
             return new Blow(n, by, to, m, Outcome.Hit, to.Has(Ail.Unhurt) ? 0 : Math.Max(1, to.Hp * share.Turns / 100 - (to.Has(Ail.Nul) ? to.MaxHp / 4 : 0)), a, b, false, false, post);
         }
         // asleep, there's no dodging; in the dark, one swing in ten finds them
         if (to.Has(Ail.Sleep)) sure = true;
         if (by.Has(Ail.Darkness) && !m.Spell && m.Kind != MoveKind.Overdrive) { sure = false; margin = a >= 19 ? 0 : -9; }
-        var how = a >= 20 - (by.Has(Ail.Luck) ? 4 : 0) - Math.Max(0, by.Stats.Luck - 5) / 2 && margin > -9 ? Outcome.Critical : sure || margin >= 0 ? Outcome.Hit : margin >= -3 ? Outcome.Graze : Outcome.Miss;
+        // your luck against theirs, as in FFX: one in twenty between equals, and one in forty more or less for each point between them
+        var lucky = a * 2 - (b & 1) >= 39 - (by.Has(Ail.Luck) ? 8 : 0) - (by.Stats.Luck - to.Stats.Luck);
+        // a spell always reaches them, but somebody quick enough takes only the edge of it. Jumping aside doesn't help with those
+        var edge = m.Spell && !to.Has(Ail.Sleep) && a + by.Stats.Accuracy + 6 - (b + to.Stats.Evasion) < -4;
+        var how = lucky && margin > -9 ? Outcome.Critical : edge ? Outcome.Graze : sure || margin >= 0 ? Outcome.Hit : margin >= -3 ? Outcome.Graze : Outcome.Miss;
         if (how == Outcome.Miss) return new Blow(n, by, to, m, how, 0, a, b, false, false, post);
         power *= 1 - 0.05 * ((m.Spell ? to.Stats.MagicDefense : to.Stats.Defense) - 5);
         if (by.Has(Ail.Berserk)) power *= 1.5;
@@ -711,7 +715,7 @@ public sealed class Fight(Func<int, int>? roll = null)
                     b.By.Hp -= back;
                     Ticks.Add(new Tick(b.By, Ail.Counter, back, false));
                 }
-                if (physical && b.To.Up && b.To.Has(Ail.Spikes) && b.By.Up && Lands(Cold, 0, b.By, b.RollA, b.RollB)) b.By.Put(Ail.Slow, 3);
+                if (physical && b.To.Up && b.To.Has(Ail.Spikes) && b.By.Up && Lands(Cold, 0, b.To, b.By, b.RollA, b.RollB)) b.By.Put(Ail.Slow, 3);
                 if (fx?.Has("drn") == true) Close(b.By, b.Amount / 2);
                 b.To.Overdrive = b.To.Up ? Math.Min(1, b.To.Overdrive + 0.9f * b.Amount / b.To.MaxHp) : 0;
                 if (b.Move.Kind != MoveKind.Overdrive && !b.Part) b.By.Overdrive = Math.Min(1, b.By.Overdrive + 0.05f);
@@ -724,7 +728,13 @@ public sealed class Fight(Func<int, int>? roll = null)
     /// own side it always does.
     /// </summary>
     private static readonly Part Cold = new("slw", 2, 80, false);
-    private static bool Lands(Part p, int i, Fighter to, int a, int b) => (a * 7 + b * 3 + i * 7) % 20 * 5 < to.Odds(p);
+    /// <summary>Whether an ailment takes: its own chance, a little better for a good aim and a little worse against somebody who dodges well.</summary>
+    private static bool Lands(Part p, int i, Fighter by, Fighter to, int a, int b)
+    {
+        var odds = to.Odds(p);
+        if (odds is > 0 and < 100 && by != to) odds = Math.Clamp(odds + 5 * (by.Stats.Accuracy - to.Stats.Evasion), 5, 95);
+        return (a * 7 + b * 3 + i * 7) % 20 * 5 < odds;
+    }
 
     private void Leaves(Blow b, Fx fx)
     {
@@ -732,7 +742,7 @@ public sealed class Fight(Func<int, int>? roll = null)
         foreach (var p in fx.Parts)
         {
             i++;
-            if (p.Self || !b.Move.Friendly && !Lands(p, i, b.To, b.RollA, b.RollB)) continue;
+            if (p.Self || !b.Move.Friendly && !Lands(p, i, b.By, b.To, b.RollA, b.RollB)) continue;
             if (Arts.Of(p.Code) is { } s)
             {
                 if (s == Ail.Stance) { if (!b.To.On.Remove(s)) b.To.On[s] = 99; continue; }       // the same again switches it off

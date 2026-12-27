@@ -167,15 +167,50 @@ public static class Arts
     /// <summary>It's a class that fights, rather than one that makes or gathers things.</summary>
     public static bool Fights(uint job) => Of(job) != new Nums(5, 5, 5, 5, 5, 5, 5, 5);
 
-    /// <summary>A class's stats. Nobody picks their own, so nobody has better ones than somebody else.</summary>
+    /// <summary>The furthest any one stat goes from the class's own, either way how many can be moved in all, and what each stat stays between.</summary>
+    public const int Most = 2, Pool = 3, Least = 1, Highest = 10;
+
+    /// <summary>
+    /// Points somebody's moved from some of the class's stats to others: as many taken as given, and none of them too far. Anything
+    /// else counts for nothing, on every screen, so nobody ends up with more points than anyone else.
+    /// </summary>
+    public static bool Fair(uint job, ReadOnlySpan<int> moved)
+    {
+        if (moved.Length != 8 || !Fights(job)) return false;
+        var own = Of(job).InOrder;
+        var (sum, up) = (0, 0);
+        for (var i = 0; i < 8; i++)
+        {
+            if (moved[i] == 0) continue;
+            if (Math.Abs(moved[i]) > Most || own[i] + moved[i] is < Least or > Highest) return false;
+            sum += moved[i];
+            up += Math.Max(0, moved[i]);
+        }
+        return sum == 0 && up <= Pool;
+    }
+
+    /// <summary>
+    /// A class's stats, with what's been changed for one person: HP, MP and the eight a moderator's added, then the eight they've moved
+    /// around themselves.
+    /// </summary>
+    public static Nums Of(uint job, int[] plus)
+    {
+        var own = Of(job);
+        if (plus.Length < 10) return own;
+        var all = plus[..10];
+        if (plus.Length == 18 && Fair(job, plus.AsSpan(10))) for (var i = 0; i < 8; i++) all[i + 2] += plus[i + 10];
+        return own.With(all);
+    }
+
+    /// <summary>A class's stats. They all come to about the same, so nobody has better ones than somebody else.</summary>
     public static Nums Of(uint job) => job switch
     {
-        1 or 19 => new(6, 7, 5, 6, 5, 4, 3, 4), 3 or 21 => new(8, 7, 3, 4, 3, 5, 4, 6), 32 => new(7, 7, 4, 7, 4, 4, 3, 4), 37 => new(7, 6, 3, 5, 6, 5, 4, 4),
-        6 or 24 => new(2, 3, 8, 7, 5, 5, 5, 5), 28 => new(2, 4, 8, 6, 5, 6, 4, 5), 33 => new(2, 3, 8, 6, 6, 7, 4, 4), 40 => new(2, 4, 8, 6, 7, 4, 5, 4),
+        1 or 19 => new(6, 7, 5, 6, 5, 5, 3, 4), 3 or 21 => new(8, 7, 3, 4, 3, 5, 4, 6), 32 => new(7, 7, 4, 7, 4, 5, 3, 4), 37 => new(7, 6, 3, 5, 6, 5, 4, 4),
+        6 or 24 => new(2, 3, 8, 7, 5, 5, 5, 5), 28 => new(2, 4, 8, 6, 5, 6, 4, 5), 33 => new(2, 3, 8, 6, 6, 7, 4, 4), 40 => new(2, 4, 8, 6, 7, 5, 5, 4),
         2 or 20 => new(7, 5, 2, 3, 8, 5, 6, 4), 4 or 22 => new(8, 5, 2, 3, 5, 6, 5, 6), 29 or 30 => new(6, 4, 3, 3, 8, 5, 8, 3), 34 => new(8, 4, 2, 3, 6, 7, 4, 6),
         39 => new(8, 5, 4, 4, 4, 5, 4, 6), 41 => new(7, 4, 2, 3, 8, 5, 6, 5), 43 => new(6, 5, 2, 4, 8, 5, 5, 5),
         5 or 23 => new(6, 3, 4, 5, 6, 6, 4, 6), 31 => new(7, 4, 2, 4, 5, 5, 4, 9), 38 => new(6, 3, 3, 5, 7, 6, 7, 3),
-        7 or 25 => new(1, 2, 10, 7, 3, 6, 4, 7), 26 or 27 => new(2, 3, 8, 6, 6, 5, 5, 5), 35 => new(5, 3, 7, 5, 7, 4, 5, 4), 42 => new(1, 3, 9, 6, 4, 6, 4, 7), 36 => new(3, 4, 8, 5, 5, 6, 4, 5),
+        7 or 25 => new(1, 2, 10, 7, 3, 6, 4, 7), 26 or 27 => new(2, 3, 8, 6, 6, 5, 5, 5), 35 => new(5, 3, 7, 5, 7, 5, 5, 4), 42 => new(1, 3, 9, 6, 4, 6, 4, 7), 36 => new(3, 4, 8, 5, 5, 6, 4, 5),
         _ => new(5, 5, 5, 5, 5, 5, 5, 5),
     };
 

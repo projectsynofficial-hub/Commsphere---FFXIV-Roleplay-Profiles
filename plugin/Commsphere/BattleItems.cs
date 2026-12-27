@@ -42,8 +42,8 @@ public static class BattleItems
 
     private static Dictionary<string, uint>? ids;
 
-    /// <summary>One kind of thing you have, how many are left, and where it's kept: a medicine's name, or its place in your Commsphere bag.</summary>
-    public sealed record Stock(Move Move, int Count, string Key, BagEntry? Entry, int Limit = Most, uint Id = 0);
+    /// <summary>One kind of thing you have, how many are left, and the medicine's own name. Nothing people make in the Workshop is ever one of these.</summary>
+    public sealed record Stock(Move Move, int Count, string Key, int Limit = Most, uint Id = 0);
 
     private static Dictionary<string, uint> Ids()
     {
@@ -71,18 +71,11 @@ public static class BattleItems
                 var gone = v.Used.GetValueOrDefault(k.Name);
                 // sold or drunk since: there's no more to be gone than there is
                 if (have > 0 && gone > have) v.Used[k.Name] = gone = have;
-                Add(new(Of(k, Local(id, k.Name)), Math.Max(0, have - gone) + v.Found.GetValueOrDefault(k.Name) + (testing ? v.Given.GetValueOrDefault(k.Name) : 0), k.Name, null, k.Limit, id));
+                Add(new(Of(k, Local(id, k.Name)), Math.Max(0, have - gone) + v.Found.GetValueOrDefault(k.Name) + (testing ? v.Given.GetValueOrDefault(k.Name) : 0), k.Name, k.Limit, id));
             }
         }
         catch (Exception e) { Plugin.Log.Warning(e, "Commsphere battle: couldn't look in your bags"); }
 
-        foreach (var e in Workshop.Bag?.Results ?? [])
-        {
-            var p = Math.Clamp(e.Item.Data.BattlePower, 0, 2);
-            var (hp, mp, wakes, hurts) = e.Item.Data.Battle switch { "hp" => (HpOf[p], 0, 0, 0), "mp" => (0, MpOf[p], 0, 0), "both" => (HpOf[p], MpOf[p], 0, 0), "wake" => (0, 0, WakeOf[p], 0), "hurt" => (0, 0, 0, HurtOf[p]), _ => default };
-            // one with a few uses in it is that many
-            if (hp + mp + wakes + hurts > 0) Add(new(new Move(e.Item.Name.Trim(), MoveKind.Item) { Heals = hurts == 0, FromAfar = true, Hp = hp, Mp = mp, Wakes = wakes, Hurts = hurts }, e.Item.Data.Consumable ? e.Count * Math.Max(1, e.Item.Data.Uses) - e.Spent : Math.Max(1, e.Count), "", e));
-        }
         return list;
     }
 
@@ -92,10 +85,10 @@ public static class BattleItems
     /// The medicines you have, to go in your inventory with everything else: the game's own icon, what they do here, and how many.
     /// They aren't kept on the server, so they're numbered below zero.
     /// </summary>
-    public static List<BagEntry> Shelf() => !Plugin.Config.Combat.On ? [] : Have().Where(s => s.Entry == null).Select(s => new BagEntry
+    public static List<BagEntry> Shelf() => !Plugin.Config.Combat.On ? [] : Have().Select(s => new BagEntry
     {
         Id = -(long)s.Id, Count = s.Count,
-        Item = new WsItem { Kind = "item", Name = s.Move.Name, Icon = IconOf(s.Id), Data = new ItemData { Category = "Battle item", Battle = s.Move.Wakes > 0 ? "wake" : s.Move is { Hp: > 0, Mp: > 0 } ? "both" : s.Move.Mp > 0 ? "mp" : s.Move.Hp > 0 ? "hp" : "cure", Description = s.Move.Does.Replace(" Your next turn comes sooner.", "") + (s.Move.Wakes > 0 ? " For use in battle." : "") } },
+        Item = new WsItem { Kind = "item", Name = s.Move.Name, Icon = IconOf(s.Id), Data = new ItemData { Category = "Battle item", Mark = UI.Marks.Of(s.Move).ToString(), Description = s.Move.Does.Replace(" Your next turn comes sooner.", "") + (s.Move.Wakes > 0 ? " For use in battle." : "") } },
     }).ToList();
 
     /// <summary>The medicine behind one of those.</summary>
@@ -122,30 +115,15 @@ public static class BattleItems
     public static void Took(string name, int n, bool testing = true)
     {
         if (Have(testing).FirstOrDefault(s => s.Move.Name == name) is not { } s) return;
-        if (s.Entry is not { } e)
-        {
-            testing &= Plugin.Session.Moderator;
-            var v = Vitals.Mine;
-            var free = testing ? Math.Min(n, v.Given.GetValueOrDefault(s.Key)) : 0;
-            if (free > 0) v.Given[s.Key] -= free;
-            n -= free;
-            // what you've found goes before what you really carry
-            var found = Math.Min(n, v.Found.GetValueOrDefault(s.Key));
-            if (found > 0) v.Found[s.Key] -= found;
-            if (n > found) v.Used[s.Key] = v.Used.GetValueOrDefault(s.Key) + n - found;
-            return;
-        }
-        // its maker decided whether it's used up
-        if (!e.Item.Data.Consumable) return;
-        e.Spent += n;
-        for (; e.Spent >= Math.Max(1, e.Item.Data.Uses); e.Spent -= Math.Max(1, e.Item.Data.Uses)) e.Count--;
-        var id = e.Id;
-        Task.Run(async () =>
-        {
-            try { for (var i = 0; i < n; i++) await Plugin.Api.UseItem(id, []); }
-            catch (Exception x) { Plugin.Log.Warning(x, "Commsphere battle: couldn't take an item out of your bag"); }
-            await Plugin.Framework.RunOnFrameworkThread(() => Workshop.Load());
-        });
+        testing &= Plugin.Session.Moderator;
+        var v = Vitals.Mine;
+        var free = testing ? Math.Min(n, v.Given.GetValueOrDefault(s.Key)) : 0;
+        if (free > 0) v.Given[s.Key] -= free;
+        n -= free;
+        // what you've found goes before what you really carry
+        var found = Math.Min(n, v.Found.GetValueOrDefault(s.Key));
+        if (found > 0) v.Found[s.Key] -= found;
+        if (n > found) v.Used[s.Key] = v.Used.GetValueOrDefault(s.Key) + n - found;
     }
 
     // ---------- what everyone starts out with ----------
@@ -184,8 +162,6 @@ public static class BattleItems
             if (Ids().TryGetValue(k.Name, out var id) && id == item) return Of(k, Local(id, k.Name));
         return null;
     }
-
-    public static readonly int[] HpOf = [60, 120, 200], MpOf = [12, 24, 40], WakeOf = [25, 50, 100], HurtOf = [40, 70, 105];
 
     private static string Local(uint id, string name) => Plugin.Dm.GetExcelSheet<ItemRow>().TryGetRow(id, out var r) && r.Name.ExtractText() is { Length: > 0 } n ? n : name;
 

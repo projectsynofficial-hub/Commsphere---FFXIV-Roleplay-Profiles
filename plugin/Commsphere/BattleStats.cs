@@ -14,9 +14,9 @@ public static class BattleStats
     public static readonly string[] KitNames = ["Battle Ready", "In-Game", "Freeform"];
     public static readonly string[] KitHelp =
     [
-        "Your profile shows your battle stats: the HP, MP, stats and abilities your class has in Commsphere battles, the same for everyone who plays it.",
-        "Your character's real HP, MP, attributes and actions, kept up to date. They don't affect battles: your battle stats are kept separately, set by your class, and you can see them during a battle.",
-        "Your own numbers and abilities, for dice and storytelling. What you write here doesn't affect battles: your battle stats are kept separately, set by your class, and you can see them during a battle.",
+        "Your profile shows your battle stats: the HP, MP, stats and abilities your class has in Commsphere battles. You can move points between the stats.",
+        "Your character's real HP, MP, attributes and actions, kept up to date. They don't affect battles: your battle stats are kept separately, and you can see them during a battle.",
+        "Your own numbers and abilities, for dice and storytelling. What you write here doesn't affect battles: your battle stats are kept separately, and you can see them during a battle.",
     ];
 
     private static Card? Card => Plugin.Session.CardById(Plugin.Session.Current?.ActiveCard);
@@ -74,7 +74,7 @@ public static class BattleStats
     {
         if (c.Kit == Kit.Battle)
         {
-            var n = (c.Plus.Length == 10 ? Arts.Of(c.Class).With(c.Plus) : Arts.Of(c.Class)).InOrder;
+            var n = Arts.Of(c.Class, c.Plus).InOrder;
             return Labels.StatPresets.Select((x, i) => new Stat { Name = x, Bonus = n[i] }).ToList();
         }
         // the real ones run to thousands, so a roll adds 1 to 10 by how it stands against their best
@@ -86,7 +86,7 @@ public static class BattleStats
     /// <summary>Writes the class's battle numbers onto a sheet that's kept by hand, to change from there.</summary>
     public static void Fill(Characteristics c)
     {
-        var from = new Characteristics { Kit = Kit.Battle, Class = Job, Plus = Vitals.Mine.Plus };
+        var from = new Characteristics { Kit = Kit.Battle, Class = Job, Plus = Points.Plus(Job) };
         var (hp, mp) = Pools(from);
         (c.Hp, c.Mp) = (hp.ToString(), mp.ToString());
         foreach (var n in Of(from))
@@ -177,7 +177,7 @@ public static class BattleStats
         if (!Set(c)) return;
         if (Plugin.Ot.LocalPlayer is not { } me || Job == 0) return;
         c.Class = Job;
-        c.Plus = c.Kit == Kit.Battle ? Vitals.Mine.Plus : [];
+        c.Plus = c.Kit == Kit.Battle ? Points.Plus(Job) : [];
         if (me.ClassJob.RowId == Job) c.ClassLevel = me.Level;
         else if (c.ClassLevel == 0 && Best() is var b && b.Job == Job) c.ClassLevel = b.Level;
         c.Moves = c.Kit == Kit.Battle ? UI.BattleSetupWindow.Own() : [];

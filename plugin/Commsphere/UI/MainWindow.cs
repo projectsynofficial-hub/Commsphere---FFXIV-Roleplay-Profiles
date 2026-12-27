@@ -19,7 +19,7 @@ public sealed partial class MainWindow : Window
 {
     private static Session Ses => Plugin.Session;
     private static Configuration Cfg => Plugin.Config;
-    /// <summary>The tutorial's "Show me": go to the screen a lesson is about.</summary>
+    /// <summary>Help's "Show me": go to the screen a topic is about.</summary>
     public void ShowForTutorial(string what)
     {
         IsOpen = true;
@@ -40,8 +40,13 @@ public sealed partial class MainWindow : Window
             case "spheres": Page = Page.Journal; journalTab = 2; break;
             case "memories": Page = Page.Journal; journalTab = 1; Story.LoadMemories(); break;
             case "scene": Plugin.SceneWin.IsOpen = true; break;
-            case "settings4": Page = Page.Settings; settingsSel = 4; break;
-            case "settings5": Page = Page.Settings; settingsSel = 5; break;
+            case "board": Page = Page.Directory; dirTab = 1; break;
+            case "fcs": Page = Page.Directory; dirTab = 2; break;
+            case "synth": OpenSynthesis(); break;
+            case "battle": IsOpen = false; Plugin.OpenFight(); break;
+            case "settings8stats": if (Ses.CardById(Ses.Current?.ActiveCard) is { } worn) { Page = Page.Cards; edit.Open(worn, 2); } else Page = Page.Cards; break;
+            case "moderation" when Ses.Moderator: Page = Page.Moderation; break;
+            case ['s', 'e', 't', 't', 'i', 'n', 'g', 's', var n and >= '0' and <= '8']: Page = Page.Settings; settingsSel = n - '0'; break;
         }
         show = Show.About;
     }
@@ -1681,9 +1686,9 @@ public sealed partial class MainWindow : Window
         {
             case 8: BattleSettings(ref o, ref save); break;
             case 0:
-                o.Heading("Tutorial");
-                o.Note("A short tour of everything Commsphere does, with \"Show me\" buttons. Also /sphere tutorial.");
-                if (Options.Plate("Open the tutorial", new Vector2(o.ValueX, o.Y), 200 * S)) Plugin.Tutorial.Open();
+                o.Heading("Help");
+                o.Note("How everything works, and what's new. Also /sphere help.");
+                if (Options.Plate("Open Help", new Vector2(o.ValueX, o.Y), 200 * S)) Plugin.Tutorial.Open();
                 o.Y += 48 * S;
                 o.Heading("Server");
                 o.TextField("Address", ref serverInput, 200, "Your Commsphere server, e.g. https://commsphere.yourname.workers.dev");
@@ -1864,6 +1869,9 @@ public sealed partial class MainWindow : Window
                 bool hs = Cfg.HudStats;
                 o.Toggle("Profile stats in Blitz HUD", ref hs, "While you're In Character, Blitz HUD shows the HP, MP and level on your profile, and on those of other In Character players. Your real ones come back in fights and duties.");
                 if (hs != Cfg.HudStats) { Cfg.HudStats = hs; save = true; }
+                bool wg = Cfg.WeaponGlow;
+                o.Toggle("Weapon effects", ref wg, "Shows the effects you and other Commsphere players have given weapons made in the Workshop. They're off in duties.");
+                if (wg != Cfg.WeaponGlow) { Cfg.WeaponGlow = wg; save = true; }
                 if (cl != Cfg.ChatLinks || pl != Cfg.PlateLfrp || pc != Cfg.PlateConditions) { Cfg.ChatLinks = cl; Cfg.PlateLfrp = pl; Cfg.PlateConditions = pc; save = true; NamePlates.Bump(); }
                 break;
             }

@@ -308,7 +308,6 @@ public sealed partial class MainWindow
         var it = e.Item;
         var list = new List<MenuItem>();
         if (it.UseLabel != "") list.Add(new MenuItem(it.UseLabel, () => UseEntry(e)));
-        AddHeal(list, e, "bag");
         list.Add(new MenuItem("Inspect", () => { itemsTab = 0; bagOpen = e.Id; }));
         list.Add(new MenuItem("Give...", () => StartGive(e)));
         list.Add(new MenuItem("Put in a stash...", () => { putEntry = e; pendingPopup = "putpop"; Workshop.LookAround(true); }));
@@ -368,7 +367,7 @@ public sealed partial class MainWindow
         }, r => !r.Counted ? "Nothing was used up." : r.UsesLeft > 0 ? $"Used. {r.UsesLeft} {(r.UsesLeft == 1 ? "use" : "uses")} left in it." : it.Data.Consumable ? $"Used. {Math.Max(0, r.Left)} left." : "Used.");
     }
 
-    private static readonly string[] BattleKinds = ["", "hp", "mp", "both", "wake", "hurt"];
+
 
     private static string Span(TimeSpan t) => t.TotalMinutes < 1 ? "a moment" : t.TotalHours < 1 ? $"{Math.Ceiling(t.TotalMinutes):0} min" : t.Minutes == 0 ? $"{(int)t.TotalHours} h" : $"{(int)t.TotalHours} h {t.Minutes} min";
 
@@ -442,12 +441,6 @@ public sealed partial class MainWindow
                 ImGui.PushTextWrapPos(ImGui.GetContentRegionAvail().X - 10 * S);
                 var d = it.IsQuest && it.Data.Description == "" ? it.Data.Summary : it.Data.Description;
                 Markup(Workshop.Fill(d == "" ? "No description." : d), White);
-                foreach (var ab in it.Data.Abilities)
-                {
-                    ImGui.Dummy(new Vector2(1, 4 * S));
-                    ImGui.TextColored(Gold, ab.Name);
-                    if (ab.Text.Trim() != "") UText(White, ab.Text);
-                }
                 if (it.IsQuest && Workshop.RewardText(it.Data) is { Length: > 0 } rw) { ImGui.Dummy(new Vector2(1, 6 * S)); UText(Gold, "Reward: " + rw); }
                 if (e.Note != "" && !theirs) { ImGui.Dummy(new Vector2(1, 6 * S)); ImGui.TextColored(Teal, "Your note: " + e.Note); }
                 if (theirs && (it.IsDoc || it.IsQuest)) { ImGui.Dummy(new Vector2(1, 6 * S)); ImGui.TextColored(Soft, "What it says inside stays private to them."); }
@@ -1117,7 +1110,8 @@ public sealed partial class MainWindow
             var o = new Options(labelRight, Math.Min(560 * S, w - (labelRight - o0.X) - 50 * S), o0.Y, o0.X) { Right = o0.X + w };
             o.Heading(e.Id == "" ? (e.IsDoc ? "New document" : e.IsQuest ? "New quest" : "New item") : $"{(e.IsDoc ? "Document" : e.IsQuest ? "Quest" : "Item")}  \u00B7  {e.Id}");
             var name = e.Name; o.TextField("Name", ref name, 60, ""); e.Name = name;
-            var icon = e.Icon; o.Icon("Icon", ref icon, ""); e.Icon = icon;
+            var icon = e.Icon; o.Icon("Icon", ref icon, "The picture people see when they look at it."); e.Icon = icon;
+            MarkField(o, e);
             if (!e.IsDoc && !e.IsQuest) { var q = e.Quality; o.Choice("Quality", ref q, Workshop.QualityNames, "The colour its name shows in."); e.Quality = q; }
             var d = e.Data;
             var cat = d.Category; o.TextField("Category", ref cat, 40, "", "Weapon, Letter, Potion, Junk..."); d.Category = cat;
@@ -1125,6 +1119,7 @@ public sealed partial class MainWindow
             {
                 var sl = Math.Max(0, Array.IndexOf(WornKeys, d.Slot));
                 o.Choice("Worn as", ref sl, WornNames, "Where Equip puts it."); d.Slot = WornKeys[sl];
+                if (Workshop.WornAs(e) == "weapon") GlowField(o, e); else d.Glow = "";
             }
             o.Begin("Description", "Shown when someone inspects it. Formatting works as on About pages.");
             var desc = d.Description;
@@ -1142,29 +1137,6 @@ public sealed partial class MainWindow
             else if (e.IsQuest) QuestFields(o, e);
             else
             {
-                o.Heading("Abilities");
-                for (var i = 0; i < d.Abilities.Count; i++)
-                {
-                    var ab = d.Abilities[i];
-                    ImGui.PushID($"ab{i}");
-                    o.Begin($"Ability {i + 1}", "");
-                    var an = ab.Name; ImGui.SetNextItemWidth(o.ValueW - 90 * S);
-                    if (ImGui.InputTextWithHint("##abn", "Piercing, Strength +5%, First Strike...", ref an, 40)) ab.Name = an;
-                    ImGui.SameLine();
-                    var gone = Options.SmallBtn("Remove");
-                    var at = ab.Text; ImGui.SetCursorScreenPos(new Vector2(o.ValueX, ImGui.GetCursorScreenPos().Y)); ImGui.SetNextItemWidth(o.ValueW);
-                    if (ImGui.InputTextWithHint("##abt", "What it does", ref at, 160)) ab.Text = at;
-                    o.Finish();
-                    ImGui.PopID();
-                    if (gone) { d.Abilities.RemoveAt(i); break; }
-                }
-                if (d.Abilities.Count < MaxAbilities)
-                {
-                    ImGui.SetCursorScreenPos(new Vector2(o.ValueX, o.Y));
-                    if (Options.Btn("+ Ability")) d.Abilities.Add(new ItemAbility());
-                    o.Y = ImGui.GetCursorScreenPos().Y + 10 * S;
-                }
-
                 o.Heading("Using it");
                 var us = d.Usable; o.Toggle("Usable", ref us, "Gives it a Use command."); d.Usable = us;
                 if (d.Usable)
@@ -1178,12 +1150,6 @@ public sealed partial class MainWindow
                     var co = d.Consumable; o.Toggle("Used up", ref co, "One is taken away when it's used."); d.Consumable = co;
                     if (co) { var un = d.Uses; o.Int("After this many uses", ref un, 1, 99, ""); d.Uses = un; }
                     var cd = d.Cooldown; o.Int("Wait between uses", ref cd, 0, 10080, "In minutes. 0 = no wait."); d.Cooldown = cd;
-
-                    o.Heading("In a battle");
-                    var bi = Math.Max(0, Array.IndexOf(BattleKinds, d.Battle));
-                    o.Choice("Does", ref bi, ["Nothing", "Restores HP", "Restores MP", "Restores both", "Revives an ally", "Damages an enemy"], "Shows it in the Item menu during battles. Healing ones work between battles too. With Used up on, each one used is gone.");
-                    d.Battle = BattleKinds[Math.Clamp(bi, 0, BattleKinds.Length - 1)];
-                    if (d.Battle != "") { var bp = d.BattlePower; o.Choice("How much", ref bp, ["A little", "Some", "A lot"], ""); d.BattlePower = bp; }
 
                     o.Heading("Conditions");
                     var hasAura = d.Aura != null;
@@ -1225,6 +1191,111 @@ public sealed partial class MainWindow
         }
         hints.Add(("X", "Close", () => wsEdit = null));
         Hints(new Vector2(x0, 0), max, hints.ToArray());
+    }
+
+    /// <summary>The small icon beside its name in your bag, on your equipment and in the battle menu.</summary>
+    private static void MarkField(Options o, WsItem e)
+    {
+        o.Begin("List icon", "The small one beside its name in your inventory, on your equipment and in battles.");
+        var picked = Marks.Picked(e);
+        var h = ImGui.GetFrameHeight() + 2 * S;
+        var p = ImGui.GetCursorScreenPos();
+        var (click, hov) = Hit("##mark", p, new Vector2(o.ValueW, h));
+        DL.AddRectFilled(p, p + new Vector2(o.ValueW, h), U(0.02f, 0.10f, 0.25f, hov ? 0.75f : 0.45f), 4 * S);
+        DL.AddRect(p, p + new Vector2(o.ValueW, h), U(0.55f, 0.9f, 1f, hov ? 0.8f : 0.4f), 4 * S, ImDrawFlags.None, 1.2f * S);
+        Marks.Draw(Marks.Of(e), new Vector2(p.X + 22 * S, p.Y + h / 2), h * 0.36f);
+        Text(new Vector2(p.X + 44 * S, p.Y + (h - Measure("Ag").Y) / 2), picked == Marks.Mark.None ? $"Automatic ({Marks.NameOf(Marks.Of(e))})" : Marks.NameOf(picked), White);
+        if (click) ImGui.OpenPopup("##markpick");
+        if (ImGui.BeginPopup("##markpick"))
+        {
+            const int across = 16;
+            var cell = 44 * S;
+            var at = ImGui.GetCursorScreenPos();
+            var y = at.Y;
+            if (One("auto", at, new Vector2(across * cell, 32 * S), picked == Marks.Mark.None)) Pick("");
+            Text(new Vector2(at.X + 10 * S, y + (32 * S - Measure("Ag").Y) / 2), "Automatic", White);
+            y += 40 * S;
+            foreach (var (name, marks) in Marks.Groups)
+            {
+                Text(new Vector2(at.X + 4 * S, y), name, Aqua);
+                y += Measure("Ag").Y + 4 * S;
+                for (var i = 0; i < marks.Length; i++)
+                {
+                    var q = new Vector2(at.X + i % across * cell, y + i / across * cell);
+                    if (One(marks[i].ToString(), q, new Vector2(cell - 4 * S), picked == marks[i])) Pick(marks[i].ToString());
+                    if (ImGui.IsItemHovered()) ImGui.SetTooltip(Marks.NameOf(marks[i]));
+                    Marks.Draw(marks[i], q + new Vector2(cell - 4 * S) / 2, 15 * S, corner: false);
+                }
+                y += ((marks.Length - 1) / across + 1) * cell + 6 * S;
+            }
+            ImGui.SetCursorScreenPos(at);
+            ImGui.Dummy(new Vector2(across * cell, y - at.Y));
+            ImGui.EndPopup();
+        }
+        ImGui.SetCursorScreenPos(new Vector2(p.X, p.Y + h));
+        o.Finish();
+
+        void Pick(string m) { e.Data.Mark = m; Sfx.Request(Sfx.Kind.Confirm); ImGui.CloseCurrentPopup(); }
+        static bool One(string id, Vector2 a, Vector2 size, bool on)
+        {
+            var (c, over) = Hit("##mk" + id, a, size);
+            if (on || over) DL.AddRectFilled(a, a + size, on ? U(0.36f, 0.24f, 0.72f, 0.9f) : U(0.25f, 0.55f, 1f, 0.35f), 5 * S);
+            if (on) DL.AddRect(a, a + size, U(Gold), 5 * S, ImDrawFlags.None, 1.6f * S);
+            return c;
+        }
+    }
+
+    private static string glowSearch = "";
+    private static bool glowAll;
+
+    /// <summary>The effect a weapon of yours has: any of the game's own, shown on what you really hold.</summary>
+    private static void GlowField(Options o, WsItem e)
+    {
+        var d = e.Data;
+        o.Begin("Weapon effect", "The glow, sparks or flames of another weapon, on whichever one you're really holding while this is equipped. Only for looks, and everyone with Commsphere sees it.");
+        if (Options.Btn((d.Glow == "" ? "None" : WeaponGlow.NameOf(d.Glow)) + "##glow", new Vector2(o.ValueW - (d.Glow != "" ? 100 * S : 0), 0))) { _ = WeaponGlow.All; ImGui.OpenPopup("##glowpick"); }
+        if (d.Glow != "") { ImGui.SameLine(); if (Options.Btn("Remove##glow")) { d.Glow = ""; WeaponGlow.Try(""); } }
+        ImGui.SetNextWindowSize(new Vector2(560, 480) * S);
+        if (ImGui.BeginPopup("##glowpick"))
+        {
+            Options.VioletTitle("Choose an Effect");
+            ImGui.SetNextItemWidth(300 * S);
+            ImGui.InputTextWithHint("##glowsearch", "Search by weapon name", ref glowSearch, 40);
+            var kind = WeaponGlow.MyKind;
+            if (kind != 0) { ImGui.SameLine(); ImGui.Checkbox("Every kind of weapon", ref glowAll); }
+            ImGui.TextColored(Soft, "Click one to try it on what you're holding. Ones from your own kind of weapon fit best.");
+            var all = WeaponGlow.All;
+            if (all == null) ImGui.TextColored(Soft, "Gathering them...");
+            else if (ImGui.BeginChild("##glowlist", new Vector2(-1, -1)))
+            {
+                ImGui.SetWindowFontScale(Blitz.Fs);
+                var q = glowSearch.Trim();
+                var shown = all.Where(g => (glowAll || kind == 0 || g.Kind == kind) && (q == "" || g.Name.Contains(q, StringComparison.OrdinalIgnoreCase))).ToList();
+                if (shown.Count == 0) ImGui.TextColored(Soft, q != "" ? "Nothing by that name." : "None for this kind of weapon. Tick \"Every kind of weapon\".");
+                var row = 38 * S;
+                var from = ImGui.GetCursorScreenPos();
+                var w = ImGui.GetContentRegionAvail().X;
+                var first = Math.Max(0, (int)(ImGui.GetScrollY() / row) - 1);
+                var last = Math.Min(shown.Count, first + (int)(ImGui.GetWindowHeight() / row) + 3);
+                for (var i = first; i < last; i++)
+                {
+                    var g = shown[i];
+                    var a = from + new Vector2(0, i * row);
+                    var (click, hov) = Hit("##gl" + g.Key, a, new Vector2(w, row - 4 * S));
+                    if (d.Glow == g.Key || hov) DL.AddRectFilled(a, a + new Vector2(w, row - 4 * S), d.Glow == g.Key ? U(0.36f, 0.24f, 0.72f, 0.9f) : U(0.25f, 0.55f, 1f, 0.30f), 4 * S);
+                    GameIcon(g.Icon, a + new Vector2(4, 2) * S, row - 8 * S);
+                    var right = kind != 0 && !glowAll ? g.More > 0 ? $"and {g.More} more" : "" : g.KindName;
+                    using (Use(Small)) { right = Fit(right, w * 0.35f); Text(a + new Vector2(w - Measure(right).X - 10 * S, (row - 4 * S - Measure("Ag").Y) / 2), right, Soft); }
+                    Text(a + new Vector2(row + 4 * S, (row - 4 * S - Measure("Ag").Y) / 2), Fit(g.Name, w * 0.6f - row), d.Glow == g.Key ? Gold : White);
+                    if (click) { d.Glow = g.Key; WeaponGlow.Try(g.Key); Sfx.Request(Sfx.Kind.Confirm); }
+                }
+                ImGui.SetCursorScreenPos(from);
+                ImGui.Dummy(new Vector2(1, shown.Count * row));
+            }
+            if (all != null) ImGui.EndChild();
+            ImGui.EndPopup();
+        }
+        o.Finish();
     }
 
     /// <summary>Crafting: what it takes from your bag to make one. Anyone who carries one, or has its code, can make more.</summary>
@@ -1270,7 +1341,6 @@ public sealed partial class MainWindow
         if (e == null || Ses.Current is not { } c) return;
         if (e.Name.Trim() == "") { Ses.Note("Give it a name first.", true); return; }
         var copy = e.Clone();
-        copy.Data.Abilities.RemoveAll(a => a.Name.Trim() == "");
         if (Unfinished(copy) is { } gap) { Ses.Note(gap, true); return; }
         if (copy.Id == "")
             Ses.Act(api => api.CreateItem(copy, c.Id, true), made =>

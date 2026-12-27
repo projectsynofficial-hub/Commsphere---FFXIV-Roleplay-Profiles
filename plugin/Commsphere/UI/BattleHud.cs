@@ -1091,7 +1091,9 @@ public static class BattleHud
                     var (y, x) = MathF.SinCos(i * MathF.Tau / 40);
                     return c + new Vector2(MathF.Sign(x) * MathF.Pow(MathF.Abs(x), 0.68f) * (22 + more), MathF.Sign(y) * MathF.Pow(MathF.Abs(y), 0.68f) * (14 + more)) * k;
                 }
-                for (var i = 0; i < 40; i++) DL.AddTriangleFilled(c, At(i), At(i + 1), U(new Vector4(1, 1, 1, a)));
+                // in one piece: put together from slices, the join between each two showed as a faint line
+                for (var i = 0; i < 40; i++) DL.PathLineTo(At(i));
+                DL.PathFillConvex(U(new Vector4(1, 1, 1, a)));
             }
         }
         if (f.Has(Ail.Sleep))
@@ -1266,10 +1268,11 @@ public static class BattleHud
                         var far = at.Length() / r;
                         if (far > 1.0f) continue;
                         var a = k * Math.Clamp((t - (1 - far) * 0.2f) / 0.1f, 0, 1);
+                        for (var i = 0; i < 6; i++) DL.PathLineTo(Corner(i));
+                        DL.PathFillConvex(U(new Vector4(0.34f, 0.58f, 0.92f, 0.34f * a)));
                         for (var i = 0; i < 6; i++)
                         {
                             Vector2 p = Corner(i), q = Corner(i + 1);
-                            DL.AddTriangleFilled(c + at, p, q, U(new Vector4(0.34f, 0.58f, 0.92f, 0.34f * a)));
                             DL.AddLine(p, q, U(new Vector4(0.98f, 0.72f, 0.20f, 0.9f * a)), 2.8f * u);
                         }
                         Vector2 Corner(int i) { var (s, x) = MathF.SinCos(MathF.PI / 6 + i * MathF.PI / 3); return c + at + new Vector2(x, s) * size * 0.98f; }
@@ -1415,11 +1418,16 @@ public static class BattleHud
 
         void Hex(Vector2 at, float size, float a, bool full)
         {
+            if (full)
+            {
+                for (var i = 0; i < 6; i++) DL.PathLineTo(Corner(i));
+                DL.PathFillConvex(U(new Vector4(0.10f, 0.52f, 1f, a)));
+                return;
+            }
             for (var i = 0; i < 6; i++)
             {
                 Vector2 p = Corner(i), q = Corner(i + 1);
-                if (full) DL.AddTriangleFilled(at, p, q, U(new Vector4(0.10f, 0.52f, 1f, a)));
-                else DL.AddLine(p, q, U(new Vector4(0.55f, 0.88f, 1f, a)), 2.2f * u);
+                DL.AddLine(p, q, U(new Vector4(0.55f, 0.88f, 1f, a)), 2.2f * u);
             }
             Vector2 Corner(int i) { var (y, x) = MathF.SinCos(MathF.PI / 6 + i * MathF.PI / 3); return at + new Vector2(x, y) * size; }
         }

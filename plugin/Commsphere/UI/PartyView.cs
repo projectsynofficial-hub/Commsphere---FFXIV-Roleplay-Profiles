@@ -318,7 +318,7 @@ public sealed partial class MainWindow
         "Profiles" => "Your profiles, pets, bonds, linked characters and look.",
         "Directory" => "Everyone on Commsphere: look people up, see who's around.",
         "Config" => "Settings: windows, sounds, filters, the RP map.",
-        "Help" => "The tutorial: how everything here works.",
+        "Help" => "How everything works, and what's new.",
         "Moderation" => "Reports and moderation tools.",
         "Conditions" => "What's affecting you right now: injured, drunk, soaked...",
         "My status" => "In or Out of Character, what you're up to, your OOC note.",
@@ -421,7 +421,7 @@ public sealed partial class MainWindow
             new("Profiles", () => { show = Show.About; Page = Story.BondsWaiting > 0 ? Page.Bonds : Page.Cards; }, Badge: Story.BondsWaiting),
             new("Directory", () => { if (Story.GroupsWaiting > 0) OpenNews("groups"); else { show = Show.About; Page = Page.Directory; } }, Badge: Story.GroupsWaiting),
             new("Config", () => Page = Page.Settings),
-            new("Help", () => Plugin.Tutorial.Open(0)),
+            new("Help", () => Plugin.Tutorial.Open()),
         };
         if (Ses.Me?.Admin == true) list.Add(new Command("Moderation", () => Page = Page.Moderation));
         return list;

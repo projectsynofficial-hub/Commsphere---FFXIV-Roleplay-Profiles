@@ -18,8 +18,24 @@ public sealed class BattleSetupWindow : Window
     private static readonly string[] StatHelp =
     [
         "How hard weapon moves hit.", "How much of a weapon hit you shrug off.", "How strong spells and heals are, and how much MP you have.", "How much of a spell you shrug off.",
-        "How soon your turns come up.", "How often you land a critical.", "How well you dodge.", "How well you aim.",
+        "How soon your turns come up.", "How often you land a critical, and how seldom one lands on you.", "How well you dodge weapons, shrug off ailments and get clear of the worst of a spell.", "How well you aim, how often your ailments take, and how squarely your spells hit.",
     ];
+    /// <summary>What to say under them: how many are waiting to be placed, or how it works.</summary>
+    public static string PointsNote => Points.WhyNot != "" ? Points.WhyNot
+        : Points.Spare > 0 ? $"{Points.Spare} {(Points.Spare == 1 ? "point" : "points")} to place. It counts once {(Points.Spare == 1 ? "it's" : "they're all")} placed."
+        : $"Take a point from one stat to put it on another, up to {Arts.Most} each way and {Arts.Pool} in all. Each class keeps its own.";
+
+    public static string HelpFor(int stat) => StatHelp[stat];
+
+    /// <summary>Takes a point off a stat, or puts one on.</summary>
+    public static void StatStep(int stat, int by)
+    {
+        var can = Points.Can(stat, by);
+        ImGui.PushStyleVar(ImGuiStyleVar.Alpha, can ? 1f : 0.3f);
+        if (Options.SmallBtn($"{(by > 0 ? "+" : "-")}##pt{stat}{by}") && can) Points.Move(stat, by);
+        ImGui.PopStyleVar();
+    }
+
     private static readonly string[] Weights = ["Quick", "Normal", "Heavy"];
 
     private readonly List<Entry> others = [];
@@ -166,7 +182,7 @@ public sealed class BattleSetupWindow : Window
             if (a.Text.Trim() != "" && mine.Moves.FindIndex(m => m.Name.Equals(a.Name.Trim(), StringComparison.OrdinalIgnoreCase)) is >= 0 and var at) mine.Moves[at] = mine.Moves[at] with { Text = a.Text.Trim() };
         BattleItems.Pack(mine, !online);
         mine.From = Vitals.Now(Vitals.Mine);
-        mine.Plus = Vitals.Mine.Plus;
+        mine.Plus = Points.Plus(mine.Job);
         mine.Frame = Cfg.Frames.GetValueOrDefault(mine.Picture);
         return mine;
     }
@@ -200,7 +216,7 @@ public sealed class BattleSetupWindow : Window
     }
 
     /// <summary>What the others need to know about you before a battle.</summary>
-    public static object Sheet() => new { n = MyCard()?.DisplayName(Plugin.Ot.LocalPlayer?.Name.TextValue ?? "") ?? "", p = new[] { 5, 5, 5, 5, 5, 5 }, r = Fight.Rules + 100 * (Plugin.Ot.LocalPlayer?.ClassJob.RowId ?? 0), w = Setup(MySheet(), "Victory pose").Action, v = Cfg.VictorySong, c = Vitals.Now(Vitals.Mine) };
+    public static object Sheet() => new { n = MyCard()?.DisplayName(Plugin.Ot.LocalPlayer?.Name.TextValue ?? "") ?? "", p = new[] { 5, 5, 5, 5, 5, 5 }, r = Fight.Rules + 100 * (Plugin.Ot.LocalPlayer?.ClassJob.RowId ?? 0), w = Setup(MySheet(), "Victory pose").Action, v = Cfg.VictorySong, c = Vitals.Now(Vitals.Mine), q = Points.Sent(Plugin.Ot.LocalPlayer?.ClassJob.RowId ?? 0) };
 
     private bool Begin()
     {
@@ -301,6 +317,8 @@ public sealed class BattleSetupWindow : Window
         var save = false;
         var w = ImGui.GetContentRegionAvail().X;
         ImGui.TextColored(Soft, "Against NPCs, monsters and striking dummies.");
+        ImGui.SameLine(0, 12 * S);
+        if (Options.SmallBtn("Help##setup")) Plugin.Tutorial.Open("fight");
 
         Head("Your side");
         ImGui.TextColored(White, Disguise.Of(MyCard()?.DisplayName(Plugin.Ot.LocalPlayer?.Name.TextValue ?? "") ?? Plugin.Ot.LocalPlayer?.Name.TextValue ?? "You"));
@@ -316,24 +334,32 @@ public sealed class BattleSetupWindow : Window
         if (note != "") { ImGui.SameLine(); ImGui.TextColored(Orange, note); }
 
         var sheet = MySheet();
-        var mineIs = new Characteristics { Kit = Kit.Battle, Class = BattleStats.Job, Plus = Vitals.Mine.Plus };
+        var mineIs = new Characteristics { Kit = Kit.Battle, Class = BattleStats.Job, Plus = Points.Plus(BattleStats.Job) };
         var (hp, mp) = BattleStats.Pools(mineIs);
         Head("Your stats");
-        ImGui.TextColored(Soft, "Set by your class, plus anything a moderator has changed. Battles only ever use these.\nDuring one, point at anyone to see theirs.");
+        ImGui.TextColored(Soft, "Your class sets these, and you can move points between them. Battles only ever use these.\nDuring one, point at anyone to see theirs.");
         ImGui.TextColored(White, "HP"); ImGui.SameLine(110 * S); ImGui.TextColored(Gold, $"{Vitals.Of(Vitals.Mine.Hp, hp)} / {hp}");
         ImGui.SameLine(220 * S); ImGui.TextColored(White, "MP"); ImGui.SameLine(330 * S); ImGui.TextColored(Gold, $"{Vitals.Of(Vitals.Mine.Mp, mp)} / {mp}");
         ImGui.TextColored(White, "Overdrive"); ImGui.SameLine(110 * S); ImGui.TextColored(Gold, $"{Vitals.Mine.Od / 10}%");
         if (Vitals.Mine.Ails.Count > 0) { ImGui.SameLine(220 * S); ImGui.TextColored(Orange, string.Join(", ", Vitals.Mine.Ails.Select(a => $"{a.Key} ({Math.Max(1, Math.Ceiling((a.Value - DateTime.UtcNow).TotalMinutes)):0} min)"))); }
         ImGui.TextColored(Soft, "These carry over from battle to battle. Heal with your abilities or items, or target an aetheryte beside you.");
-        var eight = BattleStats.Of(mineIs);
-        for (var i = 0; i < eight.Count; i++)
+        var eight = Points.Stats;
+        for (var i = 0; i < eight.Length; i++)
         {
-            if (i % 2 == 1) ImGui.SameLine(220 * S);
-            ImGui.TextColored(White, eight[i].Name);
+            var x = i % 2 * 290 * S;
+            if (i % 2 == 1) ImGui.SameLine(x);
+            ImGui.TextColored(White, Labels.StatPresets[i]);
             if (ImGui.IsItemHovered()) ImGui.SetTooltip(StatHelp[i]);
-            ImGui.SameLine((i % 2 == 1 ? 330 : 110) * S);
-            ImGui.TextColored(Gold, eight[i].Bonus.ToString());
+            ImGui.SameLine(x + 130 * S);
+            StatStep(i, -1);
+            ImGui.SameLine(x + 164 * S);
+            ImGui.TextColored(Points.At(i) != 0 ? Aqua : Gold, eight[i].ToString());
+            ImGui.SameLine(x + 194 * S);
+            StatStep(i, 1);
         }
+
+        ImGui.TextColored(Points.Spare > 0 ? Orange : Soft, PointsNote);
+        if (Points.Changed) { ImGui.SameLine(0, 12 * S); if (Options.SmallBtn("Back to the class's own")) Points.Reset(); }
 
         if (BattleItems.Have() is { Count: > 0 } items)
         {

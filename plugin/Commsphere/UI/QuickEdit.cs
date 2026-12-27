@@ -222,13 +222,6 @@ public sealed partial class MainWindow
 
     private static List<(string Name, string World)> Nearby() => Together().Skip(1).Where(m => Duel.Here(m.Name, m.World) != null).Select(m => (m.Name, m.World)).ToList();
 
-    /// <summary>A potion of your own making, used on somebody's battle HP or MP.</summary>
-    private void AddHeal(List<MenuItem> list, BagEntry e, string where)
-    {
-        if (!Plugin.Config.Combat.On || BattleItems.Have().FirstOrDefault(s => s.Entry == e) is not { } s || !Vitals.Outside(s.Move)) return;
-        list.Add(new MenuItem("Heal with it", () => OpenUse(s.Move, e, where)));
-    }
-
     private void QuickNumbers(Vector2 a, Vector2 b, Card card, string name, string world)
     {
         var n = card.Characteristics;
@@ -352,29 +345,24 @@ public sealed partial class MainWindow
         OpenQuick(a, b, label, null, null, picks);
     }
 
-    // ---------- abilities ----------
+    // ---------- the icon in lists ----------
 
-    public const int MaxAbilities = 4;
-
-    /// <summary>Add or change one ability of something you made. Every copy of it changes with it.</summary>
-    private void QuickAbility(Vector2 a, Vector2 b, BagEntry e, int i)
+    /// <summary>Picks the small icon beside something you made. Every copy of it changes with it.</summary>
+    private void QuickMark(Vector2 a, Vector2 b, BagEntry e)
     {
-        var now = i < e.Item.Data.Abilities.Count ? e.Item.Data.Abilities[i] : null;
-        void Change(Action<List<ItemAbility>> set)
+        void Pick(string m)
         {
             var copy = e.Item.Clone();
-            set(copy.Data.Abilities);
-            set(e.Item.Data.Abilities);
+            copy.Data.Mark = e.Item.Data.Mark = m;
             Ses.Act(api => api.SaveItem(copy), _ => Workshop.Load(true), "Saved.");
         }
-        OpenQuick(a, b, now == null ? "New ability" : now.Name,
-            [new("Ability", now?.Name ?? "", 40, "Piercing, Strength +5%, First Strike..."), new("What it does", now?.Text ?? "", 160)],
-            f =>
-            {
-                var (n, t) = (f[0].Value.Trim(), f[1].Value.Trim());
-                if (n == "") return;
-                Change(l => { var ab = new ItemAbility { Name = n, Text = t }; if (i < l.Count) l[i] = ab; else l.Add(ab); });
-            },
-            now == null ? null : [new("Remove", () => Change(l => { if (i < l.Count) l.RemoveAt(i); }))]);
+        var now = Marks.Picked(e.Item);
+        var picks = new List<QuickPick> { new("Automatic", () => Pick(""), On: now == Marks.Mark.None) };
+        foreach (var (name, marks) in Marks.Groups)
+        {
+            picks.Add(new(name, null));
+            picks.AddRange(marks.Select(m => new QuickPick(Marks.NameOf(m), () => Pick(m.ToString()), On: now == m, Mark: m)));
+        }
+        OpenQuick(a, b, "List icon", null, null, picks);
     }
 }
