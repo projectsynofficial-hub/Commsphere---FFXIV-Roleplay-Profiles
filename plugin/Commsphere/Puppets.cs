@@ -278,17 +278,30 @@ public static class Stand
     }
 
     private static DateTime next, nextLook;
+
+    /// <summary>A test's just ended: whoever was in it doesn't come straight back because the Quest Maker's open. They do once you change something or open it again.</summary>
+    public static void Hush() => (hush, hushed) = (true, "");
+    private static bool hush;
+    private static string hushed = "";
     private static (QuestStep? Step, string Mark, Vector3 From, List<(QuestFoe Who, Vector3 At, float Yaw)> Is) looked = (null, "", default, []);
 
     private static List<(QuestFoe Who, Vector3 At, float Yaw)> Wanted(Vector3 me)
     {
         var edit = Following.Test == null && !CombatStage.Busy ? UI.MainWindow.Editing : null;
         var s = edit ?? Following.Step;
+        if (Following.Test == null && !CombatStage.Busy && edit == null) hush = false;
         if (s == null) return [];
         var zone = Plugin.Cs.TerritoryType;
         // finding the floor under each of them isn't worth doing again until something's moved
         var all = edit != null ? s.People.Concat(s.Fight?.Foes ?? []).Concat(s.Spots.SelectMany(o => o.Foes)) : s.People;
         var mark = $"{zone}{edit != null}{s.Goal?.Kind}{s.Goal?.Territory}{s.Goal?.X}{s.Goal?.Z}" + string.Concat(all.Select(f => $"|{f.Base}{f.T}{f.X}{f.Y}{f.Z}{f.Yaw}{f.Size}")) + string.Concat(s.Spots.Select(o => $"/{o.X}{o.Z}"));
+        if (hush && edit != null)
+        {
+            var is_ = $"{s.GetHashCode()}{mark}";
+            if (hushed == "") hushed = is_;
+            if (hushed == is_) return [];
+            hush = false;
+        }
         if (looked.Step == s && looked.Mark == mark && (DateTime.UtcNow < nextLook || Vector3.Distance(me, looked.From) < 8)) return [.. looked.Is];
         nextLook = DateTime.UtcNow.AddSeconds(1.5);
         var list = Puppets.Spots(s.People.Where(f => f.T == zone), zone, default, 0, me.Y);

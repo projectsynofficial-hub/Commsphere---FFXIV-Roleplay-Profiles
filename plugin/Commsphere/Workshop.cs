@@ -561,8 +561,10 @@ public static class Workshop
     public static void Advance(QuestProgress p, int step)
     {
         if (p.Quest?.Data.Steps.ElementAtOrDefault(p.Step) is { } did && did.After.Trim() != "") Subtitles.Say("", Fill(did.After), p.Quest.Name);
+        var was = p.Step;
         GoToStep(p, step);
         if (p.Done || p.Quest?.Data.Steps.ElementAtOrDefault(p.Step) is not { } next) return;
+        if (step > was) Subtitles.Title(p.Quest.Data.Steps[was].Title.Trim() is { Length: > 0 } called ? Fill(called) : p.Quest.Name, $"Stage {was + 1} of {p.Quest.Data.Steps.Count} complete");
         Sfx.Request(Sfx.Kind.Confirm);
         Plugin.Chat.Print($"[Commsphere] {p.Quest.Name}: {Fill(next.Title)}");
         Arrive(p);
@@ -609,7 +611,10 @@ public static class Workshop
         if (step >= steps || step < 0)
             Finish(p);
         else
+        {
             p.Step = step;
+            p.Cleared.Remove(step);           // sent back to one: it's to be done again
+        }
         if (!p.Test) Plugin.Config.Save();
     }
 

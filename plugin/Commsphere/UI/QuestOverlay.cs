@@ -55,6 +55,7 @@ public static class QuestOverlay
             dl.AddRectFilled(a - new Vector2(2 * S), b + new Vector2(2 * S), ImGui.GetColorU32(new Vector4(0.01f, 0.05f, 0.14f, 0.85f)));
             dl.AddRectFilled(a, new Vector2(a.X + (b.X - a.X) * (float)Following.SearchDone, b.Y), ImGui.GetColorU32(Aqua));
         }
+        if (Cast.Resting && step.Goal?.Kind == "battle" && Subtitles.Now == null) Words(dl, Menu, "Walk on when you're ready for the next battle.", mid, vp.Pos.Y + vp.Size.Y * 0.72f, White);
         if (Cast.Why != "") Words(dl, Menu, Cast.Why, mid, vp.Pos.Y + vp.Size.Y * 0.72f, Orange);
     }
 

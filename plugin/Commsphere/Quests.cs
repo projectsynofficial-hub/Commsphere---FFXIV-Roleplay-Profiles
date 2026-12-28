@@ -336,6 +336,7 @@ public static class Following
     {
         if (Test == null) return;
         if (Test.Quest != null) Cues.Restart(Test.Quest);
+        Stand.Hush();
         Test = null;
         Cast.Clear();
         Reset();
@@ -351,7 +352,7 @@ public static class Following
     private static Vector3 last;
     public static double SearchDone { get; private set; }    // 0 to 1 while they're searching a spot
 
-    private static void Reset() { at = atStep = ""; Cast.Clear(); Cast.Fresh(); }
+    private static void Reset() { at = atStep = ""; Cast.Clear(); Cast.Fresh(); Cast.Rested(); }
 
     /// <summary>Whether random battles on the way are the maker's business: "none", "mine", or "" for the player's own setting.</summary>
     public static string Walk => Step is { } s && Cfg.Combat.On ? s.Walk : "";
@@ -439,7 +440,10 @@ public static class Following
     /// <summary>A battle of this quest's is over: won, lost, or neither.</summary>
     internal static void Fought(QuestProgress p, bool? won)
     {
-        if (Now != p) return;
+        if (Now is not { } n || n.ItemId != p.ItemId) return;
+        p = n;
+        // whatever's next lets you get your breath back first
+        if (RpMap.Where() is { } w) Cast.Rest(w);
         if (won == true) Workshop.Advance(p, p.Step + 1);
         else
         {
@@ -515,7 +519,13 @@ public static unsafe class Cast
     public static string Why { get; private set; } = "";
     /// <summary>You've lost it or left it, and it waits for you to say so before it starts again.</summary>
     public static bool Waiting => !armed && now == Stage.None;
-    public static void Again() => armed = true;
+    public static void Again() { armed = true; rest = null; }
+
+    private static RpMap.Place? rest;              // where the last battle was won, until you've moved on from it
+    public static void Rest(RpMap.Place at) => rest = at;
+    public static void Rested() { rest = null; Resting = false; }
+    /// <summary>The next battle's ready, and waits for you to walk on.</summary>
+    public static bool Resting { get; private set; }
 
     // ---------- the battle a step is for ----------
 
@@ -523,7 +533,16 @@ public static unsafe class Cast
     public static void Watch(QuestProgress p, StepGoal g, QuestFight f, RpMap.Place at, bool settled)
     {
         Why = "";
+        Resting = false;
         if (now is Stage.Coming or Stage.Fighting or Stage.Turning || !settled) return;
+        if (p.Cleared.Contains(p.Step)) { Clear(); Workshop.Advance(p, p.Step + 1); return; }      // won already: never twice
+        if (rest is { } r)
+        {
+            // two battles in a row, and you're still standing where the first one was
+            var same = r.Territory == at.Territory && (g.Territory == 0 || g.Territory == r.Territory && Vector2.Distance(new(g.X, g.Z), new(r.Pos.X, r.Pos.Z)) <= Math.Max(8, g.Radius));
+            if (same && Vector3.Distance(r.Pos, at.Pos) < 12) { Resting = true; return; }
+            rest = null;
+        }
         var anywhere = g.Territory == 0;
         if (!anywhere && (g.Territory != at.Territory || g.Ward != 0 && g.Ward != at.Ward)) { Clear(); armed = true; return; }
         var far = anywhere ? 0 : Vector2.Distance(new(g.X, g.Z), new(at.Pos.X, at.Pos.Z));
@@ -709,13 +728,14 @@ public static unsafe class Cast
         // an ally who was only waiting for this
         if (won == true && !second && fight != null && Them().Any(x => x.F is { Ours: true, Up: true } && fight.Foes[x.I].Betrays))
         {
-            foreach (var v in here) if (!v.Who.Betrays) v.Want = 0;
+            foreach (var v in here.ToArray()) if (v.As is { Up: false }) Send(v); else if (!v.Who.Betrays) v.Want = 0;
             now = Stage.Turning;
             turnAt = DateTime.UtcNow.AddSeconds(2.2);
             Speak("turns");
             return;
         }
-        foreach (var v in here) { v.Want = 0; v.As = null; }
+        // whoever was beaten is gone already; the rest fade
+        foreach (var v in here.ToArray()) { if (v.As is { Up: false }) { Send(v); continue; } v.Want = 0; v.As = null; }
         people.Clear(); said.Clear();
         (now, quest, fight, began, hurt, alone, wild) = (Stage.None, null, null, false, false, false, false);
         if (q == null) return;
