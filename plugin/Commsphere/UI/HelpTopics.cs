@@ -333,7 +333,7 @@ public static class HelpTopics
         [
             T("If you use Blitz HUD as well:"),
             Of("",
-                R("In Character", "HP, MP and level come from your profile, and other In Character players' from theirs. Real ones come back in duties and fights."),
+                R("Battle mode", "Type /sphere hud, or turn it on in Settings, Battles. While you're In Character, HP, MP and level come from your profile and the Limit gauge shows your Overdrive. In a real fight or a duty it switches to the game's, and back again afterwards."),
                 R("In a battle", "It steps aside and the chat moves between the commands and the party. Everything goes back afterwards."),
                 R("Is typing...", "Shows by the chat.")),
         ]),
@@ -344,6 +344,7 @@ public static class HelpTopics
                 R("/sphere on, /sphere off", "In or Out of Character."),
                 R("/sphere battle", "Battle setup, with your target on the other side."),
                 R("/sphere battle stop", "Ends a battle straight away."),
+                R("/sphere hud", "Battle mode on Blitz HUD, on or off."),
                 R("/sphere scene", "The Scene window."),
                 R("/sphere npc", "NPC speech."),
                 R("/sphere help", "This. Add a word to look it up: /sphere help poison."),

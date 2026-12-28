@@ -1668,6 +1668,9 @@ public sealed partial class MainWindow : Window
                 + "\nYou'll still see the battles going on around you. Your profile, its stats and your battle setup stay as they are."
                 + (c.Requests != 2 ? "\n\nIf it's only the requests, keep battles on and use \"Auto-deny player battles\" below instead." : ""),
                 "Turn off battles", () => { c.On = false; Plugin.Config.Save(); if (!CombatStage.Watching) CombatStage.Stop(); }, no: "Keep them on");
+        var hs = Cfg.HudBattle;
+        o.Toggle("Battle mode on Blitz HUD", ref hs, "While you're In Character, Blitz HUD shows your profile's HP, MP and level, and your Overdrive in place of the Limit Break. Other In Character players' HP, MP and level come from their profiles too. In a real fight or a duty it switches to the game's, and back again afterwards. You can also type /sphere hud.");
+        if (hs != Cfg.HudBattle) { Cfg.HudBattle = hs; save = true; }
         if (!c.On) return;
         if (Options.Plate("Battle settings", new Vector2(o.ValueX, o.Y), 170 * S)) Plugin.BattleSetup.Show();
         if (Options.Plate("Ability Synthesis", new Vector2(o.ValueX + 182 * S, o.Y), 190 * S)) OpenSynthesis();
@@ -1955,9 +1958,6 @@ public sealed partial class MainWindow : Window
                 o.Toggle("Links in chat", ref cl, "Item and profile tags people paste in chat ([Healing Drop|IT-...]) show as gold names you can click.");
                 o.Toggle("Looking for RP over heads", ref pl, "Shows \"Looking for RP\" in green above people who've switched it on.");
                 o.Toggle("Conditions over heads", ref pc, "Shows Injured, Drunk and so on after people's titles.");
-                bool hs = Cfg.HudStats;
-                o.Toggle("Profile stats in Blitz HUD", ref hs, "While you're In Character, Blitz HUD shows the HP, MP and level on your profile, and on those of other In Character players. Your real ones come back in fights and duties.");
-                if (hs != Cfg.HudStats) { Cfg.HudStats = hs; save = true; }
                 bool wg = Cfg.WeaponGlow;
                 o.Toggle("Weapon effects", ref wg, "Shows the effects you and other Commsphere players have given weapons made in the Workshop. They're off in duties.");
                 if (wg != Cfg.WeaponGlow) { Cfg.WeaponGlow = wg; save = true; }

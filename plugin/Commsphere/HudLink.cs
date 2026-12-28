@@ -16,10 +16,12 @@ namespace Commsphere;
 /// </summary>
 public static class HudStats
 {
-    // "name@world", lower case: HP, max HP, MP, max MP, level (-1 where the profile leaves it to the game), and when it was written
+    // "name@world", lower case: HP, max HP, MP, max MP, level (-1 where the profile leaves it to the game), when it was written,
+    // how long the HP and MP meters should be (thousandths of the longest), and your own overdrive in thousandths
     private const string Shared = "Blitz.Sheets";
     private static ConcurrentDictionary<string, int[]>? board;
     private static DateTime next;
+    private static bool was;
 
     public static void Init()
     {
@@ -37,10 +39,16 @@ public static class HudStats
 
     public static void Tick()
     {
-        if (board == null || DateTime.UtcNow < next) return;
+        if (board == null) return;
+        // a real fight, or a duty: the real numbers at once. They're back to these as soon as it's over
+        var real = Real();
+        if (real && !board.IsEmpty) board.Clear();
+        if (was && !real) next = default;
+        was = real;
+        if (real || DateTime.UtcNow < next) return;
         next = DateTime.UtcNow.AddMilliseconds(500);
         var fresh = new HashSet<string>();
-        if (Plugin.Config.HudStats && Plugin.Ot.LocalPlayer is { } me && Plugin.Session.Current is { Status.Ic: 1 } c && !Real())
+        if (Plugin.Config.HudBattle && Plugin.Ot.LocalPlayer is { } me && Plugin.Session.Current is { Status.Ic: 1 } c)
         {
             Put(me.Name.TextValue, me.HomeWorld.Value.Name.ExtractText(), me, Plugin.Session.CardById(c.ActiveCard), true);
             foreach (var m in UI.MainWindow.Together()) if (m.Name != me.Name.TextValue) Other(m.Name, m.World, m.Obj as IPlayerCharacter);
@@ -60,9 +68,12 @@ public static class HudStats
             if (Of(card.Characteristics, mine) is not { } n) return;
             var key = $"{name}@{world}".ToLowerInvariant();
             fresh.Add(key);
-            board[key] = [.. n, Environment.TickCount];
+            board[key] = [.. n, Environment.TickCount, Long(n[1], 300, 415), Long(n[3], 20, 68), mine && card.Characteristics.Kit != Kit.InGame ? Vitals.Mine.Od : -1];
         }
     }
+
+    /// <summary>How long a meter should be. Any class can get the longest HP one by building for it, and spellcasters the longest MP.</summary>
+    public static int Long(int max, int least, int most) => Math.Clamp((max - least) * 1000 / (most - least), 0, 1000);
 
     private static bool Real() => Plugin.Cond[ConditionFlag.InCombat] || Plugin.Cond[ConditionFlag.BoundByDuty] || Plugin.Cond[ConditionFlag.BoundByDuty56] || Plugin.Cond[ConditionFlag.BoundByDuty95];
 

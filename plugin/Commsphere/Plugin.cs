@@ -206,6 +206,13 @@ public sealed class Plugin : IDalamudPlugin
             CombatStage.Stop();
             return;
         }
+        if (a == "hud")
+        {
+            Config.HudBattle = !Config.HudBattle;
+            Config.Save();
+            Chat.Print("[Commsphere] Battle mode on Blitz HUD is " + (!Config.HudBattle ? "off." : c == null || c.Status.Ic != 1 ? "on. It shows once you're In Character." : "on."));
+            return;
+        }
         if (a == "scene")
         {
             SceneWin.IsOpen = !SceneWin.IsOpen;

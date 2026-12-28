@@ -51,7 +51,7 @@ public class Configuration : IPluginConfiguration
     // Chat, the TRP3 way
     public bool TypingLine { get; set; } = true;         // "Alex is typing...", both ways
     public bool WeaponGlow { get; set; } = true;         // the effects people have given weapons they've made
-    public bool HudStats { get; set; } = true;           // Blitz HUD shows In Character people's profile HP, MP and level
+    public bool HudBattle { get; set; }                  // battle mode on Blitz HUD: In Character people's profile HP, MP, level and overdrive
     public bool ModBattle { get; set; } = true;          // moderators: the battle test menu's button on the toolbar
     public bool ChatNames { get; set; } = true;          // profile names (in their colour) for Commsphere players
     public bool ChatColours { get; set; } = true;        // *emotes* and ((OOC)) coloured inside lines
