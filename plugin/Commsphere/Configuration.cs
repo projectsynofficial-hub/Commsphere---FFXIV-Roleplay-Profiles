@@ -100,6 +100,8 @@ public class Configuration : IPluginConfiguration
     public Dictionary<int, string> GearsetCards { get; set; } = new();   // gearset number -> card id
     // quest progress, per character: "<characterId>:<itemId>"
     public Dictionary<string, QuestProgress> Quests { get; set; } = new();
+    public bool QuestShare { get; set; } = true;          // leading a party, what you're on is what they're on
+    public bool QuestAlong { get; set; } = true;          // and in one, what your leader's on is what you're on
     public string FollowQuest { get; set; } = "";       // the one whose trail and battles are on, by the same key
     public List<QuestFoe> MyEnemies { get; set; } = new(); // kept to use again in any quest
     public Dictionary<string, List<string>> StoryNotes { get; set; } = new();   // what a maker's quests and items remember about a character

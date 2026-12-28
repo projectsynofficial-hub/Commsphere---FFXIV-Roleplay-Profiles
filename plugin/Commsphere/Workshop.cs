@@ -508,10 +508,10 @@ public static class Workshop
     public static string QuestKey(long cid, string itemId) => $"{cid}:{itemId}";
 
     public static QuestProgress? Progress(string itemId) =>
-        Following.Test is { } t && t.ItemId == itemId ? t : Plugin.Config.Quests.TryGetValue(QuestKey(CharacterId, itemId), out var p) ? p : null;
+        Following.Test is { } t && t.ItemId == itemId ? t : Crew.Mine is { } m && m.ItemId == itemId ? m : Plugin.Config.Quests.TryGetValue(QuestKey(CharacterId, itemId), out var p) ? p : null;
 
     public static IEnumerable<QuestProgress> MyQuests() =>
-        (Following.Test is { } t ? new[] { t } : []).Concat(Saved());
+        (Following.Test is { } t ? new[] { t } : []).Concat(Crew.Mine is { } m && !Plugin.Config.Quests.ContainsValue(m) ? [m] : []).Concat(Saved());
 
     private static IEnumerable<QuestProgress> Saved() =>
         Plugin.Config.Quests.Values.Where(q => q.CharacterId == CharacterId && q.Quest != null).OrderBy(q => q.Done).ThenByDescending(q => q.Started);
@@ -549,6 +549,8 @@ public static class Workshop
     /// <summary>From the top, with what it remembered wiped.</summary>
     public static void StartOver(QuestProgress p)
     {
+        if (Crew.Shares(p) && !Crew.Lead) return;
+        if (Crew.Shares(p)) Crew.Step(p.Step, 0);
         if (p.Quest != null) Cues.Restart(p.Quest);
         p.Step = 0;
         p.Done = false;
@@ -560,6 +562,11 @@ public static class Workshop
     /// <summary>Move a quest on and let the new step begin: its rules, then its talk.</summary>
     public static void Advance(QuestProgress p, int step)
     {
+        if (Crew.Shares(p) && !Crew.Taken())
+        {
+            if (!Crew.May(p, step)) return;
+            Crew.Step(p.Step, step < 0 ? p.Quest?.Data.Steps.Count ?? 0 : step);
+        }
         if (p.Quest?.Data.Steps.ElementAtOrDefault(p.Step) is { } did && did.After.Trim() != "") Subtitles.Say("", Fill(did.After), p.Quest.Name);
         var was = p.Step;
         GoToStep(p, step);
@@ -637,6 +644,7 @@ public static class Workshop
     public static void Abandon(QuestProgress p)
     {
         if (p.Test) { Following.StopTest(); return; }
+        if (Crew.Shares(p)) Crew.Leave();
         if (Plugin.Config.FollowQuest == QuestKey(p.CharacterId, p.ItemId)) Following.Follow(null);
         Plugin.Config.Quests.Remove(QuestKey(p.CharacterId, p.ItemId));
         Plugin.Config.Save();
@@ -665,6 +673,7 @@ public static class Workshop
         var here = RpMap.Where();
         foreach (var p in MyQuests().Where(q => !q.Done).ToList())
         {
+            if (Crew.Shares(p) && !Crew.Lead) continue;
             var step = p.Quest!.Data.Steps.ElementAtOrDefault(p.Step);
             var g = step?.Goal;
             if (g == null || g.Kind is "" or "battle" or "search" || g is { Kind: "talk", Territory: > 0 }) continue;      // those two are Following's

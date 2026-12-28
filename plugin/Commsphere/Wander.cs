@@ -142,7 +142,7 @@ public static unsafe class Wander
         if (now || !forced && step is 0 or > 3 || Duel.Now != Duel.Stage.None || Busy.Any(b => Plugin.Cond[b]) || Vitals.Mine.Hp <= 3 || BattleStats.Job == 0 || me.ClassJob.RowId != BattleStats.Job || Safe()) return;
         if (own)
         {
-            if (Cast.Any || (walked += step) < due) return;
+            if (Cast.Any || !Crew.Starts || (walked += step) < due) return;
             due = -1;
             Cast.Ambush(Following.WalkFoes(), true);
             return;

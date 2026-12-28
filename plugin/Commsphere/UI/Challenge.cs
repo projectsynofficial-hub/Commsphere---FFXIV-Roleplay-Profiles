@@ -45,7 +45,7 @@ public sealed class ChallengeWindow : Window
         var now = Duel.Now;
         if (now == was) return;
         // a random battle takes your party with it, with nothing to answer
-        if (Duel.State?.Wild == true) { was = now; IsOpen = false; return; }
+        if (Duel.State?.Wild == true || Duel.Quests(Duel.State)) { was = now; IsOpen = false; return; }
         if (now == Duel.Stage.Asking && Duel.State?.Party == true) IsOpen = true;
         if (now == Duel.Stage.Joining) IsOpen = true;
         if (now == Duel.Stage.None && was == Duel.Stage.Asking && Duel.Note == "") IsOpen = false;

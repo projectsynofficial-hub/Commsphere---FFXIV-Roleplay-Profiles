@@ -13,7 +13,7 @@ public sealed class Puppet(ushort slot, nint address, ulong id, QuestFoe who)
     public readonly ushort Slot = slot;
     public readonly nint Address = address;
     public readonly ulong Id = id;
-    public readonly QuestFoe Who = who;
+    public QuestFoe Who = who;
     public readonly (uint Base, bool Person) Looks = (who.Base, who.Person);
     public float Seen, Want = 1;
     public bool Drawn, Asked;
@@ -21,6 +21,8 @@ public sealed class Puppet(ushort slot, nint address, ulong id, QuestFoe who)
     public Fighter? As;
     public Vector3 At;
     public float Yaw;
+    public nint Bones;
+    public int Head = -1;
     public float Natural = 1;            // how big the game draws them; the maker's size is on top
 }
 
@@ -46,7 +48,7 @@ public static unsafe class Puppets
             var c = com->GetObjectByIndex((ushort)slot);
             if (c == null) return null;
             var o = (GameObj*)c;
-            if (f.Person) Dress(c, person, (Character*)me.Address);
+            if (f.Person) { c->CharacterSetup.SetupBNpc(Body, 0); Dress(c, person); }
             else { c->CharacterSetup.SetupBNpc(f.Base, f.NameId); c->NameId = f.NameId; }      // the name's what says which moves it has
             o->BaseId = f.Base;
             o->ObjectKind = ObjectKind.BattleNpc;
@@ -63,10 +65,16 @@ public static unsafe class Puppets
         catch (Exception e) { broken = true; Plugin.Log.Warning(e, "Commsphere quest: nobody can be brought in"); return null; }
     }
 
-    /// <summary>A person starts as a copy of you, which is a whole working body, and then everything you can see of it is theirs.</summary>
-    private static void Dress(Character* c, ENpcBase p, Character* me)
+    private static uint body;
+    /// <summary>Some person the game has as a fighter, dressed. Anybody will do: it's only a whole working body to start from.</summary>
+    private static uint Body => body != 0 ? body : body = Plugin.Dm.GetExcelSheet<BNpcBase>().FirstOrDefault(b => b.RowId > 0 && b.ModelChara.RowId == 0 && b.BNpcCustomize.RowId > 0 && b.NpcEquip.RowId > 0).RowId;
+
+    /// <summary>
+    /// Everything you can see of a person. They don't start as a copy of you: Penumbra and Glamourer remember who a copy was made
+    /// from, and would go on to dress it as you.
+    /// </summary>
+    private static void Dress(Character* c, ENpcBase p)
     {
-        c->CharacterSetup.CopyFromCharacter(me, CharacterSetupContainer.CopyFlags.None);
         c->NameId = 0;
         if (p.Scale > 0) ((GameObj*)c)->Scale = p.Scale;
         c->ModelContainer.ModelCharaId = (int)p.ModelChara.RowId;
@@ -79,7 +87,7 @@ public static unsafe class Puppets
         for (var i = 0; i < face.Length; i++) to[i] = face[i];
 
         // what they wear is either their own or one of the game's sets
-        var set = p.NpcEquip.RowId > 0 && p.NpcEquip.ValueNullable is { } e ? e : default(NpcEquip?);
+        var set = p.NpcEquip.RowId > 0 && p.ModelBody == 0 && p.ModelLegs == 0 && p.NpcEquip.ValueNullable is { } e ? e : default(NpcEquip?);
         void Wear(int slot, uint own, uint dye, uint dye2, uint? shared, uint sdye, uint sdye2)
         {
             var use = own is 0 or uint.MaxValue && shared is { } s ? (s, sdye, sdye2) : (own == uint.MaxValue ? 0 : own, dye, dye2);
@@ -128,7 +136,13 @@ public static unsafe class Puppets
         var c = (Character*)v.Address;
         if (!v.Drawn)
         {
-            if (o->IsReadyToDraw()) { o->EnableDraw(); v.Drawn = true; }
+            if (o->IsReadyToDraw())
+            {
+                // whatever the game went on loading for the body they started from, this has the last word
+                if (v.Who.Person && Plugin.Dm.GetExcelSheet<ENpcBase>().TryGetRow(v.Looks.Base, out var p)) Dress(c, p);
+                o->EnableDraw();
+                v.Drawn = true;
+            }
             else if (!v.Asked && (DateTime.UtcNow - v.Came).TotalSeconds > 0.7) { v.Asked = true; o->SetReadyToDraw(); }
             else if ((DateTime.UtcNow - v.Came).TotalSeconds > 8) { Plugin.Log.Warning($"Commsphere quest: {v.Who.Name} ({v.Who.Base}) never loaded"); return false; }
             c->Alpha = 0;
@@ -150,7 +164,37 @@ var big = v.Natural * v.Who.Size;
         o->SetRotation(yaw);
     }
 
-    public static float Tall(Puppet v) => There(v) ? Math.Clamp(((GameObj*)v.Address)->Height, 0.8f, 12) : 2;
+    /// <summary>
+    /// How high the top of them is, off their own skeleton as it's posed right now. The game's own figure for somebody brought in
+    /// like this isn't to be trusted. A creature with no head bone goes by its highest one.
+    /// </summary>
+    public static float Top(Puppet v)
+    {
+        if (!There(v)) return 2;
+        var o = (GameObj*)v.Address;
+        var usual = Math.Max(o->Height, v.Who.Person ? 1.7f : 1) * Math.Max(0.3f, v.Natural * v.Who.Size);
+        if (!v.Drawn || o->DrawObject == null || o->DrawObject->Object.GetObjectType() != FFXIVClientStructs.FFXIV.Client.Graphics.Scene.ObjectType.CharacterBase) return usual;
+        var sk = ((FFXIVClientStructs.FFXIV.Client.Graphics.Scene.CharacterBase*)o->DrawObject)->Skeleton;
+        if (sk == null || sk->PartialSkeletonCount == 0 || sk->PartialSkeletons == null) return usual;
+        var pose = sk->PartialSkeletons[0].GetHavokPose(0);
+        if (pose == null || pose->Skeleton == null || pose->ModelPose.Data == null || pose->Skeleton->Bones.Data == null) return usual;
+        var n = Math.Min(pose->ModelPose.Length, pose->Skeleton->Bones.Length);
+        if (n is <= 0 or > 2000) return usual;
+        if (v.Bones != (nint)pose->Skeleton)
+        {
+            (v.Bones, v.Head) = ((nint)pose->Skeleton, -1);
+            for (var i = 0; i < n && v.Head < 0; i++)
+            {
+                var b = (byte*)((ulong)pose->Skeleton->Bones.Data[i].Name.StringAndFlag & ~1UL);
+                if (b != null && b[0] == 'j' && b[1] == '_' && b[2] == 'k' && b[3] == 'a' && b[4] == 'o' && b[5] == 0) v.Head = i;
+            }
+        }
+        var tall = sk->Transform.Scale.Y;
+        float top = 0;
+        if (v.Head >= 0 && v.Head < n) top = (pose->ModelPose.Data[v.Head].Translation.Y + 0.24f) * tall;       // the bone's at the jaw
+        else for (var i = 0; i < n; i++) top = Math.Max(top, pose->ModelPose.Data[i].Translation.Y * tall);
+        return float.IsFinite(top) && top is > 0.1f and < 60 ? top : usual;
+    }
 
     // ---------- the ground ----------
 
@@ -173,10 +217,10 @@ var big = v.Natural * v.Who.Size;
         var i = 0;
         foreach (var f in foes)
         {
-            if (f.T == zone) { list.Add((f, Floor(new(f.X, f.Y, f.Z), near), f.Yaw)); continue; }
+            if (f.T == zone) { list.Add((f, Floor(new(f.X, f.Y, f.Z), near) + new Vector3(0, f.Lift, 0), f.Yaw)); continue; }
             var side = (i + 1) / 2 * (i % 2 == 0 ? 1 : -1);
             i++;
-            list.Add((f, Floor(middle + right * side * 2.6f * Math.Max(1, f.Size) + back * Math.Abs(side) * 1.2f, near), yaw));
+            list.Add((f, Floor(middle + right * side * 2.6f * Math.Max(1, f.Size) + back * Math.Abs(side) * 1.2f, near) + new Vector3(0, f.Lift, 0), yaw));
         }
         return list;
     }
@@ -194,24 +238,35 @@ public static class Stand
 
     /// <summary>The one being put down in the world, following the mouse.</summary>
     public static QuestFoe? Hand { get; private set; }
-    private static (uint T, float X, float Y, float Z, float Yaw) was;
+    private static (uint T, float X, float Y, float Z, float Yaw, float Lift) was;
     private static System.Action? then;
-    private static bool down, moved, turned;
+    private static bool down, moved, turned, facing;          // facing: they look at you until you turn them yourself
     private static Vector2 from;
 
     public static void PutDown(QuestFoe f, System.Action done)
     {
-        (Hand, then, was) = (f, done, (f.T, f.X, f.Y, f.Z, f.Yaw));
-        (down, moved) = (true, true);         // the click that got here doesn't count
+        (Hand, then, was) = (f, done, (f.T, f.X, f.Y, f.Z, f.Yaw, f.Lift));
+        facing = f.T == 0;
+        (down, moved, Set) = (true, true, false);         // the click that got here doesn't count
         Plugin.Main.IsOpen = false;
     }
 
-    private static void Done(bool keep)
+    /// <summary>They've been put down, and it's only which way they face and how high they are that's left.</summary>
+    public static bool Set { get; private set; }
+    public static void Turn(float by) { if (Hand is { } f) { facing = false; f.Yaw = Round(f.Yaw + by); } }
+    public static void Raise(float by) { if (Hand is { } f) f.Lift = Math.Clamp(f.Lift + by, -10, 50); }
+    public static void FaceMe() { if (Hand is { } f && Plugin.Ot.LocalPlayer is { } me) f.Yaw = Round(MathF.Atan2(me.Position.X - f.X, me.Position.Z - f.Z)); }
+    public static void Ground() { if (Hand is { } f) f.Lift = 0; }
+    /// <summary>Picked up again, to go somewhere else.</summary>
+    public static void Again() => (Set, down, moved) = (false, true, true);
+
+    public static void Done(bool keep)
     {
         if (Hand is not { } f) return;
-        if (!keep) (f.T, f.X, f.Y, f.Z, f.Yaw) = was;
-        Hand = null;
+        if (!keep) (f.T, f.X, f.Y, f.Z, f.Yaw, f.Lift) = was;
+        (Hand, Set) = (null, false);
         Sfx.Request(keep ? Sfx.Kind.Confirm : Sfx.Kind.Back);
+        if (keep) f.Lift = MathF.Round(f.Lift, 2);
         if (keep) then?.Invoke();
         then = null;
         Plugin.Main.IsOpen = true;
@@ -219,12 +274,15 @@ public static class Stand
 
     [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
 
+    private static float Round(float a) => MathF.Round(MathF.IEEERemainder(a, MathF.Tau), 3);
+
     /// <summary>The mouse stays the game's, so you can still look around: only a click that doesn't drag puts them down.</summary>
     private static void Carry(Vector3 me)
     {
         var f = Hand!;
         var m = Dalamud.Bindings.ImGui.ImGui.GetMousePos();
         if (Plugin.Main.IsOpen) { Done(false); return; }          // opened again some other way
+        if (Set) return;                                           // they're down: the buttons beside them do the rest
         var (left, right) = ((GetAsyncKeyState(1) & 0x8000) != 0, (GetAsyncKeyState(2) & 0x8000) != 0);
         if (left || right)
         {
@@ -235,10 +293,13 @@ public static class Stand
         if (down)
         {
             down = false;
-            if (!moved) { Done(!turned && f.T == Plugin.Cs.TerritoryType); return; }
+            if (!moved) { if (turned || f.T != Plugin.Cs.TerritoryType) Done(false); else { Set = true; Sfx.Request(Sfx.Kind.Confirm); } return; }
         }
         if (Plugin.Gui.ScreenToWorld(m, out var at, 200))
-            (f.T, f.X, f.Y, f.Z, f.Yaw) = (Plugin.Cs.TerritoryType, MathF.Round(at.X, 2), MathF.Round(at.Y, 2), MathF.Round(at.Z, 2), MathF.Round(MathF.Atan2(me.X - at.X, me.Z - at.Z), 2));
+        {
+            (f.T, f.X, f.Y, f.Z) = (Plugin.Cs.TerritoryType, MathF.Round(at.X, 2), MathF.Round(at.Y, 2), MathF.Round(at.Z, 2));
+            if (facing) f.Yaw = Round(MathF.Atan2(me.X - at.X, me.Z - at.Z));
+        }
     }
 
     public static void Clear()
@@ -294,7 +355,7 @@ public static class Stand
         var zone = Plugin.Cs.TerritoryType;
         // finding the floor under each of them isn't worth doing again until something's moved
         var all = edit != null ? s.People.Concat(s.Fight?.Foes ?? []).Concat(s.Spots.SelectMany(o => o.Foes)) : s.People;
-        var mark = $"{zone}{edit != null}{s.Goal?.Kind}{s.Goal?.Territory}{s.Goal?.X}{s.Goal?.Z}" + string.Concat(all.Select(f => $"|{f.Base}{f.T}{f.X}{f.Y}{f.Z}{f.Yaw}{f.Size}")) + string.Concat(s.Spots.Select(o => $"/{o.X}{o.Z}"));
+        var mark = $"{zone}{edit != null}{s.Goal?.Kind}{s.Goal?.Territory}{s.Goal?.X}{s.Goal?.Z}" + string.Concat(all.Select(f => $"|{f.Base}{f.T}{f.X}{f.Y}{f.Z}{f.Yaw}{f.Size}{f.Lift}")) + string.Concat(s.Spots.Select(o => $"/{o.X}{o.Z}"));
         if (hush && edit != null)
         {
             var is_ = $"{s.GetHashCode()}{mark}";

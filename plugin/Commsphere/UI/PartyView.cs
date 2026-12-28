@@ -463,7 +463,7 @@ public sealed partial class MainWindow
             new("Items", () => { itemsFor = null; giveTo = null; itemsTab = waiting > 0 ? 1 : 0; Page = Page.Items; Workshop.Load(); }, Badge: waiting),
             new("Workshop", () => { itemsFor = null; giveTo = null; Page = Page.Workshop; if (!Workshop.MineLoaded) Workshop.LoadCreations(); }),
             new("Quests", () => OpenQuests(2)),
-            new("Journal", () => { Page = Page.Journal; if (Story.NewMemories > 0) journalTab = 1; }, Badge: Story.NewMemories),
+            new("Journal", () => { Page = Page.Journal; journalTab = Crew.Unanswered > 0 ? 0 : Story.NewMemories > 0 ? 1 : journalTab; }, Badge: Story.NewMemories + Crew.Unanswered),
             new("Profiles", () => { show = Show.About; Page = Story.BondsWaiting > 0 ? Page.Bonds : Page.Cards; }, Badge: Story.BondsWaiting),
             new("Directory", () => { if (Story.GroupsWaiting > 0) OpenNews("groups"); else { show = Show.About; Page = Page.Directory; } }, Badge: Story.GroupsWaiting),
             new("Config", () => Page = Page.Settings),

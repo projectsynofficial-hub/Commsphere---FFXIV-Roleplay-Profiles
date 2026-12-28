@@ -1677,6 +1677,13 @@ public sealed partial class MainWindow : Window
         var hs = Cfg.HudBattle;
         o.Toggle("Battle mode on Blitz HUD", ref hs, "While you're In Character, Blitz HUD shows your profile's HP, MP and level, and your Overdrive in place of the Limit Break. Other In Character players' HP, MP and level come from their profiles too. In a real fight or a duty it switches to the game's, and back again afterwards. You can also type /sphere hud.");
         if (hs != Cfg.HudBattle) { Cfg.HudBattle = hs; save = true; }
+        o.Heading("Quests Together");
+        var along2 = Cfg.QuestAlong;
+        o.Toggle("Join your leader's quest", ref along2, "In a party or an alliance, whatever quest the leader's following is yours too, for as long as you're with them. You can leave it in your Journal.");
+        if (along2 != Cfg.QuestAlong) { Cfg.QuestAlong = along2; Cfg.Save(); }
+        var lend = Cfg.QuestShare;
+        o.Toggle("Take your party on your quest", ref lend, "When you're the leader, the quest you follow is everyone's.");
+        if (lend != Cfg.QuestShare) { Cfg.QuestShare = lend; Cfg.Save(); }
         if (!c.On) return;
         if (Options.Plate("Battle settings", new Vector2(o.ValueX, o.Y), 170 * S)) Plugin.BattleSetup.Show();
         if (Options.Plate("Ability Synthesis", new Vector2(o.ValueX + 182 * S, o.Y), 190 * S)) OpenSynthesis();

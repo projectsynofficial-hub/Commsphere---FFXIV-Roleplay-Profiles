@@ -3,6 +3,7 @@
  * The server keeps the order of moves and who's in; each plugin works out the rest from the same list.
  */
 import { Env, HOUR, HttpError, auth, body, isOn, json, limit, nameKey, now, ownCharacter, randomToken, throttle } from "./core";
+import { foe } from "./extended";
 
 type Obj = Record<string, unknown>;
 const int = (v: unknown, lo: number, hi: number) => Math.max(lo, Math.min(hi, Math.floor(Number(v) || 0)));
@@ -59,6 +60,8 @@ function cleanMove(v: unknown): string {
 const cleanNpcs = (v: unknown) => (Array.isArray(v) ? v : []).slice(0, 11).map((x: Obj) => ({
   id: /^[0-9A-Fa-f]{1,16}$/.test(String(x.id)) ? String(x.id) : "0", name: String(x.name ?? "").replace(/[\u0000-\u001f]/g, " ").trim().slice(0, 40), side: x.side === 0 ? 0 : 1, boss: x.boss === true, kind: int(x.kind, 0, 99),
   points: Array.isArray(x.points) && x.points.length === 6 ? x.points.map((p: unknown) => int(p, 1, 30)) : [5, 5, 5, 5, 5, 5],
+  // one a quest brought: nobody else can see it until they've been told what it looks like and where it's standing
+  ...(x.look && typeof x.look === "object" ? { look: foe(x.look), scene: /^IT-[A-Za-z0-9]{6,20}(:-?\d{1,3}){6}$/.test(String(x.scene)) ? String(x.scene) : "" } : {}),
 }));
 
 /** Where it is: world, zone, ward and plot. */

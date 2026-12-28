@@ -432,7 +432,7 @@ public sealed class DialogueWindow : Window
             case -2: IsOpen = false; break;
             case -3:
                 IsOpen = false;
-                if (quest != null && !quest.Done) Workshop.Finish(quest);
+                if (quest != null && !quest.Done) Workshop.Advance(quest, quest.Quest?.Data.Steps.Count ?? 0);
                 break;
             default:
                 IsOpen = false;

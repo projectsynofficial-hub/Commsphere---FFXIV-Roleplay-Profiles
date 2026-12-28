@@ -59,6 +59,7 @@ public static class Beat
                     Scenes.Arrived(r);
                     Grants.Take(c.Id, r.Grants);
                     Duel.Waiting(r.BattleAsk);
+                    Crew.Waiting(r.QuestInvites);
                     Workshop.GiftsWaiting(c.Id, r.Gifts, r.LastGift);
                     RpMap.Shared(r.Shown ? c.Id : 0, w);
                 });

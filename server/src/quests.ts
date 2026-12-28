@@ -56,6 +56,8 @@ export async function mayPlay(env: Env, account: string | null, id: string, code
   if (!q) return true;             // from before quests could be private: its long code is what lets you in
   if (account && q.account_id === account) return true;
   if (account && await env.DB.prepare("SELECT 1 AS x FROM inventory v JOIN characters c ON c.id = v.character_id WHERE c.account_id = ? AND v.item_id = ? LIMIT 1").bind(account, id).first()) return true;
+  // somebody in the group they're with has it, and brought them along
+  if (account && await env.DB.prepare("SELECT 1 AS x FROM crew_people p JOIN crews k ON k.id = p.crew_id JOIN characters c ON c.id = p.character_id WHERE c.account_id = ? AND p.state = 'in' AND k.item_id = ? LIMIT 1").bind(account, id).first()) return true;
   if (q.retired === 1) return false;
   if (q.who === "all") return true;
   if (q.who === "code") return !!code && code.toUpperCase() === String(q.code);

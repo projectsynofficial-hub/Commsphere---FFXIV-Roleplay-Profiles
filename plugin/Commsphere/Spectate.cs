@@ -13,6 +13,8 @@ public class DuelNpc
     public bool Boss { get; set; }
     public int Kind { get; set; }
     public int[] Points { get; set; } = [];
+    public QuestFoe? Look { get; set; }           // one a quest brought: it's on nobody's screen until they bring it themselves
+    public string Scene { get; set; } = "";       // which battle of which quest: item, step, spot, the one who turned on you, gets away at, alone, with the leader
 
     /// <summary>Them in the battle, the same for everyone.</summary>
     public Fighter Fighter(int players, int foes, bool wild = false)

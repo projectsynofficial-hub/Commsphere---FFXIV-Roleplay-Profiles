@@ -197,7 +197,7 @@ public static class Duel
     }
 
     /// <summary>Everyone in your party, as the server needs to know them.</summary>
-    private static List<object> Mates(float within = 1000) => UI.MainWindow.Together().Skip(1).Select(m => (object)new { name = m.Name, world = m.World, near = Here(m.Name, m.World) is { } p && Plugin.Ot.LocalPlayer is { } me && System.Numerics.Vector3.Distance(p.Position, me.Position) < within }).ToList();
+    private static List<object> Mates(float within = 1000, HashSet<(string, string)>? only = null) => UI.MainWindow.Together().Skip(1).Where(m => only == null || only.Contains((m.Name, m.World))).Select(m => (object)new { name = m.Name, world = m.World, near = Here(m.Name, m.World) is { } p && Plugin.Ot.LocalPlayer is { } me && System.Numerics.Vector3.Distance(p.Position, me.Position) < within }).ToList();
 
     public static void LookParty(Action<List<DuelMate>> then, Action<string> failed)
     {
@@ -206,16 +206,18 @@ public static class Duel
     }
 
     /// <summary>You and your party against NPCs: everyone who could come is asked.</summary>
-    public static void AskParty(List<Fighter> npcs, bool wild = false)
+    /// <param name="only">Just these of them: whoever's on the quest it belongs to.</param>
+    /// <param name="look">What each looks like, when the others have to bring them in themselves.</param>
+    public static void AskParty(List<Fighter> npcs, bool wild = false, HashSet<(string, string)>? only = null, Func<Fighter, (QuestFoe Look, string Scene)>? look = null)
     {
         if (Now != Stage.None) return;
         Note = "";
-        var sent = npcs.Select(f => new { id = f.ObjectId.ToString("X"), name = f.Name, side = f.Ours ? 0 : 1, boss = f.Boss, kind = f.Kind, points = f.Points }).ToList();
+        var sent = npcs.Select(f => new { id = f.ObjectId.ToString("X"), name = f.Name, side = f.Ours ? 0 : 1, boss = f.Boss, kind = f.Kind, points = f.Points, look = look?.Invoke(f).Look, scene = look?.Invoke(f).Scene }).ToList();
         // looking at them is how the others' plugins know to check for a battle
-        if (npcs.FirstOrDefault(f => !f.Ours) is { } first && Plugin.Ot.FirstOrDefault(o => o.GameObjectId == first.ObjectId) is { } it) Plugin.Tm.Target = it;
-        (alone, aloneWild) = (npcs, wild);
+        if (look == null && npcs.FirstOrDefault(f => !f.Ours) is { } first && Plugin.Ot.FirstOrDefault(o => o.GameObjectId == first.ObjectId) is { } it) Plugin.Tm.Target = it;
+        (alone, aloneWild, aloneQuest) = (npcs, wild, look != null);
         since = DateTime.UtcNow;
-        Go(() => Plugin.Api.BattleTogether(Me, Mates(), sent, UI.BattleSetupWindow.Sheet(), wild), s =>
+        Go(() => Plugin.Api.BattleTogether(Me, Mates(only == null ? 1000 : 60, only), sent, UI.BattleSetupWindow.Sheet(), wild), s =>
         {
             Plugin.Log.Information($"Commsphere battle: asked {s.People.Count(p => !p.You)} of your party of {UI.MainWindow.Together().Count}{(wild ? ", for a random battle" : "")}");
             Take(s, Stage.Asking);
@@ -223,13 +225,13 @@ public static class Duel
         {
             // nobody who could come: it's still a battle, just yours
             Plugin.Log.Information($"Commsphere battle: none of your party were asked: {e}");
-            if (!wild) Plugin.Chat.Print("[Commsphere] " + e);
+            if (!wild && look == null) Plugin.Chat.Print("[Commsphere] " + e);
             Alone();
         });
     }
 
     private static List<Fighter>? alone;                   // who it's against, if it comes down to just you
-    private static bool aloneWild;
+    private static bool aloneWild, aloneQuest;
     private static DateTime since;
 
     private static void Alone()
@@ -240,7 +242,8 @@ public static class Duel
         CombatStage.Wild = aloneWild;
         var many = foes.Count(f => !f.Ours);
         foreach (var f in foes.Where(f => !f.Ours)) f.HpTimes = Fight.FoeHp(1, many, f.Boss) * (aloneWild ? Wander.Lighter(many) : 1);
-        if (!CombatStage.Start([UI.BattleSetupWindow.Mine(), .. foes])) CombatStage.Wild = false;
+        if (aloneQuest) Cast.Alone();
+        if (!CombatStage.Start([UI.BattleSetupWindow.Mine(), .. foes], private_: aloneQuest)) { CombatStage.Wild = false; if (aloneQuest) Cast.Clear(); }
     }
 
     // ---------- coming in later ----------
@@ -496,7 +499,7 @@ public static class Duel
         if (todo != null && !busy && unsent.Count == 0) { var go = todo; todo = null; go(); return; }
         // a random battle doesn't wait long for anyone: it starts with whoever's in by then, even if that's only you. The server
         // decides who that is, so nobody who's just said yes is left in it without you
-        if (Now == Stage.Asking && alone != null && aloneWild && !busy && (t - since).TotalSeconds > 9) { since = t; StartNow(); return; }
+        if (Now == Stage.Asking && alone != null && (aloneWild || aloneQuest) && !busy && (t - since).TotalSeconds > 9) { since = t; StartNow(); return; }
         if (Now == Stage.None)
         {
             // somebody in your party has just turned to something: worth a closer look for a few seconds
@@ -520,6 +523,8 @@ public static class Duel
                 var led = s.Party && Wander.Leader() is { } l && s.People.Any(p => p.Lead && p.Name == l.Name && p.World == l.World);
                 var why = CombatStage.CantStart();
                 Plugin.Log.Information($"Commsphere battle: asked into {(s.Wild ? "a random battle" : s.Party ? "a party battle" : "a battle")}{(led ? " by your leader" : "")}{(why != "" ? ", but: " + why : "")}");
+                // the quest you're on together
+                if (s.Npcs.FirstOrDefault()?.Scene is { Length: > 0 } sc && Crew.On && sc.StartsWith(Crew.Now!.Item + ":")) { Answer(why == "", false); return; }
                 if (s.Wild || led && Cfg.JoinRandom) { Answer(Cfg.JoinRandom && why == "", false); return; }
                 Sfx.Request(Sfx.Kind.Open);
             });
@@ -568,6 +573,7 @@ public static class Duel
     /// </summary>
     private static unsafe double Following()
     {
+        if (Crew.On && !Plugin.Cond[ConditionFlag.Mounted] && !Plugin.Cond[ConditionFlag.BetweenAreas] && Crew.Mates().Any(m => m.Obj != null)) return 1.8;
         if (Plugin.Cond[ConditionFlag.Mounted] || Plugin.Cond[ConditionFlag.BetweenAreas] || Wander.Leader() is not { Obj: { } o } l || o.Address == 0) return 0;
         if (((FFXIVClientStructs.FFXIV.Client.Game.Character.Character*)o.Address)->IsMounted()) return 0;
         if (Plugin.Cache.Get(l.Name, l.World) is not { Found: true }) return 0;
@@ -659,21 +665,28 @@ public static class Duel
         }
         foreach (var n in s.Npcs)
         {
-            var f = n.Fighter(players, s.Npcs.Count(x => x.Side != 0), s.Wild);
+            order.Add(n.Fighter(players, s.Npcs.Count(x => x.Side != 0), s.Wild));
+        }
+        // a quest's own have to be brought in before there's anything to look at
+        if (Quests(s)) Cast.Enter(s.Npcs, order.Skip(order.Count - s.Npcs.Count).ToList(), s.Wild);
+        foreach (var f in order.Skip(order.Count - s.Npcs.Count))
+        {
             f.Moves.AddRange(FoeMoves.For(f));
             f.Picture = UI.BattleSetupWindow.PictureOf(f.ObjectId);
-            order.Add(f);
         }
         // an older server would lose track of who else was hit
         if (!s.Wide) foreach (var f in order) f.Moves = f.Moves.Select(m => m with { Area = false }).ToList();
         if (!late) applied = 0;
         moves.Clear();
-        if (s.Party && players == 1 && !late && !s.Wild) Plugin.Chat.Print("[Commsphere] Nobody's joining, so it's just you.");
+        if (s.Party && players == 1 && !late && !s.Wild && !Quests(s)) Plugin.Chat.Print("[Commsphere] Nobody's joining, so it's just you.");
         Now = Stage.Fighting;
-        if (!CombatStage.Start([.. order], true, late ? Replay : null)) { if (late) Plugin.Chat.Print("[Commsphere] That battle's over."); Leave(); return; }
+        if (!CombatStage.Start([.. order], true, late ? Replay : null)) { if (Quests(s)) Cast.Clear(); if (late) Plugin.Chat.Print("[Commsphere] That battle's over."); Leave(); return; }
         CombatStage.Wild = s.Wild;
         past.Clear();
     }
+
+    /// <summary>One of a quest's battles, with enemies only the people in it can see.</summary>
+    public static bool Quests(DuelState? s) => s is { Npcs.Count: > 0 } && s.Npcs.All(n => n.Look != null);
 
     private static readonly Dictionary<Fighter, long> ids = [];
 

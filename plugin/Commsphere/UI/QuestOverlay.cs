@@ -69,13 +69,72 @@ public static class QuestOverlay
         foreach (var v in Stand.Here.Concat(Cast.Here))
         {
             var far = Vector3.Distance(v.At, me);
-            if (v.Seen < 0.5f || far > 45 || !Plugin.Gui.WorldToScreen(v.At + new Vector3(0, Puppets.Tall(v) * Math.Max(1, v.Who.Size) + 0.35f, 0), out var p)) continue;
-            Words(dl, Menu, v.Who.Name, p.X, p.Y - 22 * S, (v.Who == Stand.Hand ? Gold : v.Who.Person ? LightAqua : new Vector4(1f, 0.75f, 0.7f, 1)) with { W = Math.Clamp((45 - far) / 12, 0, 1) });
+            if (v.Seen < 0.5f || far > 45 || !Plugin.Gui.WorldToScreen(v.At + new Vector3(0, Puppets.Top(v) + 0.22f, 0), out var p)) continue;
+            Words(dl, Menu, v.Who.Name, p.X, p.Y - 26 * S, (v.Who == Stand.Hand ? Gold : v.Who.Person ? LightAqua : new Vector4(1f, 0.75f, 0.7f, 1)) with { W = Math.Clamp((45 - far) / 12, 0, 1) });
         }
         if (Stand.Hand is not { } h) return;
         var vp = ImGui.GetMainViewport();
+        if (Stand.Set) { Beside(h, vp.Pos, vp.Size); return; }
         Words(dl, Blitz.Title, $"Click where {h.Name} stands", vp.Pos.X + vp.Size.X / 2, vp.Pos.Y + vp.Size.Y * 0.12f, White);
-        Words(dl, Menu, "Right-click to leave it", vp.Pos.X + vp.Size.X / 2, vp.Pos.Y + vp.Size.Y * 0.12f + 42 * S, Soft);
+        Words(dl, Menu, "Right-click to cancel", vp.Pos.X + vp.Size.X / 2, vp.Pos.Y + vp.Size.Y * 0.12f + 42 * S, Soft);
+    }
+
+    /// <summary>Buttons beside whoever's just been put down. Turning and raising go on for as long as they're held.</summary>
+    private static void Beside(QuestFoe h, Vector2 vp, Vector2 size)
+    {
+        var box = new Vector2(286, 208) * S;
+        var at = vp + new Vector2((size.X - box.X) / 2, size.Y * 0.6f);
+        if (Stand.Here.FirstOrDefault(v => v.Who == h) is { } v && Plugin.Gui.WorldToScreen(v.At + new Vector3(0, 1.1f - h.Lift, 0), out var p)) at = p + new Vector2(90 * S, -box.Y / 2);
+        at = Vector2.Clamp(at, vp + new Vector2(10 * S), vp + size - box - new Vector2(10 * S));
+        ImGui.SetNextWindowPos(at);
+        ImGui.SetNextWindowSize(box);
+        ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, Vector2.Zero);
+        if (ImGui.Begin("##queststand", ImGuiWindowFlags.NoDecoration | ImGuiWindowFlags.NoBackground | ImGuiWindowFlags.NoSavedSettings | ImGuiWindowFlags.NoMove | ImGuiWindowFlags.NoNav | ImGuiWindowFlags.NoFocusOnAppearing))
+        {
+            DL.AddRectFilledMultiColor(at, at + box, U(0.03f, 0.12f, 0.32f, 0.94f), U(0.03f, 0.12f, 0.32f, 0.94f), U(0.01f, 0.04f, 0.14f, 0.96f), U(0.01f, 0.04f, 0.14f, 0.96f));
+            DL.AddRect(at, at + box, U(0.6f, 0.92f, 1f, 0.95f), 0, ImDrawFlags.None, 1.6f * S);
+            using (Use(Menu)) Text(at + new Vector2(14, 9) * S, Fit(h.Name, box.X - 28 * S), Gold);
+            var dt = Math.Min(0.1f, ImGui.GetIO().DeltaTime);
+            Row("Facing", $"{(int)MathF.Round((h.Yaw * 180 / MathF.PI % 360 + 360) % 360)}\u00B0", 40, true, k => Stand.Turn(k * dt * 1.8f), "Face me", Stand.FaceMe);
+            Row("Height", $"{h.Lift:+0.0;-0.0;0}", 98, false, k => Stand.Raise(k * dt * 1.2f), "Ground", Stand.Ground);
+            if (Press("smove", "Move", new Vector2(14, 164), 78)) Stand.Again();
+            if (Press("scancel", "Cancel", new Vector2(100, 164), 78)) Stand.Done(false);
+            if (Press("sdone", "Done", new Vector2(186, 164), 86, true)) Stand.Done(true);
+        }
+        ImGui.End();
+        ImGui.PopStyleVar();
+
+        void Row(string name, string now, float y, bool across, Action<float> go, string reset, Action zero)
+        {
+            using (Use(Small)) { Text(at + new Vector2(14, y) * S, name, Teal); TextRight(at + new Vector2(178, y) * S, now, White); }
+            for (var i = 0; i < 2; i++)
+            {
+                var a = at + new Vector2(14 + i * 86, y + 19) * S;
+                var s1 = new Vector2(78, 30) * S;
+                ImGui.SetCursorScreenPos(a);
+                ImGui.InvisibleButton($"##{name}{i}", s1);
+                var (hov, held) = (ImGui.IsItemHovered(), ImGui.IsItemActive());
+                VioletBox(a, a + s1);
+                if (hov || held) DL.AddRect(a, a + s1, U(Gold), 0, ImDrawFlags.None, 1.5f * S);
+                var c = a + s1 / 2;
+                var w = i == 0 ? -1 : 1;                 // left and lower first, then right and higher
+                var col = U(held ? White : Gold);
+                if (across) DL.AddTriangleFilled(c + new Vector2(7 * w, 0) * S, c + new Vector2(-5 * w, -8) * S, c + new Vector2(-5 * w, 8) * S, col);
+                else DL.AddTriangleFilled(c + new Vector2(0, -7 * w) * S, c + new Vector2(-8, 5 * w) * S, c + new Vector2(8, 5 * w) * S, col);
+                if (held) go(w);
+            }
+            if (Press(name + "z", reset, new Vector2(186, y + 19), 86)) zero();
+        }
+
+        bool Press(string id, string label, Vector2 o, float w, bool main = false)
+        {
+            var (a, s1) = (at + o * S, new Vector2(w, 30) * S);
+            var (click, hov) = Hit("##" + id, a, s1);
+            VioletBox(a, a + s1);
+            if (hov || main) DL.AddRect(a, a + s1, U(Gold), 0, ImDrawFlags.None, (hov ? 1.8f : 1.1f) * S);
+            using (Use(Small)) Text(a + (s1 - Measure(label)) / 2, label, hov ? White : Gold);
+            return click;
+        }
     }
 
     private static void Words(ImDrawListPtr dl, Dalamud.Interface.ManagedFontAtlas.IFontHandle? f, string s, float mid, float y, Vector4 col)

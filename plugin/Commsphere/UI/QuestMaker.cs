@@ -1017,7 +1017,18 @@ public sealed partial class MainWindow
         using (Use(Small)) Text(new Vector2(x + 2 * S, y), Fit(f.T == 0 ? "Not put anywhere yet" : RpMap.ZoneName(f.T), r - x), f.T == 0 ? Soft : White); y += 24 * S;
         if (Pill(id + "m", f.T == 0 ? "Put on the map" : "Move", new Vector2(x, y), out var e1, view.Hand == f)) view.Hold(view.Hand == f ? null : f);
         if (Pill(id + "w", "In the world", new Vector2(e1 + 8 * S, y), out e1)) Stand.PutDown(f, () => PutOn(f));
-        if (f.T != 0 && Pill(id + "t", "Turn", new Vector2(e1 + 8 * S, y), out e1)) f.Yaw = MathF.Round((f.Yaw + MathF.PI / 4) % MathF.Tau, 2);
+        y += 40 * S;
+        if (f.T == 0) return y;
+        var half = (r - x - 12 * S) / 2;
+        Label(new Vector2(x, y), "Facing"); Label(new Vector2(x + half + 12 * S, y), "Height"); y += 20 * S;
+        ImGui.SetCursorScreenPos(new Vector2(x, y));
+        ImGui.SetNextItemWidth(half);
+        var deg = (int)MathF.Round((f.Yaw * 180 / MathF.PI % 360 + 360) % 360);
+        if (ImGui.SliderInt($"##{id}yaw", ref deg, 0, 359, "%d\u00B0")) f.Yaw = MathF.Round(deg * MathF.PI / 180, 3);
+        ImGui.SetCursorScreenPos(new Vector2(x + half + 12 * S, y));
+        ImGui.SetNextItemWidth(half);
+        var lift = f.Lift;
+        if (ImGui.DragFloat($"##{id}lift", ref lift, 0.02f, -10, 50, "%+.2f")) f.Lift = MathF.Round(Math.Clamp(lift, -10, 50), 2);
         return y + 40 * S;
     }
 

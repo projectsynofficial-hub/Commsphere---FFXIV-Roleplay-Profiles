@@ -153,6 +153,7 @@ public static unsafe partial class CombatStage
         Fight.LandAll(b);
         Fight.Next(b.Move);
         Fight.Entered.Clear();
+        if (!Watching && !Fight.Over) Cast.Between(Fight, true);
         return !Fight.Over;
     }
 
@@ -1812,7 +1813,7 @@ public static unsafe partial class CombatStage
         {
             if (Fight == null) return;
             Acting = null;
-            if (!Online && !Watching && !Fight.Over) Cast.Between(Fight);
+            if (!Watching && !Fight.Over) Cast.Between(Fight);
             if (Fight.Over) Finish(); else NextTurn();
         }
         if (wait == 0) Go(); else On(Clock + wait, Go);

@@ -20,6 +20,30 @@ public sealed partial class MainWindow
             journalSel = quests.FirstOrDefault(q => !q.Done)?.ItemId ?? quests.FirstOrDefault()?.ItemId;
 
         var y = top;
+        Crew.LoadInvites();
+        foreach (var inv in Crew.Invites.ToList())
+        {
+            var (ia, ib) = (new Vector2(lx, y), new Vector2(lx + lw, y + 104 * S));
+            DL.AddRectFilled(ia, ib, U(0.05f, 0.16f, 0.42f, 0.8f));
+            DL.AddRect(ia, ib, U(Gold with { W = inv.Coming ? 0.35f : 0.9f }), 0, ImDrawFlags.None, 1.3f * S);
+            using (Use(Menu)) Text(ia + new Vector2(12, 8) * S, Fit(inv.Name, lw - 24 * S), Gold);
+            using (Use(Small))
+            {
+                Text(ia + new Vector2(12, 32) * S, Fit(Disguise.Of(inv.Coming ? $"You told {inv.From} you're coming" : inv.PartyLead ? $"{inv.From} wants you to bring a party" : $"{inv.From} invited you"), lw - 24 * S), White);
+                Text(ia + new Vector2(12, 50) * S, $"{(inv.Step == 0 ? "Just starting" : $"Stage {inv.Step + 1} of {inv.Steps}")}, {(inv.People == 1 ? "1 person" : $"{inv.People} people")}{(inv.Adult ? ", 18+" : "")}", Soft);
+            }
+            if (Pill("ij" + inv.Id, "Join now", ia + new Vector2(12, 71) * S, out var ie)) Crew.Answer(inv, "join");
+            if (!inv.Coming && Pill("iy" + inv.Id, "I'm coming", new Vector2(ie + 8 * S, ia.Y + 71 * S), out ie)) Crew.Answer(inv, "yes");
+            if (Pill("in" + inv.Id, inv.Coming ? "Can't make it" : "Not this time", new Vector2(ie + 8 * S, ia.Y + 71 * S), out _)) Crew.Answer(inv, "no");
+            y += 114 * S;
+        }
+        // your party's on something you'd want to be asked about first
+        if (Crew.Offer is { } offer)
+        {
+            using (Use(Small)) y = TextWrapped(new Vector2(lx, y), $"Your party's on {offer.Name}. It's marked 18+.", White, lx + lw) + 6 * S;
+            if (Pill("crewoffer", "Join them", new Vector2(lx, y), out _)) Crew.Accept();
+            y += 38 * S;
+        }
         if (quests.Count == 0)
         {
             using (Use(Small))
@@ -54,7 +78,7 @@ public sealed partial class MainWindow
                 var steps = it.Data.Steps;
                 var sub = q.Done ? "Complete" : steps.Count > q.Step ? Fit(Workshop.Fill(steps[q.Step].Title), b.X - nx - 6 * S) : "";
                 Text(new Vector2(nx, a.Y + 22 * S), sub, q.Done ? Green : Soft);
-                if (!q.Done && Following.Is(q)) TextRight(new Vector2(b.X - 8 * S, a.Y + 4 * S), q.Test ? "Testing" : "Following", Gold);
+                if (!q.Done && Following.Is(q)) TextRight(new Vector2(b.X - 8 * S, a.Y + 4 * S), q.Test ? "Testing" : Crew.Shares(q) ? "Together" : "Following", Gold);
             }
             if (clicked && !sel) { journalSel = q.ItemId; Sfx.Request(Sfx.Kind.Move); }
             var qq = q;
@@ -62,7 +86,7 @@ public sealed partial class MainWindow
             [
                 new MenuItem(Following.Is(qq) ? "Stop following" : "Follow", () => Following.Follow(Following.Is(qq) ? null : qq)),
                 new MenuItem("Talk", () => Plugin.Talk.Play(qq, qq.Quest!, qq.Step)),
-                new MenuItem(qq.Done ? "Play again" : "Start over", () => Workshop.StartOver(qq)),
+                .. Crew.Shares(qq) && !Crew.Lead ? Array.Empty<MenuItem>() : [new MenuItem(qq.Done ? "Play again" : "Start over", () => Workshop.StartOver(qq))],
                 new MenuItem("Abandon", () => Confirm.Ask($"Abandon {qq.Quest!.Name}?", "Your progress is forgotten. You can start it again from the scroll if you still have it.", "Abandon", () => Workshop.Abandon(qq)), Danger: true, Gap: true),
             ]);
             y += rh;
@@ -76,19 +100,112 @@ public sealed partial class MainWindow
         var cur = p.Quest.Data.Steps.ElementAtOrDefault(p.Step);
         var hints = new List<(string, string, Action)>();
         if (!p.Done && cur?.Dialogue.Count > 0) hints.Add(("T", "Talk", () => Plugin.Talk.Play(p, p.Quest, p.Step)));
-        if (!p.Done) hints.Add(("F", Following.Is(p) ? "Stop following" : "Follow", () => { if (p.Test) Following.StopTest(); else Following.Follow(Following.Is(p) ? null : p); }));
+        var (together, led) = (Crew.Shares(p), Crew.Shares(p) && !Crew.Lead);
+        if (together) hints.Add(("L", "Leave the group", () => Confirm.Ask("Leave the group?", led ? "They go on without you. You can pick it up from here by yourself." : "They go on without you, and somebody else leads it.", "Leave", () => { Crew.Leave(); if (Workshop.Progress(p.ItemId) is { Done: false } own) Following.Follow(own); })));
+        else if (!p.Done && !p.Test && p.ItemId.StartsWith("IT-")) hints.Add(("P", "Play together", () => { Following.StopTest(); Following.Follow(p); Crew.Open(p, true); }));
+        if (!p.Done && !together) hints.Add(("F", Following.Is(p) ? "Stop following" : "Follow", () => { if (p.Test) Following.StopTest(); else Following.Follow(Following.Is(p) ? null : p); }));
         if (!p.Done && Following.Is(p) && cur?.Goal?.Kind == "battle" && Cast.Waiting) hints.Add(("G", "Fight again", Cast.Again));
         // a battle has to be won, unless its maker says it can be left out or there are no battles here at all
-        if (!p.Done && cur?.Goal?.Kind == "battle" && (cur.Optional || p.Test || !Cfg.Combat.On || BattleStats.WhyNot != "")) hints.Add(("K", "Skip the battle", () => Workshop.Advance(p, p.Step + 1)));
+        if (led) { }                // moving the story on is the leader's
+        else if (!p.Done && cur?.Goal?.Kind == "battle" && (cur.Optional || p.Test || !Cfg.Combat.On || BattleStats.WhyNot != "")) hints.Add(("K", "Skip the battle", () => Workshop.Advance(p, p.Step + 1)));
         else if (!p.Done && cur?.Goal?.Kind != "battle") hints.Add(("D", p.Step + 1 >= p.Quest.Data.Steps.Count ? "Finish" : "Step done", () =>
         {
             Workshop.Advance(p, p.Step + 1);
         }));
-        if (!p.Done && p.Step > 0) hints.Add(("B", "Step back", () => { p.Cleared.Remove(p.Step - 1); p.Step--; Cfg.Save(); }));
+        if (!p.Done && p.Step > 0 && !led) hints.Add(("B", "Step back", () => { p.Cleared.Remove(p.Step - 1); p.Step--; Cfg.Save(); if (Crew.Shares(p)) Crew.Step(p.Step + 1, p.Step); }));
         if (p.Done) hints.Add(("R", "Play again", () => Workshop.StartOver(p)));
         if (p.Done && p.Due) hints.Add(("C", "Claim reward", () => Cues.Fire(p.Quest, p, "finished")));
-        hints.Add(("A", "Abandon", () => Confirm.Ask($"Abandon {p.Quest.Name}?", "Your progress is forgotten.", "Abandon", () => Workshop.Abandon(p))));
+        if (!together) hints.Add(("A", "Abandon", () => Confirm.Ask($"Abandon {p.Quest.Name}?", "Your progress is forgotten.", "Abandon", () => Workshop.Abandon(p))));
         Hints(pMin, max, hints.ToArray());
+    }
+
+    /// <summary>Who's on it with you, who's leading, and anybody who's asked to come along.</summary>
+    private void Together(float w)
+    {
+        if (Crew.Now is not { } n) return;
+        var at = ImGui.GetCursorScreenPos();
+        var y = at.Y;
+        using (Use(Small))
+        {
+            Text(new Vector2(at.X, y + 4 * S), "With you", Aqua);
+            if (Pill("crewcode", n.Code, new Vector2(at.X + 84 * S, y), out var e)) { ImGui.SetClipboardText(n.Code); Ses.Note("Copied. Anyone you give it to can join you from Play quests."); }
+            Text(new Vector2(e + 10 * S, y + 4 * S), "Copy the group's code", Soft);
+        }
+        y += 34 * S;
+        foreach (var p in n.People.Where(p => p.Asks))
+        {
+            using (Use(Small)) Text(new Vector2(at.X + 14 * S, y + 4 * S), Fit($"{p.Display} wants to join", w - 180 * S), Gold);
+            if (Pill($"crewy{p.Id}", "Let them in", new Vector2(at.X + w - 160 * S, y), out var e)) Crew.Admit(p.Id, true);
+            if (Pill($"crewn{p.Id}", "No", new Vector2(e + 8 * S, y), out _)) Crew.Admit(p.Id, false);
+            y += 34 * S;
+        }
+        var all = n.People.Where(p => !p.Asks).Concat(n.Guests).ToList();
+        var leads = all.Where(p => p.PartyLead).ToList();
+        // party by party once it's been organised, and otherwise just everyone
+        foreach (var l in leads) y = Party(all, l, Disguise.Of(l.Display) + "'s party", [l, .. all.Where(p => p.Team == l.Id)], at.X, y, w);
+        var rest = all.Where(p => !p.PartyLead && leads.All(l => l.Id != p.Team)).OrderByDescending(p => p.Lead).ToList();
+        if (rest.Count > 0) y = Party(all, null, leads.Count > 0 ? "Not in a party yet" : "", rest, at.X, y, w);
+        if (Crew.Lead)
+        {
+            y += 4 * S;
+            using (Use(Small)) Text(new Vector2(at.X, y + 5 * S), "Invite", Aqua);
+            Options.PushFieldStyle();
+            crewName = Field("crewname", crewName, 60, new Vector2(at.X + 58 * S, y), Math.Min(210 * S, w - 330 * S), "Name@World");
+            Options.PopFieldStyle();
+            var ix = at.X + 66 * S + Math.Min(210 * S, w - 330 * S);
+            var who = crewName.Split('@', 2, StringSplitOptions.TrimEntries);
+            void Ask(bool lead) { if (who.Length == 2 && who[0] != "" && who[1] != "") { Crew.Invite(who[0], who[1], lead); crewName = ""; } else Ses.Note("Type it like Name@World.", true); }
+            if (Pill("crewinv", "Invite", new Vector2(ix, y), out ix)) Ask(false);
+            if (Pill("crewinvl", "As party lead", new Vector2(ix + 6 * S, y), out ix)) Ask(true);
+            if (Pill("crewbonds", "Bonds", new Vector2(ix + 6 * S, y), out _)) ImGui.OpenPopup("##crewbonds");
+            if (ImGui.BeginPopup("##crewbonds"))
+            {
+                Story.EnsureBonds();
+                var bonds = (Story.Bonds ?? []).Where(k => k.Status == "accepted" && all.All(p => p.Name != k.Name || p.World != k.World)).ToList();
+                if (bonds.Count == 0) UText(Soft, "Nobody left to ask.");
+                foreach (var k in bonds) if (ImGui.Selectable($"{Disguise.Of(k.Name)}##{k.Id}")) crewName = $"{k.Name}@{k.World}";
+                ImGui.EndPopup();
+            }
+            y += 36 * S;
+        }
+        ImGui.SetCursorScreenPos(at);
+        ImGui.Dummy(new Vector2(w, y - at.Y + 10 * S));
+    }
+
+    private string crewName = "";
+
+    /// <summary>One party of a group: who's here, who's coming, and who hasn't said. Whoever leads the quest can move people about.</summary>
+    private float Party(List<CrewPerson> all, CrewPerson? lead, string title, List<CrewPerson> who, float x, float y, float w)
+    {
+        if (title != "")
+        {
+            using (Use(Small)) { Text(new Vector2(x + 6 * S, y), Fit(title, w - 80 * S), Teal); if (lead != null) TextRight(new Vector2(x + w - 6 * S, y), $"{who.Count(p => p.Says == "")} here of {who.Count}", Soft); }
+            y += 21 * S;
+        }
+        var cols = who.Count > 8 ? 3 : 2;
+        var cw = (w - 14 * S) / cols;
+        for (var i = 0; i < who.Count; i++)
+        {
+            var p = who[i];
+            var a = new Vector2(x + 14 * S + i % cols * cw, y + i / cols * 24 * S);
+            var size = new Vector2(cw - 8 * S, 22 * S);
+            if (p.Lead) Marks.Draw(Marks.Mark.Feather, a + new Vector2(7, 10) * S, 8 * S, corner: false);
+            else if (p.PartyLead) Marks.Draw(Marks.Mark.Helm, a + new Vector2(7, 10) * S, 8 * S, corner: false);
+            else Diamond(a + new Vector2(7, 10) * S, 4, p.Says switch { "yes" => Gold, "invite" => Orange, "no" => Dim, _ => p.Here ? Green : Dim });
+            using (Use(Small)) Text(a + new Vector2(22, 1) * S, Fit(Disguise.Of(p.Display) + p.Says switch { "yes" => ", coming", "invite" => ", asked", "no" => ", can't", _ => "" }, size.X - 24 * S), p.Says != "" || !p.Here ? Soft : p.Lead ? Gold : White);
+            if (!Crew.Lead) continue;
+            RightClickMenu(a, a + size, p.Display, () =>
+            {
+                var m = new List<MenuItem> { new(p.PartyLead ? "Not a party lead" : "Make party lead", () => Crew.Mark(p.Id, !p.PartyLead)) };
+                if (!p.PartyLead) foreach (var l in all.Where(l => l.PartyLead && l.Id != p.Team)) m.Add(new($"Put in {l.Display}'s party", () => Crew.Put(p.Id, l.Id)));
+                if (p.Team != 0) m.Add(new("Take out of that party", () => Crew.Put(p.Id, 0)));
+                if (p.Says == "" && !p.You) m.Add(new("Let them lead the quest", () => Crew.HandOver(p.Id), Gap: true));
+                if (p.Says == "no") m.Add(new("Ask again", () => Crew.Invite(p.Name, p.World, p.PartyLead), Gap: true));
+                if (!p.You) m.Add(new(p.Says == "" ? "Remove" : "Take back the invite", () => Crew.Remove(p.Id), Danger: true, Gap: p.Says is "yes" or "invite"));
+                return m;
+            });
+        }
+        return y + ((who.Count + cols - 1) / cols) * 24 * S + 6 * S;
     }
 
     private void QuestDetail(Vector2 pMin, Vector2 pMax, QuestProgress p)
@@ -111,6 +228,7 @@ public sealed partial class MainWindow
             {
                 ImGui.SetWindowFontScale(Blitz.Fs * Cfg.ReadingScale / 1.25f);
                 ImGui.PushTextWrapPos(w);
+                if (Crew.Shares(p)) Together(w);
                 if (d.Campaign != "") UText(Aqua, d.Chapter > 0 ? $"{d.Campaign}, Chapter {d.Chapter}" : d.Campaign);
                 if (d.Summary != "") UText(Soft, Workshop.Fill(d.Summary));
                 if (it.Maker != "") ImGui.TextColored(Dim, $"From {it.Maker} @ {it.MakerWorld}");

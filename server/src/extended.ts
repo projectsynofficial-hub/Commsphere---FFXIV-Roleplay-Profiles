@@ -51,12 +51,12 @@ const num = (v: unknown) => { const n = Number(v); return Number.isFinite(n) ? M
 const fine = (v: unknown) => { const n = Number(v); return Number.isFinite(n) ? Math.round(Math.max(-5000, Math.min(5000, n)) * 100) / 100 : 0; };
 
 /** Somebody to fight: what it looks like (a creature by its number, or a person who's already standing there) and how tough it is. */
-const foe = (v: unknown) => {
+export const foe = (v: unknown) => {
   const f = obj(v), size = Number(f.size);
   return {
     name: txt(f.name, 60), base: int(f.base, 0, 4294967295, 0), nameId: int(f.nameId, 0, 4294967295, 0), person: flag(f.person), level: int(f.level, 0, 3, 1),
     size: Number.isFinite(size) ? Math.round(Math.max(0.3, Math.min(4, size)) * 100) / 100 : 1, ally: flag(f.ally), betrays: flag(f.ally) && flag(f.betrays),
-    t: int(f.t, 0, 100000), x: fine(f.x), y: fine(f.y), z: fine(f.z), yaw: fine(f.yaw),
+    t: int(f.t, 0, 100000), x: fine(f.x), y: fine(f.y), z: fine(f.z), yaw: fine(f.yaw), lift: Math.max(-10, Math.min(50, fine(f.lift))),
   };
 };
 const foes = (v: unknown, max: number) => arr(v, max).map(foe).filter((f) => f.base > 0);

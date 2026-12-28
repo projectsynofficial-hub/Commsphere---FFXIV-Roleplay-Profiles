@@ -239,6 +239,10 @@ const LATE_COLUMNS = [
   "ALTER TABLE battles ADD COLUMN wild INTEGER NOT NULL DEFAULT 0",
   "ALTER TABLE battle_people ADD COLUMN via INTEGER NOT NULL DEFAULT 0",
   "ALTER TABLE battle_people ADD COLUMN late INTEGER NOT NULL DEFAULT 0",
+  // quest groups: when this stage began, who leads a party, and whose party the rest are in
+  "ALTER TABLE crews ADD COLUMN begun INTEGER NOT NULL DEFAULT 0",
+  "ALTER TABLE crew_people ADD COLUMN pl INTEGER NOT NULL DEFAULT 0",
+  "ALTER TABLE crew_people ADD COLUMN team INTEGER NOT NULL DEFAULT 0",
   // so the directory and Tonight stay quick with a lot of people in them
   "CREATE INDEX IF NOT EXISTS characters_lfrp ON characters(seen) WHERE lfrp = 1",
   "CREATE INDEX IF NOT EXISTS characters_seen ON characters(listed, seen)",
@@ -246,6 +250,11 @@ const LATE_COLUMNS = [
 ];
 // Tables from 1.1.0, also in schema.sql: made here too, so updating a server is just "deploy".
 const LATE_TABLES = [
+  "CREATE TABLE IF NOT EXISTS crews ( id TEXT PRIMARY KEY, item_id TEXT NOT NULL, lead INTEGER NOT NULL, code TEXT NOT NULL, step INTEGER NOT NULL DEFAULT 0, turn INTEGER NOT NULL DEFAULT 1, spots TEXT NOT NULL DEFAULT '[]', talk INTEGER NOT NULL DEFAULT 0, done INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL, updated INTEGER NOT NULL, begun INTEGER NOT NULL DEFAULT 0 )",
+  "CREATE INDEX IF NOT EXISTS crews_code ON crews(code)",
+  "CREATE INDEX IF NOT EXISTS crews_lead ON crews(lead)",
+  "CREATE TABLE IF NOT EXISTS crew_people ( crew_id TEXT NOT NULL, character_id INTEGER NOT NULL, state TEXT NOT NULL, near TEXT NOT NULL DEFAULT '[]', joined INTEGER NOT NULL, seen INTEGER NOT NULL, pl INTEGER NOT NULL DEFAULT 0, team INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (crew_id, character_id) )",
+  "CREATE INDEX IF NOT EXISTS crew_people_char ON crew_people(character_id, state)",
   "CREATE TABLE IF NOT EXISTS grants ( id INTEGER PRIMARY KEY AUTOINCREMENT, to_char INTEGER NOT NULL, by_account TEXT NOT NULL, data TEXT NOT NULL, created INTEGER NOT NULL )",
   "CREATE INDEX IF NOT EXISTS grants_to ON grants(to_char, id)",
   "CREATE TABLE IF NOT EXISTS boons ( character_id INTEGER PRIMARY KEY, plus TEXT NOT NULL, by_account TEXT NOT NULL, updated INTEGER NOT NULL )",

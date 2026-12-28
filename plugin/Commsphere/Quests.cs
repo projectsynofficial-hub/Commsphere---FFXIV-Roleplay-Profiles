@@ -35,6 +35,7 @@ public class QuestFoe
     public float Y { get; set; }                 // 0 = whatever the ground is there
     public float Z { get; set; }
     public float Yaw { get; set; }
+    public float Lift { get; set; }              // how far off the ground, or into it
 
     public static readonly string[] Levels = ["Easy", "Fair", "Hard", "Boss"];
     public QuestFoe Clone() => (QuestFoe)MemberwiseClone();
@@ -309,12 +310,15 @@ public static class Following
     /// <summary>One being tried out from the Quest Maker. It's nowhere but here, and hands nothing out.</summary>
     public static QuestProgress? Test;
 
-    public static QuestProgress? Now => Test ?? (Cfg.FollowQuest != "" && Cfg.Quests.TryGetValue(Cfg.FollowQuest, out var p) && p is { Done: false, Quest: not null } && p.CharacterId == Workshop.CharacterId ? p : null);
+    public static QuestProgress? Now => Test ?? (Crew.On ? Crew.Mine is { Done: false } m ? m : null : Followed);
+    /// <summary>The one you picked yourself, whatever your party's doing.</summary>
+    public static QuestProgress? Followed => (Cfg.FollowQuest != "" && Cfg.Quests.TryGetValue(Cfg.FollowQuest, out var p) && p is { Done: false, Quest: not null } && p.CharacterId == Workshop.CharacterId ? p : null);
     public static bool Is(QuestProgress p) => p == Now;
     public static QuestStep? Step => Now is { } p ? p.Quest!.Data.Steps.ElementAtOrDefault(p.Step) : null;
 
     public static void Follow(QuestProgress? p)
     {
+        Crew.Chose(p);
         Cfg.FollowQuest = p == null ? "" : Workshop.QuestKey(p.CharacterId, p.ItemId);
         Cfg.Save();
         Reset();
@@ -341,6 +345,9 @@ public static class Following
         Cast.Clear();
         Reset();
     }
+
+    /// <summary>What you're on has changed from outside.</summary>
+    public static void Moved() => Reset();
 
     private static string at = "", atStep = "";
     private static bool talking, left_;                      // to whoever this step's about, and: they've said no and haven't walked off yet
@@ -376,10 +383,14 @@ public static class Following
         if (p.Quest?.Data.Steps.ElementAtOrDefault(p.Step) is not { } s) return;
         Subtitles.Say("", s.FailText.Trim() != "" ? Workshop.Fill(s.FailText) : why, p.Quest.Name);
         Cast.Clear();
+        // with others, it's the leader who decides whether everybody goes back
+        if (Crew.Shares(p) && !Crew.Lead) return;
+        var was = p.Step;
         if (s.OnFail == "on") { Workshop.Advance(p, p.Step + 1); return; }
         if (s.OnFail == "back" && p.Step > 0) { p.Cleared.Remove(p.Step - 1); p.Step--; Workshop.Arrive(p); }
         p.Arrived = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         if (!p.Test) Cfg.Save();
+        if (Crew.Shares(p) && (p.Step != was || s.Minutes > 0)) Crew.Step(was, p.Step);
     }
 
     /// <summary>Ten times a second.</summary>
@@ -395,7 +406,7 @@ public static class Following
 
         if (Left is { } left)
         {
-            if (left <= 0) { Failed(p, "You ran out of time."); return; }
+            if (left <= 0 && (!Crew.Shares(p) || Crew.Lead)) { Failed(p, "You ran out of time."); return; }
             if (left <= 1 && !warned && s.Minutes > 1) { warned = true; Subtitles.Say("", "One minute left.", ""); }
         }
 
@@ -403,12 +414,14 @@ public static class Following
         if (s.Goal is { Kind: "talk", Territory: > 0 } to)
         {
             var far = to.Territory == here.Territory ? Vector2.Distance(new(to.X, to.Z), new(here.Pos.X, here.Pos.Z)) : 999;
-            if (talking) { talking = false; if (Plugin.Talk.Heard) { Workshop.Advance(p, p.Step + 1); return; } left_ = true; }
+            var tells = !Crew.Shares(p) || Crew.Lead;
+            if (talking) { talking = false; if (Plugin.Talk.Heard && tells) { Workshop.Advance(p, p.Step + 1); return; } left_ = true; }
             if (left_ && far > 7) left_ = false;
             if (far <= Math.Clamp(to.Radius, 3, 6) && !left_ && !Plugin.Cond[ConditionFlag.Mounted])
             {
-                if (s.Dialogue.Count == 0) { Workshop.Advance(p, p.Step + 1); return; }
+                if (s.Dialogue.Count == 0) { if (tells) Workshop.Advance(p, p.Step + 1); return; }
                 talking = true;
+                Crew.Talk();
                 Plugin.Talk.Play(p, p.Quest!, p.Step);
                 return;
             }
@@ -417,13 +430,18 @@ public static class Following
         for (var i = 0; i < s.Spots.Count; i++)
         {
             var o = s.Spots[i];
-            if (passed.Contains(i) || o.T != here.Territory || Vector2.Distance(new(o.X, o.Z), new(here.Pos.X, here.Pos.Z)) > Math.Max(3, o.Radius)) continue;
+            if (passed.Contains(i) || o.Kind != "message" && Crew.On && Crew.Now!.Spots.Contains(i) || o.T != here.Territory || Vector2.Distance(new(o.X, o.Z), new(here.Pos.X, here.Pos.Z)) > Math.Max(3, o.Radius)) continue;
             if (o.Kind == "message") { passed.Add(i); Subtitles.Say(Workshop.Fill(o.Speaker), Workshop.Fill(o.Text), p.Quest!.Name); continue; }
             if (!Cfg.Combat.On) { passed.Add(i); continue; }
             if (Cast.Engaged || !Cast.Free) continue;         // riding past, or in the middle of something: it waits for you
             passed.Add(i);
-            if (o.Text.Trim() != "") Subtitles.Say(o.Speaker.Trim() != "" ? Workshop.Fill(o.Speaker) : o.Foes.FirstOrDefault()?.Name ?? "", Workshop.Fill(o.Text), p.Quest!.Name);
-            Cast.Ambush(o.Foes);
+            var n = i;
+            void Spring()
+            {
+                if (o.Text.Trim() != "") Subtitles.Say(o.Speaker.Trim() != "" ? Workshop.Fill(o.Speaker) : o.Foes.FirstOrDefault()?.Name ?? "", Workshop.Fill(o.Text), p.Quest!.Name);
+                Cast.Ambush(o.Foes, spot: n);
+            }
+            if (Crew.Shares(p)) Crew.Claim(n, Spring); else Spring();
         }
 
         if (s.Goal is { Kind: "battle" } g && s.Fight is { } fight && Cfg.Combat.On) Cast.Watch(p, g, fight, here, (DateTime.UtcNow - began).TotalSeconds > 1.5);
@@ -496,7 +514,7 @@ public static class Subtitles
 /// </summary>
 public static unsafe class Cast
 {
-    private enum Stage { None, Standing, Coming, Fighting, Turning }
+    private enum Stage { None, Standing, Coming, Asking, Fighting, Turning }
     private static readonly List<Puppet> here = [];
     public static IReadOnlyList<Puppet> Here => here;
     private static readonly List<(QuestFoe Who, ulong Id, Fighter? As)> people = [];      // who was already standing there
@@ -534,7 +552,7 @@ public static unsafe class Cast
     {
         Why = "";
         Resting = false;
-        if (now is Stage.Coming or Stage.Fighting or Stage.Turning || !settled) return;
+        if (now is Stage.Coming or Stage.Asking or Stage.Fighting or Stage.Turning || !settled) return;
         if (p.Cleared.Contains(p.Step)) { Clear(); Workshop.Advance(p, p.Step + 1); return; }      // won already: never twice
         if (rest is { } r)
         {
@@ -553,23 +571,25 @@ public static unsafe class Cast
             if (far > 45) return;
             var middle = anywhere ? Ahead(6) : Puppets.Floor(new Vector3(g.X, g.Y, g.Z), at.Pos.Y);
             Bring(f.Foes, middle, MathF.Atan2(at.Pos.X - middle.X, at.Pos.Z - middle.Z));
-            (quest, fight, now, wild) = (p, f, Stage.Standing, false);
+            (quest, fight, now, wild, at_) = (p, f, Stage.Standing, false, -1);
         }
         if (!noticed && far < 24) { noticed = true; Speak("seen"); }
         if (far > Math.Max(8, g.Radius)) return;
+        // your party's battles are its leader's to walk into, and you're in them when they do
+        if (!Crew.Starts) { Why = $"{Crew.Starter()?.Display} starts the battle."; return; }
         if (Missing() is { } who) { Why = $"{who} isn't here right now."; return; }
         if (CombatStage.CantStart() is { Length: > 0 } why) { Why = why; return; }
         if (Free) Go();
     }
 
     /// <summary>From nowhere: they're in front of you, and it starts.</summary>
-    public static void Ambush(List<QuestFoe> foes, bool random = false)
+    public static void Ambush(List<QuestFoe> foes, bool random = false, int spot = -1)
     {
         if (Engaged || foes.Count == 0) return;
         var at = Ahead(6);
         var me = Plugin.Ot.LocalPlayer!.Position;
         Bring(foes, at, MathF.Atan2(me.X - at.X, me.Z - at.Z));
-        (quest, fight, wild) = (null, null, random);
+        (quest, fight, wild, at_) = (null, null, random, random ? -2 : spot);
         Go();
     }
 
@@ -624,7 +644,7 @@ public static unsafe class Cast
         {
             if (v.As is { Gone: true }) v.Want = 0;           // it got away
             if (!Puppets.Tend(v, dt)) { Send(v); continue; }
-            if (v.Want == 0 && v.Seen == 0 && now is not Stage.Fighting) Send(v);
+            if (v.Want == 0 && v.Seen == 0 && now is not (Stage.Fighting or Stage.Asking)) Send(v);
         }
         switch (now)
         {
@@ -632,7 +652,12 @@ public static unsafe class Cast
                 if (DateTime.UtcNow > giveUp || here.Count == 0 && people.Count == 0) { var q = quest; Plugin.Log.Warning("Commsphere quest: the battle couldn't start"); if (q != null) Plugin.Chat.Print("[Commsphere] The enemies for this battle couldn't be brought in. Details are in /xllog."); Clear(); armed = false; break; }
                 if (here.All(v => v.Drawn && v.Seen > 0.5f) && Free) Begin(false);
                 break;
+            // asking the rest of your party. If it comes to nothing, they go back to standing there
+            case Stage.Asking when Duel.Now != Duel.Stage.None || CombatStage.Fight != null: giveUp = DateTime.UtcNow.AddSeconds(8); break;
+            case Stage.Asking when DateTime.UtcNow > giveUp: Clear(); armed = false; break;
             case Stage.Fighting: Follow(); break;
+            // whoever starts your battles starts this one too
+            case Stage.Turning when DateTime.UtcNow > turnAt && turnAt != DateTime.MaxValue && !Crew.Starts && DateTime.UtcNow < turnAt.AddSeconds(20): break;
             case Stage.Turning when DateTime.UtcNow > turnAt && Free: turnAt = DateTime.MaxValue; Begin(true); break;
             case Stage.Turning when DateTime.UtcNow > turnAt.AddSeconds(20) && turnAt != DateTime.MaxValue: { var q = quest; Clear(); if (q != null) Following.Fought(q, true); break; }
         }
@@ -672,12 +697,86 @@ public static unsafe class Cast
         (began, hurt, alone, second) = (false, false, turned, turned);
         CombatStage.Tune = fight?.Song ?? 0;
         CombatStage.Wild = wild;
+        var with = Crew.On ? Crew.Mates().Where(m => m.Obj != null && Vector3.Distance(m.Obj.Position, Plugin.Ot.LocalPlayer!.Position) < 60).ToList() : [];
+        if (with.Count > 0 && Following.Test == null && (quest == null || Crew.Shares(quest)))
+        {
+            (now, giveUp) = (Stage.Asking, DateTime.UtcNow.AddSeconds(8));
+            var p = Following.Now;
+            var scene = $"{p?.ItemId}:{p?.Step ?? 0}:{at_}:{(turned ? 1 : 0)}:{fight?.FleeHp ?? 0}:{(fight?.FleeAlone == true ? 1 : 0)}:{(fight?.LeaderOnly == true ? 1 : 0)}";
+            Duel.AskParty(list.Skip(1).ToList(), wild, with.Select(m => (m.Name, m.World)).ToHashSet(), f => (Looks(f), scene));
+            return;
+        }
         now = Stage.Fighting;
         if (CombatStage.Start(list, private_: true)) return;
         CombatStage.Wild = false;
         Clear();
         armed = false;
     }
+
+    private static int at_ = -1;                   // the spot an ambush was at, -1 when it's the step's own battle and -2 for one met on the way
+
+    /// <summary>How somebody here looks and where they're standing, for the others to bring them in too.</summary>
+    private static QuestFoe Looks(Fighter f)
+    {
+        var v = here.FirstOrDefault(v => v.As == f);
+        var c = (v?.Who ?? people.First(p => p.As == f).Who).Clone();
+        if (v != null) (c.T, c.X, c.Y, c.Z, c.Yaw, c.Lift) = (Plugin.Cs.TerritoryType, MathF.Round(v.At.X, 2), MathF.Round(v.At.Y - c.Lift, 2), MathF.Round(v.At.Z, 2), v.Yaw, c.Lift);
+        else c.T = 0;                               // really there, so everybody's got them already
+        return c;
+    }
+
+    /// <summary>
+    /// A battle everyone's in: whoever isn't on your screen yet is brought in, and each is who they are in the list the server
+    /// sent, so what they say and when they've had enough comes out the same for all of you.
+    /// </summary>
+    public static void Enter(List<DuelNpc> npcs, List<Fighter> as_, bool random)
+    {
+        var looks = npcs.Select(n => n.Look!).ToList();
+        var c = npcs[0].Scene.Split(':');
+        int N(int i) => c.Length == 7 && int.TryParse(c[i], out var n) ? n : 0;
+        var (turned, stage, p) = (N(3) == 1, N(2) == -1, Following.Now);
+        var ours = p != null && p.ItemId == c[0] && p.Step == N(1) ? p : null;
+        var mine = stage && ours?.Quest!.Data.Steps[ours.Step] is { Goal.Kind: "battle", Fight: { } own } ? own : null;
+        var had = here.ToList();
+        here.Clear(); people.Clear();
+        var near = Plugin.Ot.LocalPlayer!.Position;
+        for (var i = 0; i < looks.Count; i++)
+        {
+            var f = looks[i];
+            var v = had.Where(v => v.Looks == (f.Base, f.Person) && v.Want > 0).OrderBy(v => Vector2.Distance(new(v.At.X, v.At.Z), new(f.X, f.Z))).FirstOrDefault();
+            if (v == null && f.T == 0 && f.Person && Plugin.Ot.Where(o => o.Address != 0 && ((GameObj*)o.Address)->BaseId == f.Base && o.ObjectKind == Dalamud.Game.ClientState.Objects.Enums.ObjectKind.EventNpc).OrderBy(o => Vector3.Distance(o.Position, near)).FirstOrDefault() is { } real)
+            {
+                people.Add((f, real.GameObjectId, as_[i]));
+                as_[i].ObjectId = real.GameObjectId;
+                continue;
+            }
+            v ??= Puppets.Make(f, f.T == 0 ? Ahead(5) : new(f.X, f.Y + f.Lift, f.Z), f.Yaw);
+            if (v == null) continue;
+            had.Remove(v);
+            (v.Who, v.As, v.Want) = (f, as_[i], 1);
+            here.Add(v);
+            as_[i].ObjectId = v.Id;
+        }
+        foreach (var v in had) Puppets.Send(v);
+        said.Clear();
+        quest = mine != null ? ours : null;
+        fight = !stage ? null : new QuestFight { Foes = looks, Lines = Lines(mine, looks), Song = mine?.Song ?? 0, FleeHp = N(4), FleeAlone = N(5) == 1, LeaderOnly = N(6) == 1 };
+        (began, hurt, alone, second, wild) = (false, false, turned, turned, random);
+        CombatStage.Tune = fight?.Song ?? 0;
+        now = Stage.Fighting;
+    }
+
+    /// <summary>Its lines, each said by whoever's in the list now rather than by who was in it when it was written.</summary>
+    private static List<FightLine> Lines(QuestFight? f, List<QuestFoe> looks) => f == null ? [] : f.Lines.Select(l =>
+    {
+        var who = f.Foes.ElementAtOrDefault(l.Who);
+        var same = f.Foes.Take(l.Who).Count(x => x.Base == who?.Base && x.Name == who.Name);
+        var i = who == null ? -1 : looks.Select((x, n) => (x, n)).Where(x => x.x.Base == who.Base && x.x.Name == who.Name).Select(x => (int?)x.n).ElementAtOrDefault(same) ?? -1;
+        return i < 0 ? null : new FightLine { At = l.At, Who = i, Hp = l.Hp, Text = l.Text };
+    }).Where(l => l != null).Select(l => l!).ToList();
+
+    /// <summary>It was only you after all, with who you were going to ask the others along for.</summary>
+    public static void Alone() { if (now == Stage.Asking) now = Stage.Fighting; }
 
     private static IEnumerable<(int I, Fighter F)> Them() => fight == null ? [] : fight.Foes.Select((w, i) => (i, here.FirstOrDefault(v => v.Who == w)?.As ?? people.FirstOrDefault(p => p.Who == w).As)).Where(x => x.Item2 != null).Select(x => (x.i, x.Item2!));
     private static (int I, Fighter F)? Leader => Them().Where(x => !x.F.Ours).Select(x => ((int, Fighter)?)x).FirstOrDefault();
@@ -700,9 +799,12 @@ public static unsafe class Cast
     }
 
     /// <summary>A move's been played out and the next hasn't begun: somebody may have something to say about it, or have had enough.</summary>
-    internal static void Between(Fight f)
+    /// <param name="past">Before you were there: only what came of it counts.</param>
+    internal static void Between(Fight f, bool past = false)
     {
         if (now != Stage.Fighting || fight == null) return;
+        void Speak(string when, int? who = null, float hp = 0) { if (!past) Cast.Speak(when, who, hp); }
+        void Desert(Fighter x) { if (past) f.Leave(x); else CombatStage.Desert(x, true); }
         foreach (var (i, x) in Them())
         {
             if (x.Ours || x.Gone) continue;
@@ -712,11 +814,11 @@ public static unsafe class Cast
         }
         if (second || Leader is not { } lead || f.Over) return;
         var rest = Them().Where(x => !x.F.Ours && x.F != lead.F && x.F.Up && !x.F.Gone).ToList();
-        if (!lead.F.Up && fight.LeaderOnly) { foreach (var x in rest) CombatStage.Desert(x.F, true); return; }
+        if (!lead.F.Up && fight.LeaderOnly) { foreach (var x in rest) Desert(x.F); return; }
         if (!lead.F.Up || lead.F.Gone) return;
         var many = fight.Foes.Count(x => !x.Ally) > 1;
-        if (many && !alone && rest.Count == 0) { alone = true; Speak("alone"); if (fight.FleeAlone) { Speak("flees"); CombatStage.Desert(lead.F, true); return; } }
-        if (fight.FleeHp > 0 && lead.F.Hp * 100 <= lead.F.MaxHp * fight.FleeHp) { Speak("flees"); CombatStage.Desert(lead.F, true); }
+        if (many && !alone && rest.Count == 0) { alone = true; Speak("alone"); if (fight.FleeAlone) { Speak("flees"); Desert(lead.F); return; } }
+        if (fight.FleeHp > 0 && lead.F.Hp * 100 <= lead.F.MaxHp * fight.FleeHp) { Speak("flees"); Desert(lead.F); }
     }
 
     /// <summary>The battle's done with, one way or another.</summary>

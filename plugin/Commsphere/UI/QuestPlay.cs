@@ -90,6 +90,8 @@ public sealed partial class MainWindow
         }
         var hints = new List<(string, string, Action)> { ("N", "New quest", () => OpenQuest(new WsItem { Kind = "quest", Name = "", Data = new ItemData { Category = "Quest" } })) };
         if (pick.Item != null) { hints.Add(("E", "Open", () => Open(pick))); if (pick.Item.Id != "") hints.Add(("C", "Make a copy", () => Ses.Act(api => api.CopyQuest(pick.Item.Id, Ses.Current!.Id, ""), _ => LoadMyQuests(), "Copied."))); }
+        // yours to play like anyone else's, by yourself or with your party
+        if (pick.Item is { } own && own.Id != "" && mineListed.FirstOrDefault(m => m.Item.Id == own.Id) is { } up) hints.Add(("P", "Play it", () => { viaCode = ""; StartQuest(up); }));
         if (pick.Item != null) hints.Add(("D", "Delete", () => AskDrop(pick.Draft ?? new QuestDraft { Key = pick.Key, Item = pick.Item })));
         hints.Add(("F", "Refresh", LoadMyQuests));
         Hints(new Vector2(x0, 0), max, hints.ToArray());
@@ -202,6 +204,9 @@ public sealed partial class MainWindow
         if (Pill("pcg", "Go", new Vector2(x0 + 620 * S, y), out _) && playCode.Trim() != "")
         {
             var code = playCode.Trim();
+            // a group's own code: you go in with them
+            if (code.StartsWith("G-", StringComparison.OrdinalIgnoreCase)) { Crew.ByCode(code); playCode = ""; }
+            else
             Ses.Act(api => api.QuestByCode(code), r => { viaCode = code; play ??= []; play.RemoveAll(p => p.Item.Id == r.Item.Id); play.Insert(0, r); playSel = r.Item.Id; playScroll = 0; playCode = ""; });
         }
         Options.PopFieldStyle();

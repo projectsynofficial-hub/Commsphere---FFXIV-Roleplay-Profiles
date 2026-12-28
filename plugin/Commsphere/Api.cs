@@ -5,7 +5,7 @@ using System.Text.Json;
 
 namespace Commsphere;
 
-public class ApiException(string message) : Exception(message);
+public class ApiException(string message, int status = 0) : Exception(message) { public int Status => status; }
 
 /// <summary>Talks to the Commsphere server (Cloudflare Worker).</summary>
 public sealed partial class Api : IDisposable
@@ -58,7 +58,7 @@ public sealed partial class Api : IDisposable
             // the server's day ends at midnight UTC, which is nobody's midnight: say it in their time
             if (message.Contains("midnight UTC"))
                 message = $"The Commsphere server is out of saves for today. Saving works again at {DateTime.UtcNow.Date.AddDays(1).ToLocalTime():h:mm tt}.";
-            throw new ApiException(message);
+            throw new ApiException(message, (int)res.StatusCode);
         }
 
         return JsonSerializer.Deserialize<T>(text, Json.Options)!;

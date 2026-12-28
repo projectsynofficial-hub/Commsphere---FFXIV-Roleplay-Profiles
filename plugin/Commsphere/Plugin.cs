@@ -149,7 +149,7 @@ public sealed class Plugin : IDalamudPlugin
         try { HudStats.Tick(); Typing.Tick(); } catch (Exception e) { Log.Debug("Commsphere: for the HUD: " + e.Message); }
         try { Vitals.Tick(); } catch (Exception e) { Log.Error(e, "Commsphere: between battles"); }
         try { WeaponGlow.Tick(); } catch (Exception e) { Log.Error(e, "Commsphere: weapon effects"); }
-        try { Subtitles.Tick(); Cast.Frame(); Stand.Frame(); if (DateTime.UtcNow >= nextQuest) { nextQuest = DateTime.UtcNow.AddMilliseconds(100); Following.Tick(); UI.MainWindow.Recording(); } } catch (Exception e) { Log.Error(e, "Commsphere: quests"); }
+        try { Subtitles.Tick(); Cast.Frame(); Stand.Frame(); if (DateTime.UtcNow >= nextQuest) { nextQuest = DateTime.UtcNow.AddMilliseconds(100); Crew.Tick(); Following.Tick(); UI.MainWindow.Recording(); } } catch (Exception e) { Log.Error(e, "Commsphere: quests"); }
         try { Unseen.Tick(); Wander.Tick(); } catch (Exception e) { Log.Error(e, "Commsphere: out in the world"); }
         BattleTrace.Tick();
     }
@@ -316,6 +316,16 @@ public sealed class Plugin : IDalamudPlugin
             args.AddMenuItem(line);
         }
         if (UI.Moderators.Offer(name, world) is { } add) args.AddMenuItem(UI.NativeMenuIcon.Line(add ? "Make Moderator" : "Remove Moderator", () => UI.Moderators.Ask(name, world, add)));
+        // leading one: anybody can be asked along, by themselves or with a party of their own
+        if (Crew.Lead && Crew.Now!.People.All(p => p.Name != name || p.World != world) && Cache.GetGentle(name, world) is { Found: true })
+        {
+            args.AddMenuItem(UI.NativeMenuIcon.Line("Invite to Quest", () => Crew.Invite(name, world, false)));
+            args.AddMenuItem(UI.NativeMenuIcon.Line("Invite as Party Lead", () => Crew.Invite(name, world, true)));
+        }
+        // on a quest of their own? You can ask to come along
+        else
+        if (Session.Current != null && Cache.GetGentle(name, world) is { Found: true } && (!Crew.On || Crew.Now!.People.All(p => p.Name != name || p.World != world)))
+            args.AddMenuItem(UI.NativeMenuIcon.Line("Join Their Quest", () => Crew.Ask(name, world)));
         // someone near you who's on Commsphere: hand them something
         if (Session.Current != null && Cache.GetGentle(name, world) is { Found: true, Card: not null } &&
             Ot.OfType<IPlayerCharacter>().Any(p => p.Name.TextValue == name && p.HomeWorld.RowId == t.TargetHomeWorld.RowId))

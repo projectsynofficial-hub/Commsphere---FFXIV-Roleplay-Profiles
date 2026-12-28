@@ -548,3 +548,10 @@ CREATE INDEX IF NOT EXISTS quest_people_ref ON quest_people(kind, ref);
 CREATE TABLE IF NOT EXISTS quest_runs ( item_id TEXT NOT NULL, character_id INTEGER NOT NULL, started INTEGER NOT NULL, finished INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (item_id, character_id) );
 CREATE TABLE IF NOT EXISTS quest_notes ( id INTEGER PRIMARY KEY AUTOINCREMENT, item_id TEXT NOT NULL, character_id INTEGER NOT NULL, text TEXT NOT NULL, created INTEGER NOT NULL, seen INTEGER NOT NULL DEFAULT 0 );
 CREATE INDEX IF NOT EXISTS quest_notes_item ON quest_notes(item_id);
+
+-- Groups playing a quest together: whoever leads it, the stage they're all on, and who's in it. They go when it's over or everyone's left.
+CREATE TABLE IF NOT EXISTS crews ( id TEXT PRIMARY KEY, item_id TEXT NOT NULL, lead INTEGER NOT NULL, code TEXT NOT NULL, step INTEGER NOT NULL DEFAULT 0, turn INTEGER NOT NULL DEFAULT 1, spots TEXT NOT NULL DEFAULT '[]', talk INTEGER NOT NULL DEFAULT 0, done INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL, updated INTEGER NOT NULL, begun INTEGER NOT NULL DEFAULT 0 );
+CREATE INDEX IF NOT EXISTS crews_code ON crews(code);
+CREATE INDEX IF NOT EXISTS crews_lead ON crews(lead);
+CREATE TABLE IF NOT EXISTS crew_people ( crew_id TEXT NOT NULL, character_id INTEGER NOT NULL, state TEXT NOT NULL, near TEXT NOT NULL DEFAULT '[]', joined INTEGER NOT NULL, seen INTEGER NOT NULL, pl INTEGER NOT NULL DEFAULT 0, team INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (crew_id, character_id) );
+CREATE INDEX IF NOT EXISTS crew_people_char ON crew_people(character_id, state);
