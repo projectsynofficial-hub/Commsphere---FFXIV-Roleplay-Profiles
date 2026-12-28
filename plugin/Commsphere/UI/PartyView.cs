@@ -138,7 +138,7 @@ public sealed partial class MainWindow
         if (solo && others.Count == 0 && Ses.Me != null && members.Count > 0 && (Ses.Current == null || Story.TonightFailed))
         {
             others = Ses.Me.Characters.Where(ch => ch.Name != members[0].Name)
-                .Select(ch => new Member(ch.Name, ch.World, "", 0, null)).Take(6).ToList();
+                .Select(ch => new Member(ch.Name, ch.World, "", 0, null)).Take(Ses.Current == null ? 3 : 6).ToList();
             alts = others.Count > 0;
         }
         var myKey = members.Count > 0 ? Configuration.Key(members[0].Name, members[0].World) : "";
@@ -148,7 +148,7 @@ public sealed partial class MainWindow
         // Help says what the thing under the mouse is (from the last frame), like the game's help line
         var help = homeHelp != "" ? homeHelp
             : members.Count == 0 ? "Log in to a character to see your party."
-            : c == null ? "Link this character in Profiles, Characters to use Commsphere."
+            : c == null ? "This character isn't linked yet. Select it to link it."
             : waiting > 0 ? $"{waiting} gift{(waiting == 1 ? " is" : "s are")} waiting for you in Items."
             : "Point at someone or a command.";
         homeHelp = "";
@@ -158,7 +158,10 @@ public sealed partial class MainWindow
 
         var footY = pMax.Y + 10 * S;   // the clock and gil strip, then Location under it (like the game's party menu)
         var mineH = 80 * S;
-        var fit = HomeFit(mates.Count, others.Count, footY - 8 * S - y - mineH - 8 * S, S);
+        // a character that isn't set up yet gets the steps, right under its bar
+        var steps = members.Count > 0 && (Ses.Me != null || !Ses.SignedIn) && (c == null || Ses.CardById(c.ActiveCard) == null);
+        var stepsH = steps ? 148 * S : 0;
+        var fit = HomeFit(mates.Count, others.Count, footY - 8 * S - y - mineH - 8 * S - stepsH, S);
         others = others.Take(fit.Near).ToList();
         var everyone = members.Take(1).Concat(mates).Concat(others).ToList();
         if (everyone.All(m => Configuration.Key(m.Name, m.World) != partySel)) partySel = myKey;
@@ -207,6 +210,7 @@ public sealed partial class MainWindow
                 if (onPill) { var (cid, on) = (c!.Id, !c.Status.Lfrp); Ses.Act(api => api.SetLfrp(cid, on), _ => Ses.Refresh(), on ? "Looking for RP. People nearby can see you're open to walk-ups." : "Not looking for RP."); }
                 else if (onBadge) Plugin.SetOnAir(c!.Status.Ic != 1);
                 else if (onLine) { currentlyEdit = c!.Status.Currently.Trim(); editCurrently = true; Sfx.Request(Sfx.Kind.Open); }
+                else if (me && c == null && (Ses.Me != null || !Ses.SignedIn)) { Sfx.Request(Sfx.Kind.Open); ToLink(); }
                 else if (!sel) { partySel = key; Sfx.Request(Sfx.Kind.Move); }
                 else if (me && c != null) { Sfx.Request(Sfx.Kind.Open); ShowPlayer(c.Name, c.World); profileReturn = Page.Party; }
                 else if (onNet) { Sfx.Request(Sfx.Kind.Open); OpenFromParty(m, Show.About); }
@@ -217,13 +221,14 @@ public sealed partial class MainWindow
             if (hov && !sel && ImGui.IsMouseClicked(ImGuiMouseButton.Right)) partySel = key;
             if (hov && onLine) homeHelp = "What you're up to right now. Everyone sees it.";
             else if (hov && !onBadge && !onPill)
-                homeHelp = me ? "Your character info." : onNet ? $"{m.Name}'s character info." : $"{m.Name} isn't on Commsphere.";
+                homeHelp = me ? c == null ? "Link this character, so people can see its profile." : "Your character info." : onNet ? $"{m.Name}'s character info." : $"{m.Name} isn't on Commsphere.";
             if (onBadge && hov) ImGui.SetTooltip(c!.Status.Ic == 1 ? "Click to go Out of Character" : "Click to go In Character");
             var mm = m;
             RightClickMenu(at, at + new Vector2(w, h), m.Name, () => MemberCommands(mm, mm.Name == members[0].Name).Where(x => x.Label != "Send Tell" && !GameLabels.Contains(x.Label)).Select(x => new MenuItem(x.Label, x.Do, Gap: x.Gap)).Concat(GameMenu.For(mm.Name, mm.World)).ToList());
             if (hov && !onNet && !me && prof != null) ImGui.SetTooltip($"{m.Name} isn't on Commsphere.");
             MemberBar(at, w, h, m, me ? MyProfile() : prof, sel, hov && !onBadge, me, i < nearFrom ? BarKind.Party : alts ? BarKind.Alt : BarKind.Nearby);
             if (last) y += h + 8 * S;
+            if (i == 0 && steps) { SetupSteps(new Vector2(x0 + 6 * S, y), new Vector2(bx1, y + stepsH - 10 * S), m.Name, c); y += stepsH; }
         }
         if (!bandDone && members.Count > 0) NearBand();
         if (!alts && c != null && y + 112 * S <= footY) TonightBlock(x0 + 6 * S, bx1, y + 6 * S, footY - 8 * S);
@@ -303,6 +308,45 @@ public sealed partial class MainWindow
         return new PublicProfile { Found = true, Name = c.Name, World = c.World, Status = c.Status, Card = Ses.CardById(c.ActiveCard) };
     }
 
+    /// <summary>What's left to do before people can read this character's profile, one box a step. The next one is lit, and opens where it's done.</summary>
+    private void SetupSteps(Vector2 a, Vector2 b, string name, MyCharacter? c)
+    {
+        DL.AddRectFilled(a, b, U(0.03f, 0.05f, 0.2f, 0.88f));
+        DL.AddRect(a, b, U(Gold with { W = 0.7f }), 0, ImDrawFlags.None, 1.4f * S);
+        var first = name.Split(' ')[0];
+        using (Use(Menu)) Text(a + new Vector2(14, 7) * S, Fit($"Set up {name}", b.X - a.X - 28 * S), Gold);
+        var at = c == null ? 0 : 1;
+        var none = Ses.Me == null || Ses.Me.Cards.Count == 0;
+        (string Head, string Body, Action Do)[] all =
+        [
+            ("1. Link", $"Show that {first} is yours. It takes a minute, once.", ToLink),
+            ("2. Profile", c == null ? $"{first} gets one automatically. Fill in what people read." : none ? $"Write what people read about {first}." : $"Choose which one {first} uses, or write a new one.", () => { show = Show.About; Page = Page.Cards; }),
+            ("3. In Character", "Select the round badge on your bar when you're up for RP.", () => { }),
+        ];
+        var gap = 10 * S;
+        var w = (b.X - a.X - 28 * S - gap * 2) / 3;
+        for (var i = 0; i < all.Length; i++)
+        {
+            var p = new Vector2(a.X + 14 * S + i * (w + gap), a.Y + 38 * S);
+            var q = new Vector2(p.X + w, b.Y - 10 * S);
+            var now = i == at;
+            var done = i < at;
+            var (clicked, hov) = Hit($"##step{i}", p, q - p);
+            if (now) BlueBar(p, q); else DL.AddRectFilled(p, q, U(0.05f, 0.1f, 0.26f, 0.8f));
+            DL.AddRect(p, q, U(now ? hov ? White : Gold : BarEdge with { W = 0.35f }), 0, ImDrawFlags.None, (now ? 2f : 1f) * S);
+            var dim = now ? 1f : 0.6f;
+            using (Use(Menu)) Text(p + new Vector2(12, 6) * S, Fit(all[i].Head, w - (done ? 80 : 24) * S), done ? Green : now ? White : White with { W = dim });
+            using (Use(Small))
+            {
+                if (done) TextRight(new Vector2(q.X - 10 * S, p.Y + 10 * S), "Done", Green);
+                TextWrapped(p + new Vector2(12, 34) * S, all[i].Body, White with { W = dim }, q.X - 10 * S);
+            }
+            if (!now) continue;
+            if (hov) { Cursor(new Vector2(p.X - 4 * S, (p.Y + q.Y) / 2)); homeHelp = i == 0 ? $"Link {name}." : $"Choose {first}'s profile."; }
+            if (clicked) { Sfx.Request(Sfx.Kind.Confirm); all[i].Do(); }
+        }
+    }
+
     private readonly record struct Command(string Label, Action Do, bool Gap = false, int Badge = 0, bool Dim = false, string Help = "");
 
     /// <summary>What a command does, in a line, for the Help strip.</summary>
@@ -339,7 +383,7 @@ public sealed partial class MainWindow
         if (me)
         {
             var c = Ses.Current;
-            var waiting = Workshop.Gifts.Count(g => g.Incoming && g.Status == "open");
+            if (c == null) list.Add(new Command("Link character", ToLink, Help: "Link this character, so people can see its profile."));
             list.Add(new Command("Profile", () => { if (c != null) { ShowPlayer(c.Name, c.World); profileReturn = Page.Party; } }, Dim: c == null));
             list.Add(new Command(Scenes.Current != null ? "Scene: " + Scenes.Current.Title : "Scene", () => Plugin.SceneWin.IsOpen = true, Dim: c == null));
             list.Add(new Command("Conditions", EditConditions, Dim: c == null));
@@ -661,12 +705,12 @@ public sealed partial class MainWindow
         var badgeR = h * 0.36f;
         var bc = new Vector2(b.X - badgeR - 12 * S, p.Y + h / 2);
         var infoRight = bc.X - badgeR - 14 * S;
-        if ((prof?.Found == true && prof.Status.Lfrp) || me) infoRight -= 72 * S;   // room for the LFRP pill
+        if (prof?.Found == true && (prof.Status.Lfrp || me)) infoRight -= 72 * S;   // room for the LFRP pill
         float iw;
         using (Use(Small))
         {
             var c = card?.Characteristics;
-            var l1 = c == null ? (prof == null ? "Checking..." : "Not on Commsphere") : string.Join(" \u00B7 ", new[] { c.Race, c.Job }.Where(s => s.Trim() != "").DefaultIfEmpty("On Commsphere"));
+            var l1 = c == null ? me ? (Ses.SignedIn && Ses.Me == null ? "Loading..." : "Not linked yet") : (prof == null ? "Checking..." : "Not on Commsphere") : string.Join(" \u00B7 ", new[] { c.Race, c.Job }.Where(s => s.Trim() != "").DefaultIfEmpty("On Commsphere"));
             if (narrow && c != null) l1 = c.Race.Trim() != "" ? c.Race.Trim() : c.Job.Trim();
             var l2 = narrow && m.Level > 0 ? $"Lv{m.Level} {m.Job}" + (m.Distance >= 0 ? $"  \u00B7  {m.Distance:0}y" : "")
                 : (m.Level > 0 ? $"Lv{m.Level} {m.Job}  \u00B7  " : "") + m.World + (m.Distance >= 0 ? $"  \u00B7  {m.Distance:0}y" : "");
@@ -692,7 +736,7 @@ public sealed partial class MainWindow
         }
         // looking for RP: a green pill by the badge (yours is a switch, shown dim when off)
         var lf = !m.Off && prof?.Found == true && prof.Status.Lfrp;
-        if (lf || me)
+        if (lf || (me && prof?.Found == true))
         {
             var (pa, pb) = LfrpPill(p, w, h);
             DL.AddRectFilled(pa, pb, U(lf ? new Vector4(0.1f, 0.4f, 0.14f, 0.95f) : new Vector4(0.02f, 0.06f, 0.14f, 0.7f)), 10 * S);
@@ -721,10 +765,10 @@ public sealed partial class MainWindow
             if (room > 40 * S && (doing != "" || me))
                 using (Use(Small))
                 {
-                    var t = Fit(doing != "" ? doing : prof?.Found == true ? "Say what your character is up to..." : "Link this character to set what you're up to.", room);
+                    var t = Fit(doing != "" ? doing : prof?.Found == true ? "Say what your character is up to..." : "Select to link this character.", room);
                     var end = new Vector2(ax + Measure(t).X, lineY + smallH);
                     var over = me && ImGui.IsMouseHoveringRect(new Vector2(ax, lineY - 3 * S), end + new Vector2(6 * S, 5 * S));
-                    Text(new Vector2(ax, lineY), t, over ? White : doing != "" ? Aqua : Soft);
+                    Text(new Vector2(ax, lineY), t, over ? White : doing != "" ? Aqua : prof?.Found == true ? Soft : White);
                     if (over) DL.AddLine(new Vector2(ax, end.Y + 1 * S), new Vector2(end.X, end.Y + 1 * S), U(Gold), 1.4f * S);
                     if (me) myLine = (new Vector2(ax, lineY - 3 * S), end + new Vector2(6 * S, 5 * S));
                 }

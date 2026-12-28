@@ -32,7 +32,7 @@ public sealed partial class MainWindow
         Panel(pMin, pMax);
         if (c == null || Ses.Me == null)
         {
-            PanelText(pMin, "Link this character first", "Pet profiles belong to the character you're playing. Link it in Characters, then come back here.");
+            NeedLink(pMin, "Pet profiles belong to the character you're playing.");
             return;
         }
 

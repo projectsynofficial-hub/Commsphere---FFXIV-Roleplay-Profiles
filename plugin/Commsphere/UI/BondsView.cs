@@ -19,7 +19,7 @@ public sealed partial class MainWindow
     private void BondsPage(float lx, float lw, float top, Vector2 pMin, Vector2 pMax, Vector2 max)
     {
         Panel(pMin, pMax);
-        if (Ses.Current is not { } c) { PanelText(pMin, "", "Link this character first."); return; }
+        if (Ses.Current is not { } c) { NeedLink(pMin, "Bonds belong to the character you're playing."); return; }
         Story.EnsureBonds();
         ColumnHeader(lx, lw, top, "Name", null, "Status");
         RowLine(lx, lx + lw, top + 20 * S);

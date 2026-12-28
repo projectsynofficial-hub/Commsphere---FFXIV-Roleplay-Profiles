@@ -7,6 +7,10 @@ export interface Env {
   ADMINS?: string;
   /** Uploaded portraits (Cloudflare R2). Optional: without it, uploads are switched off. */
   IMAGES?: R2Bucket;
+  /** The app's Client ID on xivauth.net (not a secret). Without it, linking with XIVAuth isn't offered. Set with: npx wrangler secret put XIVAUTH_ID */
+  XIVAUTH_ID?: string;
+  /** Only for local testing: somewhere else to ask than xivauth.net. */
+  XIVAUTH_SITE?: string;
 }
 
 

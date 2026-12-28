@@ -571,6 +571,12 @@ public class Moderator
     public bool Owner { get; set; }
 }
 
+public class XivAuthInfo
+{
+    public string Id { get; set; } = "";
+    public string Redirect { get; set; } = "";
+}
+
 public class StartResponse
 {
     public string LodestoneId { get; set; } = "";

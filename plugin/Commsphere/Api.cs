@@ -70,6 +70,10 @@ public sealed partial class Api : IDisposable
     public Task<MeResponse> Verify(string lodestoneId) =>
         Send<MeResponse>(HttpMethod.Post, "/auth/verify", new { lodestoneId });
 
+    /// <summary>What XIVAuth needs to know us by. No id: this server doesn't offer it.</summary>
+    public Task<XivAuthInfo> XivAuthInfo() => Send<XivAuthInfo>(HttpMethod.Get, "/auth/xivauth", signedIn: false);
+    public Task<MeResponse> XivAuthLink(string code, string verifier) => Send<MeResponse>(HttpMethod.Post, "/auth/xivauth", new { code, verifier });
+
     public Task<MeResponse> Me() => Send<MeResponse>(HttpMethod.Get, "/me");
 
     public Task<JsonElement> DeleteAccount() => Send<JsonElement>(HttpMethod.Delete, "/me");

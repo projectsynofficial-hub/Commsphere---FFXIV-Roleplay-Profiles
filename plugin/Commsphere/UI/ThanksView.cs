@@ -24,7 +24,7 @@ public sealed partial class MainWindow
     {
         var c = Ses.Current;
         Panel(pMin, pMax);
-        if (c == null) { PanelText(pMin, "", "Link this character first."); return; }
+        if (c == null) { NeedLink(pMin, "Thanks belong to the character you're playing."); return; }
         if (thanksFor != c.Id) { thanks = null; LoadThanks(); }
         ColumnHeader(lx, lw, top, "From", null, "Shown");
         PanelText(pMin, "",

@@ -55,6 +55,86 @@ async function lodestonePage(id: string): Promise<string> {
   return await lodestoneFetch(`${LODESTONE}/${id}/`);
 }
 
+// ---------- XIVAuth ----------
+
+/** Where XIVAuth sends the browser back to: the game on the same computer, which is waiting for it. */
+const XIVAUTH_BACK = "http://127.0.0.1:47113/commsphere";
+
+type Proven = { id: string; name: string; world: string; portrait: string; face: string };
+
+/**
+ * The characters someone chose to share on XIVAuth. The code only works for our own app there and with the verifier of the game
+ * that asked, so nobody can hand in one meant for something else.
+ */
+async function xivauthCharacters(env: Env, code: string, verifier: string): Promise<Proven[]> {
+  const site = env.XIVAUTH_SITE ?? "https://xivauth.net";
+  const agent = { "user-agent": "CommsphereRP/1.0", accept: "application/json" };
+  const t = await fetch(`${site}/oauth/token`, {
+    method: "POST", headers: { ...agent, "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ grant_type: "authorization_code", code, redirect_uri: XIVAUTH_BACK, client_id: env.XIVAUTH_ID!, code_verifier: verifier }).toString(),
+  });
+  const token = t.ok ? (await t.json<{ access_token?: string }>()).access_token : null;
+  if (!token) throw new HttpError(400, "XIVAuth didn't accept that. Try again.");
+  const r = await fetch(`${site}/api/v1/characters`, { headers: { ...agent, authorization: `Bearer ${token}` } });
+  if (!r.ok) throw new HttpError(502, `XIVAuth answered ${r.status}. Try again shortly.`);
+  const all = await r.json<Record<string, unknown>[]>();
+  const found: Proven[] = [];
+  for (const c of Array.isArray(all) ? all.slice(0, 40) : []) {
+    const id = String(c.lodestone_id ?? ""), name = String(c.name ?? "").trim(), world = String(c.home_world ?? "").trim();
+    if (c.verified === false || !/^\d{1,12}$/.test(id)) continue;
+    try { validName(name, world); } catch { continue; }
+    let img = { portrait: "", face: "" };
+    // the pictures come from their Lodestone page, as with a code (a missing one can be fetched later)
+    if (env.DEV_SKIP_LODESTONE !== "1" && found.length < 12) try { img = lodestoneImages(await lodestonePage(id)); } catch { /* no picture for now */ }
+    found.push({ id, name, world, ...img });
+  }
+  if (found.length === 0) throw new HttpError(404, "XIVAuth didn't share a verified character. Pick at least one there.");
+  return found;
+}
+
+/** Puts characters shown to be theirs on someone's account: the one they're signed in to, or a new one. */
+async function linkCharacters(req: Request, env: Env, chars: Proven[]) {
+  // A character on a suspended account can't be moved to a fresh one.
+  for (const c of chars) {
+    const banned = await env.DB.prepare(
+      "SELECT 1 AS b FROM characters ch JOIN accounts a ON a.id = ch.account_id WHERE (ch.lodestone_id = ? OR ch.name_key = ?) AND a.banned = 1")
+      .bind(c.id, nameKey(c.name, c.world)).first<{ b: number }>();
+    if (banned) throw new HttpError(403, `${c.name}'s Commsphere account is suspended.`);
+  }
+
+  // Signed in already? Add the character to that account. Otherwise make a new account.
+  let account: string | null = null;
+  if (req.headers.get("authorization")) account = await auth(req, env);
+
+  let token: string | null = null;
+  if (!account) {
+    account = crypto.randomUUID();
+    await env.DB.prepare("INSERT INTO accounts (id, created) VALUES (?, ?)").bind(account, now()).run();
+    token = randomToken();
+    await env.DB.prepare("INSERT INTO tokens (hash, account_id, created, last_used) VALUES (?,?,?,?)")
+      .bind(await sha256(token), account, now(), now()).run();
+  }
+
+  const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM characters WHERE account_id = ?")
+    .bind(account).first<{ n: number }>();
+  if ((count?.n ?? 0) + chars.length > MAX_CHARACTERS) throw new HttpError(400, "That account already has the most characters allowed.");
+
+  // Showing it's yours is what counts, so a character moves to whoever verifies it.
+  for (const c of chars) {
+    const key = nameKey(c.name, c.world);
+    await env.DB.batch([
+      env.DB.prepare("DELETE FROM characters WHERE (lodestone_id = ? OR name_key = ?) AND account_id <> ?").bind(c.id, key, account),
+      env.DB.prepare(
+        "INSERT INTO characters (account_id, lodestone_id, name, world, name_key, portrait, face, created, updated) VALUES (?,?,?,?,?,?,?,?,?) " +
+        "ON CONFLICT(lodestone_id) DO UPDATE SET name=excluded.name, world=excluded.world, name_key=excluded.name_key, " +
+        "portrait=CASE WHEN excluded.portrait <> '' THEN excluded.portrait ELSE portrait END, face=CASE WHEN excluded.face <> '' THEN excluded.face ELSE face END, updated=excluded.updated"
+      ).bind(account, c.id, c.name, c.world, key, c.portrait, c.face, now(), now()),
+      env.DB.prepare("DELETE FROM pending WHERE lodestone_id = ?").bind(c.id),
+    ]);
+  }
+  return { token, ...(await me(env, account)) };
+}
+
 // ---------- shapes ----------
 
 function cardOut(c: Record<string, unknown>, withData = true) {
@@ -276,41 +356,21 @@ async function route(req: Request, env: Env, ctx?: ExecutionContext): Promise<Re
     const img = lodestoneImages(html);
     if (!ok) throw new HttpError(400, `Couldn't see ${p.code} on your Lodestone page yet. The Lodestone can take a minute to update.`);
 
-    // A character on a suspended account can't be moved to a fresh one.
-    const banned = await env.DB.prepare(
-      "SELECT 1 AS b FROM characters ch JOIN accounts a ON a.id = ch.account_id WHERE (ch.lodestone_id = ? OR ch.name_key = ?) AND a.banned = 1")
-      .bind(id, nameKey(p.name, p.world)).first<{ b: number }>();
-    if (banned) throw new HttpError(403, "This character's Commsphere account is suspended.");
+    return json({ ok: true, ...(await linkCharacters(req, env, [{ id, name: p.name, world: p.world, ...img }])) });
+  }
 
-    // Signed in already? Add the character to that account. Otherwise make a new account.
-    let account: string | null = null;
-    if (req.headers.get("authorization")) account = await auth(req, env);
+  // Or with XIVAuth, where someone has shown once, for every app, which characters are theirs.
+  if (m === "GET" && path === "/auth/xivauth") return json({ id: env.XIVAUTH_ID ?? "", redirect: XIVAUTH_BACK });
 
-    let token: string | null = null;
-    if (!account) {
-      account = crypto.randomUUID();
-      await env.DB.prepare("INSERT INTO accounts (id, created) VALUES (?, ?)").bind(account, now()).run();
-      token = randomToken();
-      await env.DB.prepare("INSERT INTO tokens (hash, account_id, created, last_used) VALUES (?,?,?,?)")
-        .bind(await sha256(token), account, now(), now()).run();
-    }
-
-    const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM characters WHERE account_id = ?")
-      .bind(account).first<{ n: number }>();
-    if ((count?.n ?? 0) >= MAX_CHARACTERS) throw new HttpError(400, "That account already has the most characters allowed.");
-
-    // Proving the Lodestone code proves ownership, so a character moves to whoever verifies it.
-    const key = nameKey(p.name, p.world);
-    await env.DB.batch([
-      env.DB.prepare("DELETE FROM characters WHERE (lodestone_id = ? OR name_key = ?) AND account_id <> ?").bind(id, key, account),
-      env.DB.prepare(
-        "INSERT INTO characters (account_id, lodestone_id, name, world, name_key, portrait, face, created, updated) VALUES (?,?,?,?,?,?,?,?,?) " +
-        "ON CONFLICT(lodestone_id) DO UPDATE SET name=excluded.name, world=excluded.world, name_key=excluded.name_key, portrait=excluded.portrait, face=excluded.face, updated=excluded.updated"
-      ).bind(account, id, p.name, p.world, key, img.portrait, img.face, now(), now()),
-      env.DB.prepare("DELETE FROM pending WHERE lodestone_id = ?").bind(id),
-    ]);
-
-    return json({ ok: true, token, ...(await me(env, account)) });
+  if (m === "POST" && path === "/auth/xivauth") {
+    throttle(`verify:${ip}`, 10, 60_000);
+    await limit(env, `verify:${ip}`, 30, HOUR);
+    if (!env.XIVAUTH_ID) throw new HttpError(400, "Linking with XIVAuth isn't set up here. Use a Lodestone code.");
+    const b = await body<{ code: string; verifier: string }>(req);
+    const code = str(b.code, 400, "code").trim();
+    const verifier = str(b.verifier, 128, "verifier").trim();
+    if (!code || verifier.length < 43) throw new HttpError(400, "XIVAuth didn't answer properly. Try again.");
+    return json({ ok: true, ...(await linkCharacters(req, env, await xivauthCharacters(env, code, verifier))) });
   }
 
   if (m === "GET" && path === "/me") return json(await me(env, await auth(req, env)));

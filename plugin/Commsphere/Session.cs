@@ -13,6 +13,12 @@ public sealed class Session
 
     public MeResponse? Me { get; private set; }
     public StartResponse? Pending { get; private set; }
+
+    /// <summary>Whose code that is: another character needs their own.</summary>
+    public string PendingFor { get; private set; } = "";
+
+    /// <summary>A character was just linked (its id), until the window has shown what's next.</summary>
+    public long JustLinked;
     public bool Busy { get; private set; }
     private string message = "";
     private DateTime messageUntil;
@@ -138,8 +144,30 @@ public sealed class Session
             Sfx.Request(Sfx.Kind.Error);
             return;
         }
-        Run(async () => Pending = await api.Start(local.Value.Name, local.Value.World, lodestone.Trim()),
+        Run(async () => { Pending = await api.Start(local.Value.Name, local.Value.World, lodestone.Trim()); PendingFor = Configuration.Key(local.Value.Name, local.Value.World); },
             "Code ready. Put it in your Lodestone profile, then press Verify.");
+    }
+
+    /// <summary>Links what you pick on XIVAuth, with no code to paste.</summary>
+    public void LinkXivAuth()
+    {
+        var local = LocalCharacter();
+        XivAuth.Start((code, verifier) => Run(async () =>
+        {
+            var res = await api.XivAuthLink(code, verifier);
+            if (!string.IsNullOrEmpty(res.Token))
+            {
+                config.Token = res.Token;
+                config.Save();
+            }
+            Me = res;
+            Pending = null;
+            Plugin.Cache.Forget();
+            var mine = local is { } l ? res.Characters.FirstOrDefault(c => Configuration.Key(c.Name, c.World) == Configuration.Key(l.Name, l.World)) : null;
+            if (mine != null) await OwnProfile(mine);
+            JustLinked = mine?.Id ?? 0;
+            if (local is { } w && mine == null) throw new ApiException($"Linked, but {w.Name} wasn't one you picked. Add it on XIVAuth, or use a code.");
+        }, "Linked with XIVAuth."), why => { Message = why; MessageIsError = true; });
     }
 
     public void Verify() => Run(async () =>
@@ -153,7 +181,11 @@ public sealed class Session
             config.Save();
         }
         Me = res;
+        var who = PendingFor;
         Pending = null;
+        var mine = res.Characters.FirstOrDefault(c => Configuration.Key(c.Name, c.World) == who);
+        if (mine != null) await OwnProfile(mine);
+        JustLinked = mine?.Id ?? 0;
         Plugin.Cache.Forget();
     }, "Linked! You can remove the code from your Lodestone profile now.");
 
@@ -177,6 +209,9 @@ public sealed class Session
         Plugin.Cache.Forget();
     }, cardId == null ? "No profile shown." : "This character now uses that profile.");
 
+    /// <summary>Starts using a profile that was just made, quietly.</summary>
+    public void WearNew(MyCharacter c, string cardId) => Act(a => a.UpdateCharacter(c.Id, new { activeCard = cardId }), _ => Refresh());
+
     public void NewCard(string label, Action<Card> created) => Run(async () =>
     {
         var card = await api.CreateCard(new Card { Label = label });
@@ -192,6 +227,23 @@ public sealed class Session
         if (first) await UseFirst(card.Id);
         Plugin.Cache.Forget();
     }, "Saved.");
+
+    /// <summary>A character that's just been linked gets a profile of its own, in its name and already in use. Others can still be picked.</summary>
+    private async Task OwnProfile(MyCharacter c)
+    {
+        if (CardById(c.ActiveCard) != null) return;
+        try
+        {
+            var names = c.Name.Split(' ', 2);
+            var card = new Card { Label = c.Name };
+            card.Characteristics.First = names[0];
+            card.Characteristics.Last = names.Length > 1 ? names[1] : "";
+            var made = await api.CreateCard(card);
+            await api.UpdateCharacter(c.Id, new { activeCard = made.Id });
+            Me = await api.Me();
+        }
+        catch (ApiException) { /* linked all the same: the page asks which profile to use */ }
+    }
 
     /// <summary>Someone's very first profile goes straight on the character they're playing: nobody can see it otherwise.</summary>
     private async Task UseFirst(string cardId)

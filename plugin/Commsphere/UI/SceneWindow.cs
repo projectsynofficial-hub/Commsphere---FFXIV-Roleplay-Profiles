@@ -27,6 +27,52 @@ public sealed class SceneWindow : Window
     public override void OnOpen() { Scenes.WindowOpen = true; Scenes.Refresh(); }
     public override void OnClose() => Scenes.WindowOpen = false;
 
+    private readonly Dictionary<string, (DateTime At, List<SyncPlugins.Shell>? Shells)> shells = new();
+
+    /// <summary>
+    /// For each sync plugin that can: which of your Syncshells a scene broadcasts while it's on. Before a scene it's the choice, kept
+    /// for the next ones; during one it says what's on, with a way to stop or start it.
+    /// </summary>
+    private void Broadcasts(float w, bool during)
+    {
+        foreach (var plug in SyncPlugins.Loaded.Where(p => p.Broadcasts))
+        {
+            if (!shells.TryGetValue(plug.Name, out var have) || (DateTime.UtcNow - have.At).TotalSeconds > 3)
+                shells[plug.Name] = have = (DateTime.UtcNow, SyncPlugins.Shells(plug));
+            if (during && Plugin.Config.SceneBroadcasts.FirstOrDefault(b => b.Plugin == plug.Name) is { } on)
+            {
+                ImGui.TextColored(Green, $"{plug.Name} is broadcasting {on.Label}");
+                ImGui.SameLine(w - 60 * S);
+                if (Options.SmallBtn($"Stop##bc{plug.Name}")) SyncPlugins.Stop(plug.Name);
+                continue;
+            }
+            if (have.Shells is not { Count: > 0 } list) continue;   // not connected, or none of your own
+            var picked = Plugin.Config.SceneShells.GetValueOrDefault(plug.Name) ?? "";
+            var shell = list.FirstOrDefault(x => x.Gid == picked);
+            ImGui.AlignTextToFramePadding();
+            ImGui.TextColored(Teal, $"Broadcast on {plug.Name}");
+            ImGui.SameLine(200 * S);
+            ImGui.SetNextItemWidth(w - (during ? 270 : 200) * S);
+            if (ImGui.BeginCombo($"##bc{plug.Name}", shell?.Label ?? "Nothing"))
+            {
+                if (ImGui.Selectable("Nothing", shell == null)) { Plugin.Config.SceneShells.Remove(plug.Name); Plugin.Config.Save(); }
+                foreach (var x in list)
+                    if (ImGui.Selectable($"{x.Label}##{x.Gid}", x.Gid == picked)) { Plugin.Config.SceneShells[plug.Name] = x.Gid; Plugin.Config.Save(); }
+                ImGui.EndCombo();
+            }
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip(plug.Name == "Lightless"
+                    ? "People near you with Lightfinder on can see this Syncshell and ask to join.\nIt turns your Lightfinder on, which also shows them that you use Lightless.\nIt goes back to how it was when the scene ends."
+                    : "People near you with PlayerSync can see this Syncshell under Nearby Broadcasts.\nIt stops when the scene ends.");
+            if (during && shell != null)
+            {
+                ImGui.SameLine();
+                if (Options.SmallBtn($"Start##bc{plug.Name}")) SyncPlugins.Start(plug, shell);
+            }
+            if (shell?.Open == true) ImGui.TextColored(Orange, "Anyone nearby can join this one without a password.");
+        }
+    }
+
     public override void Draw()
     {
         GameCursor.Mark();
@@ -52,6 +98,7 @@ public sealed class SceneWindow : Window
             if (Options.Btn("Start")) { Scenes.Start(title.Trim() == "" ? "A scene" : title.Trim(), cfg.SceneListed); title = ""; }
             var listed = cfg.SceneListed;
             if (ImGui.Checkbox("Anyone on your data centre can find it under Tonight", ref listed)) { cfg.SceneListed = listed; cfg.Save(); }
+            Broadcasts(w, false);
             ImGui.Dummy(new Vector2(1, 10 * S));
             using (Use(Menu)) ImGui.TextColored(Gold, "Scenes where you are");
             if (Scenes.State.Here.Count == 0) ImGui.TextColored(Soft, "None right now.");
@@ -77,6 +124,7 @@ public sealed class SceneWindow : Window
         ImGui.TextColored(White, line);
         ImGui.PopTextWrapPos();
 
+        if (cur.Owner == c.Name && cur.OwnerWorld == c.World) Broadcasts(w, true);
         ImGui.Dummy(new Vector2(1, 8 * S));
         ImGui.TextColored(Teal, "Roll");
         ImGui.SameLine();

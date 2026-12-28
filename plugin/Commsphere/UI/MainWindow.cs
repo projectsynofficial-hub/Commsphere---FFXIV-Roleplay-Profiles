@@ -256,6 +256,7 @@ public sealed partial class MainWindow : Window
         // one menu, like the game's, on Home. Every other page has Back in the header, and HELP says where you are
         var home = Page == Page.Party && itemsFor == null && giveTo == null && bankFor == null;
         var wide = home || Page is Page.Items or Page.Workshop;
+        AfterLink();
         if (!wide && Page != Page.Characters) HelpStrip(min.X, max.X, top, WhereHelp());
         var lx = min.X + (wide ? 40 : 64) * S;
         var lw = 400 * S;
@@ -381,7 +382,8 @@ public sealed partial class MainWindow : Window
     private string WhereHelp() => Page switch
     {
         Page.Broadcast => CommandHelp("My status"),
-        Page.Cards => "Your profiles. A character shows the one it's using.",
+        Page.Cards when Ses.Current is { } c && Ses.CardById(c.ActiveCard) == null && Ses.Me?.Cards.Count > 0 => $"{c.Name} isn't using a profile yet. Pick one, then Use it.",
+        Page.Cards => "The pages people read. Each character uses one, and can share it.",
         Page.Pets => "Profiles for your pets, minions and mounts.",
         Page.Bonds => "Who your character is something to.",
         Page.Thanks => "Notes from people you've played with.",
@@ -687,6 +689,33 @@ public sealed partial class MainWindow : Window
         ImGui.PopTextWrapPos();
     }
 
+    /// <summary>The character you're playing isn't linked: says so, with the way there.</summary>
+    private void NeedLink(Vector2 panelMin, string why)
+    {
+        var who = Session.LocalCharacter()?.Name ?? "This character";
+        PanelText(panelMin, $"{who} isn't linked yet", why);
+        if (Options.Plate("Link this character", panelMin + new Vector2(30, 112) * S, 220 * S)) ToLink();
+    }
+
+    /// <summary>Opens the page that links the character you're playing.</summary>
+    private void ToLink()
+    {
+        selChar = -1;
+        picFor = null;
+        Page = Page.Characters;
+    }
+
+    /// <summary>Once a character's linked: straight to its profile, ready to fill in.</summary>
+    private void AfterLink()
+    {
+        if (Ses.JustLinked == 0) return;
+        selChar = Ses.JustLinked;
+        Ses.JustLinked = 0;
+        selCard = Ses.Me?.Characters.FirstOrDefault(x => x.Id == selChar)?.ActiveCard;
+        show = Show.About;
+        Page = Page.Cards;
+    }
+
     // ---------- Broadcast ----------
 
     private void BroadcastPage(float lx, float lw, float top, Vector2 pMin, Vector2 pMax, Vector2 max)
@@ -695,7 +724,7 @@ public sealed partial class MainWindow : Window
         Panel(pMin, pMax);
         if (c == null || Ses.Me == null)
         {
-            PanelText(pMin, "Link this character first", "Go to Characters to link the character you're playing. Then you can go In Character and pick which profile it uses.");
+            NeedLink(pMin, "Your status belongs to the character you're playing.");
             return;
         }
 
@@ -803,15 +832,18 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        // whose page this is: the character you're playing, and the profile it uses
+        WhoUses(lx, lw, top - 6 * S, me);
+        top += 78 * S;
         ColumnHeader(lx, lw, top, "Name", "Used by", "Ver.");
-        var listH = FillList(top, pMax, 262 * S, 6);
+        var listH = FillList(top, pMax, 150 * S, 5);
         ImGui.SetCursorScreenPos(new Vector2(lx - 40 * S, top + 12 * S));
         Options.PushFieldStyle();
         if (ImGui.BeginChild("##cardlist", new Vector2(lw + 40 * S, listH)))
         {
             ImGui.SetWindowFontScale(Blitz.Fs);
             var y = ImGui.GetCursorScreenPos().Y;
-            foreach (var card in me.Cards)
+            foreach (var card in me.Cards.OrderBy(k => k.Id == Ses.Current?.ActiveCard ? 0 : 1))   // the one you're using first
             {
                 var wornBy = string.Join(", ", me.Characters.Where(ch => ch.ActiveCard == card.Id).Select(ch => ch.Name.Split(' ')[0]));
                 if (ListRow($"##card{card.Id}", lx, lw, y, selCard == card.Id, card.Label, White, wornBy == "" ? "-" : wornBy, wornBy == "" ? Soft : Green, $"{card.V.C + card.V.A + card.V.M - 2}", Orange))
@@ -821,7 +853,13 @@ public sealed partial class MainWindow : Window
                 y += 40 * S;
             }
             if (ListRow("##newcard", lx, lw, y, false, "+ New profile", LightAqua))
-                Ses.NewCard("New profile", made => { selCard = made.Id; edit.Open(made); });
+                Ses.NewCard("New profile", made =>
+                {
+                    selCard = made.Id;
+                    edit.Open(made);
+                    // (a character without one starts using it)
+                    if (Ses.Current is { } cc && Ses.CardById(cc.ActiveCard) == null) Ses.WearNew(cc, made.Id);
+                });
             y += 40 * S;
             if (ListRow("##import", lx, lw, y, false, "Import profile code", LightAqua))
                 ImGui.OpenPopup("importpop");
@@ -833,7 +871,7 @@ public sealed partial class MainWindow : Window
         ImGui.EndChild();
         Options.PopFieldStyle();
 
-        var card0 = Ses.CardById(selCard) ?? me.Cards.FirstOrDefault();
+        var card0 = Ses.CardById(selCard) ?? Ses.CardById(Ses.Current?.ActiveCard) ?? me.Cards.FirstOrDefault();
         selCard = card0?.Id;
         if (show is Show.Notes or Show.Pets) show = Show.About;
 
@@ -854,8 +892,9 @@ public sealed partial class MainWindow : Window
         if (Options.Plate("Edit this profile", new Vector2(lx + 10 * S, ay), 190 * S))
             edit.Open(card0);
         var worn = c != null && c.ActiveCard == card0.Id;
-        if (c != null && !worn && Options.Plate("Use it", new Vector2(lx + 215 * S, ay), 150 * S))
+        if (c != null && !worn && Options.Plate($"Use it for {c.Name.Split(' ')[0]}", new Vector2(lx + 215 * S, ay), 180 * S))
             Ses.Wear(c, card0.Id);
+        if (c == null && Session.LocalCharacter() is { } lc && Options.Plate($"Link {lc.Name.Split(' ')[0]} to use it", new Vector2(lx + 215 * S, ay), 180 * S)) ToLink();
         if (worn)
             using (Use(Small)) Text(new Vector2(lx + 215 * S, ay + 8 * S), $"{c!.Name.Split(' ')[0]} is using this", Green);
 
@@ -866,6 +905,28 @@ public sealed partial class MainWindow : Window
             ("Del", "Delete", () => Confirm.Ask($"Delete \"{card0.Label}\"?",
                 "This profile is deleted for good. Copy its code first if you might want it back.",
                 "Delete profile", () => { Ses.DeleteCard(card0.Id); selCard = null; })));
+    }
+
+    /// <summary>The character you're playing and which profile it uses, over the list. Selecting it goes to your characters.</summary>
+    private void WhoUses(float lx, float lw, float y, MeResponse me)
+    {
+        if (Session.LocalCharacter() is not { } who) return;
+        var c = Ses.Current;
+        var card = c == null ? null : Ses.CardById(c.ActiveCard);
+        var a = new Vector2(lx, y);
+        var b = new Vector2(lx + lw, y + 60 * S);
+        var (clicked, hov) = Hit("##whouses", a, b - a);
+        BlueBar(a, b);
+        DL.AddRect(a, b, U(card == null || hov ? Gold : BarEdge), 0, ImDrawFlags.None, (card == null ? 2f : 1.4f) * S);
+        if (hov) Cursor(new Vector2(a.X - 6 * S, (a.Y + b.Y) / 2));
+        using (Use(Menu)) Text(a + new Vector2(16, 7) * S, Fit(who.Name, lw - 32 * S), White);
+        using (Use(Small))
+            Text(a + new Vector2(16, 35) * S, Fit(c == null ? "Not linked yet, so it can't use a profile. Select to link it."
+                : card == null ? me.Cards.Count == 0 ? "No profile yet. Make one below." : "No profile yet. Pick one below, then Use it." : $"Uses {card.Label}", lw - 32 * S), card == null ? Gold : Aqua);
+        if (!clicked) return;
+        Sfx.Request(Sfx.Kind.Confirm);
+        if (c == null) ToLink();
+        else { selChar = c.Id; Page = Page.Characters; }
     }
 
     private void ImportPopup()
@@ -1258,7 +1319,8 @@ public sealed partial class MainWindow : Window
         var x0 = lx;
         var cmdW = 230 * S;
         var cmdX = pMax.X - cmdW;
-        var x1 = cmdX - 24 * S;
+        var linking = selChar == -1 && Ses.Current == null;
+        var x1 = (linking ? pMin.X : cmdX) - 24 * S;   // linking needs the room
         var y = top - 6 * S;
 
         // picking a screenshot for a character takes the whole area
@@ -1319,7 +1381,7 @@ public sealed partial class MainWindow : Window
         // the right column: linking, or the selected character's commands
         if (selChar == -1)
         {
-            var linkMin = new Vector2(cmdX - 200 * S, top + 40 * S);
+            var linkMin = new Vector2(pMin.X, top + 40 * S);
             Panel(linkMin, pMax);
             LinkFlow(linkMin, pMax);
             return;
@@ -1401,7 +1463,7 @@ public sealed partial class MainWindow : Window
         var infoRight = bc.X - badgeR - 14 * S;
         using (Use(Small))
         {
-            var l1 = worn != null ? $"Profile: {worn.Label}" : "No profile";
+            var l1 = w < 480 * S ? "" : worn != null ? $"Profile: {worn.Label}" : "No profile";   // (no room while linking)
             var l2 = ch.World + (ch.Listed ? "" : "  \u00B7  hidden");
             var iw = Math.Max(Measure(l1).X, Measure(l2).X);
             Text(new Vector2(infoRight - Measure(l1).X, p.Y + 12 * S), l1, Aqua);
@@ -1422,43 +1484,70 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private string codeCopied = "";
+
     private void LinkFlow(Vector2 pMin, Vector2 pMax)
     {
         var x = pMin.X + 30 * S;
-        var w = pMax.X - x - 30 * S;
-        using (Use(Blitz.Title)) Text(new Vector2(x, pMin.Y + 24 * S), "Link this character", White);
+        var end = pMax.X - 30 * S;
+        var w = end - x;
+        var who = Session.LocalCharacter();
+        using (Use(Blitz.Title)) Text(new Vector2(x, pMin.Y + 24 * S), Fit($"Link {who?.Name ?? "this character"}", w), White);
         VioletLine(x - 4 * S, pMax.X - 26 * S, pMin.Y + 66 * S);
-        ImGui.SetCursorScreenPos(new Vector2(x, pMin.Y + 84 * S));
-        WrapAt(x + w);
-        ImGui.TextColored(White, "Commsphere checks a character is yours with a short code in your Lodestone profile. You can delete the code once you're linked.");
-        ImGui.PopTextWrapPos();
+        var y = pMin.Y + 80 * S;
+        XivAuth.Look();
+        float Say(string t, Vector4 col, float at) { using (Use(Small)) return TextWrapped(new Vector2(x, at), t, col, end); }
 
-        Options.PushFieldStyle();
-        var p = Ses.Pending;
+        var p = who is { } w0 && Ses.PendingFor == Configuration.Key(w0.Name, w0.World) ? Ses.Pending : null;   // (a code is for one character)
         if (p == null)
         {
-            using (Use(Small)) Text(new Vector2(x, pMin.Y + 150 * S), "Lodestone profile link (optional, helps if your name is common)", Teal);
-            ImGui.SetCursorScreenPos(new Vector2(x, pMin.Y + 172 * S));
+            if (XivAuth.Offered)
+            {
+                using (Use(Menu)) Text(new Vector2(x, y), "With XIVAuth", Gold);
+                y = Say("No code to paste. It opens your browser, you pick your characters, and they're all linked at once. If you use it for Snowcloak or anything else, your characters are there already.", White, y + 28 * S) + 10 * S;
+                if (XivAuth.Waiting)
+                {
+                    using (Use(Small)) Text(new Vector2(x, y + 8 * S), "Waiting for your browser", Aqua);
+                    if (Options.Plate("Stop", new Vector2(x + 220 * S, y), 100 * S)) XivAuth.Cancel();
+                }
+                else if (Options.Plate("Link with XIVAuth", new Vector2(x, y), 220 * S)) Ses.LinkXivAuth();
+                y += 56 * S;
+                using (Use(Menu)) Text(new Vector2(x, y), "With a Lodestone code", Gold);
+                y += 28 * S;
+            }
+            y = Say("Commsphere checks the character is yours with a short code in your Lodestone profile. You can delete it once you're linked.", White, y) + 12 * S;
+            if (Options.Plate("Get my code", new Vector2(x, y), 220 * S))
+                Ses.StartLink(lodestoneInput);
+            y = Say("Can't find your character? Paste its Lodestone link here first:", Soft, y + 48 * S) + 6 * S;
+            Options.PushFieldStyle();
+            ImGui.SetCursorScreenPos(new Vector2(x, y));
             ImGui.SetNextItemWidth(w);
             ImGui.InputText("##lodestone", ref lodestoneInput, 200);
             Options.PopFieldStyle();
-            if (Options.Plate("1. Get my code", new Vector2(x, pMin.Y + 216 * S), 200 * S))
-                Ses.StartLink(lodestoneInput);
             return;
         }
-        Options.PopFieldStyle();
 
-        using (Use(Menu)) Text(new Vector2(x, pMin.Y + 150 * S), "1. Your code", Teal);
-        using (Use(Num)) Text(new Vector2(x + 160 * S, pMin.Y + 146 * S), p.Code, Orange);
-        if (Options.Plate("Copy", new Vector2(x + 400 * S, pMin.Y + 146 * S), 80 * S))
-            ImGui.SetClipboardText(p.Code);
-        using (Use(Menu)) Text(new Vector2(x, pMin.Y + 200 * S), "2. Paste it in your Lodestone Character Profile and save", Teal);
-        if (Options.Plate("Open Lodestone profile settings", new Vector2(x, pMin.Y + 234 * S), 300 * S))
+        // the code goes on the clipboard by itself
+        if (codeCopied != p.Code) { codeCopied = p.Code; ImGui.SetClipboardText(p.Code); }
+        using (Use(Menu)) Text(new Vector2(x, y), "1. Your code", Teal);
+        y += 30 * S;
+        float cw, ch;
+        using (Use(Num)) { (cw, ch) = (Measure(p.Code).X, Measure(p.Code).Y); Text(new Vector2(x + 18 * S, y + (32 * S - ch) / 2), p.Code, Orange); }
+        if (Options.Plate("Copy", new Vector2(x + cw + 40 * S, y), 90 * S)) { ImGui.SetClipboardText(p.Code); Ses.Note("Code copied."); }
+        using (Use(Small)) Text(new Vector2(x + cw + 146 * S, y + 8 * S), "Already copied, ready to paste.", Soft);
+        y += 50 * S;
+        using (Use(Menu)) Text(new Vector2(x, y), "2. Paste it in your Lodestone profile and save", Teal);
+        y = Say($"The Lodestone changes one character at a time. If it's on another one, switch to {who?.Name} first.", White, y + 28 * S) + 10 * S;
+        if (Options.Plate("Switch character", new Vector2(x, y), 190 * S))
+            Util.OpenLink("https://na.finalfantasyxiv.com/lodestone/account/select_character/");
+        if (Options.Plate("Open my profile there", new Vector2(x + 206 * S, y), 230 * S))
             Util.OpenLink(p.EditUrl);
-        using (Use(Menu)) Text(new Vector2(x, pMin.Y + 290 * S), "3. Verify (wait a minute if it can't see the code yet)", Teal);
-        if (Options.Plate("Verify", new Vector2(x, pMin.Y + 324 * S), 140 * S))
+        y += 54 * S;
+        using (Use(Menu)) Text(new Vector2(x, y), "3. Come back and press Verify", Teal);
+        y = Say("If it can't see the code yet, give the Lodestone a minute.", White, y + 28 * S) + 10 * S;
+        if (Options.Plate("Verify", new Vector2(x, y), 190 * S))
             Ses.Verify();
-        if (Options.Plate("Start over", new Vector2(x + 160 * S, pMin.Y + 324 * S), 140 * S))
+        if (Options.Plate("Start over", new Vector2(x + 206 * S, y), 140 * S))
             Ses.StartLink(lodestoneInput);
     }
 

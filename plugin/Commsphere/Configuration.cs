@@ -91,6 +91,8 @@ public class Configuration : IPluginConfiguration
     public bool TutorialSeen { get; set; }               // the tutorial opens by itself until it's been closed once
     public bool ChatLinks { get; set; } = true;          // [Item|IT-...] tags in chat become gold clickable links
     public bool SceneListed { get; set; }                // your scenes show under Tonight on other people's Home
+    public Dictionary<string, string> SceneShells { get; set; } = new();   // sync plugin -> the Syncshell your scenes broadcast on it
+    public List<SceneBroadcast> SceneBroadcasts { get; set; } = new();     // on right now, to be put back when the scene ends
     public bool ShowSpheres { get; set; } = true;        // memory spheres float where they were left
     public HashSet<string> SpheresPlayed { get; set; } = new();
     public Dictionary<long, long> MemorySeen { get; set; } = new();   // character id -> the newest memory they've looked at

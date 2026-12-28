@@ -144,6 +144,7 @@ public static class Scenes
         Story.BondsMarked(s.BondMark);
         Story.GroupNews(s.GroupInvites, s.GroupAsks);
         lastScene = cur?.Id ?? "";
+        SyncPlugins.SceneIs(lastScene);
         lastRoll = cur?.Rolls.Count > 0 ? cur.Rolls.Max(r => r.Id) : lastRoll;
         if (cur == null) lastRoll = 0;
         State = s;
@@ -153,7 +154,7 @@ public static class Scenes
     public static void Start(string title, bool listed)
     {
         if (Plugin.Session.Current is not { } c || RpMap.Where() is not { } p) { Plugin.Session.Note("Step into the world first.", true); return; }
-        Plugin.Session.Act(api => api.StartScene(c.Id, title, p, listed), _ => Refresh(), "Scene started. People nearby can join it from their Scene window.");
+        Plugin.Session.Act(api => api.StartScene(c.Id, title, p, listed), _ => { Refresh(); Plugin.Framework.RunOnFrameworkThread(SyncPlugins.SceneStarts); }, "Scene started. People nearby can join it from their Scene window.");
     }
 
     public static void Act(string what, string id, string spec = "", string label = "")

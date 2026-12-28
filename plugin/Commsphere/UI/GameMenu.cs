@@ -105,6 +105,13 @@ public static unsafe class GameMenu
                 RpTag.Send("/friendlist add <t>");
                 Plugin.Framework.RunOnTick(() => Plugin.Tm.Target = was, TimeSpan.FromMilliseconds(100));
             });
+        // asking to pair on the sync plugins you have running, for someone near enough to be asked
+        if (near != null && !Plugin.Cs.IsPvPExcludingDen && SyncPlugins.Loaded.Count > 0)
+        {
+            gap = true;
+            foreach (var sync in SyncPlugins.Loaded) { var s = sync; Add($"Pair on {s.Name}", () => SyncPlugins.Pair(s, name, () => Find(name, home))); }
+            gap = true;
+        }
         if (inParty && leader && !duty)
         {
             var who = partyCid;
