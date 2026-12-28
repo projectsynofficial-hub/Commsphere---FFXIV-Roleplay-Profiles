@@ -65,12 +65,63 @@ public static unsafe class SyncPlugins
 
     // ---------- pairing ----------
 
+    /// <summary>Whether someone can be asked to pair right now, or why not.</summary>
+    public enum Can { Ask, Paired, Far, Offline }
+
+    public static Can State(Plug plug, string name, IPlayerCharacter? near)
+    {
+        try
+        {
+            if (Services(plug) is { } p && plug.Broadcasts)   // (Snowcloak's insides aren't looked at)
+            {
+                var mare = plug.Name == "PlayerSync";
+                var api = Need(Service(p.S, p.A, mare ? "MareSynchronos.WebAPI.ApiController" : "LightlessSync.WebAPI.ApiController"), "ApiController");
+                if (Get(api, "IsConnected") is false) return Can.Offline;
+                var from = mare ? Service(p.S, p.A, "MareSynchronos.PlayerData.Pairs.PairManager")
+                    : Service(p.S, p.A, "LightlessSync.UI.Services.PairUiService") is { } ui ? Ask(ui, "GetSnapshot") : null;
+                foreach (var pair in Get(Need(from, "pairs"), "DirectPairs") as IEnumerable ?? Array.Empty<object>())
+                {
+                    if (Get(pair, "IndividualPairStatus")?.ToString() != "Bidirectional") continue;
+                    // it only knows who a pair is while they're around
+                    if (near != null && Get(pair, mare ? "Address" : "PlayerCharacter") is nint at && at == near.Address || Get(pair, "PlayerName") as string == name) return Can.Paired;
+                }
+            }
+        }
+        catch (Exception e) { Plugin.Log.Debug(e, $"Commsphere: {plug.Name}'s pairs"); }
+        return near == null ? Can.Far : Can.Ask;
+    }
+
+    /// <summary>What a menu says for it.</summary>
+    public static string Says(Plug plug, Can can) => can switch
+    {
+        Can.Paired => $"Paired on {plug.Name}",
+        Can.Far => $"Pair on {plug.Name} (too far away)",
+        Can.Offline => $"Pair on {plug.Name} (not connected)",
+        _ => $"Pair on {plug.Name}",
+    };
+
     private static bool asking;
 
     /// <summary>Asks someone near you to pair: opens the game's own menu on them and picks the plugin's option there.</summary>
     public static void Pair(Plug plug, string name, Func<IPlayerCharacter?> find)
     {
-        if (asking || find() is not { } o) return;
+        if (asking) return;
+        asking = true;
+        // picked from the game's own menu? that one has to be gone first
+        var waits = 0;
+        void When()
+        {
+            var open = (AtkUnitBase*)Plugin.Gui.GetAddonByName("ContextMenu", 1).Address;
+            if (open != null && open->IsVisible && ++waits < 60) { Plugin.Framework.RunOnTick(When, delayTicks: 1); return; }
+            asking = false;
+            if (find() is { } o) Send(plug, name, o);
+            else Plugin.Chat.PrintError($"Commsphere: {name} isn't near you any more.");
+        }
+        Plugin.Framework.RunOnTick(When, delayTicks: 1);
+    }
+
+    private static void Send(Plug plug, string name, IPlayerCharacter o)
+    {
         asking = true;
         // (it asks whoever's targeted: point at them for a moment, then put your target back)
         var (was, soft) = (Plugin.Tm.Target, Plugin.Tm.SoftTarget);
@@ -125,13 +176,13 @@ public static unsafe class SyncPlugins
         {
             var t = v[MenuHead + i];
             if ((byte)((int)t.Type & 0xF) is not (6 or 8 or 10) || t.String.Value == null) continue;   // a string, of any of its kinds
-            if (Says(MemoryHelper.ReadSeStringNullTerminated((nint)t.String.Value).TextValue, says)) return i;
+            if (Matches(MemoryHelper.ReadSeStringNullTerminated((nint)t.String.Value).TextValue, says)) return i;
         }
         return -1;
     }
 
     /// <summary>The option's own words, maybe behind one letter and a space.</summary>
-    internal static bool Says(string text, string option)
+    internal static bool Matches(string text, string option)
     {
         text = text.Trim();
         return text == option || (text.EndsWith(" " + option, StringComparison.Ordinal) && text.Length <= option.Length + 3);
@@ -345,10 +396,12 @@ public static unsafe class SyncPlugins
         return Field(o.GetType(), name)?.GetValue(o);
     }
 
-    internal static void Call(object o, string name, params object?[] with)
+    internal static void Call(object o, string name, params object?[] with) => Ask(o, name, with);
+
+    private static object? Ask(object o, string name, params object?[] with)
     {
         var m = o.GetType().GetMethods(Every).FirstOrDefault(x => x.Name == name && x.GetParameters().Length == with.Length) ?? throw new MissingMethodException(o.GetType().Name, name);
-        m.Invoke(o, with);
+        return m.Invoke(o, with);
     }
 
     /// <summary>Whether a set of flags has the one with this name.</summary>

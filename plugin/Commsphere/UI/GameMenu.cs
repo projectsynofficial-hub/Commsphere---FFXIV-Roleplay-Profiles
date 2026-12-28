@@ -105,13 +105,7 @@ public static unsafe class GameMenu
                 RpTag.Send("/friendlist add <t>");
                 Plugin.Framework.RunOnTick(() => Plugin.Tm.Target = was, TimeSpan.FromMilliseconds(100));
             });
-        // asking to pair on the sync plugins you have running, for someone near enough to be asked
-        if (near != null && !Plugin.Cs.IsPvPExcludingDen && SyncPlugins.Loaded.Count > 0)
-        {
-            gap = true;
-            foreach (var sync in SyncPlugins.Loaded) { var s = sync; Add($"Pair on {s.Name}", () => SyncPlugins.Pair(s, name, () => Find(name, home))); }
-            gap = true;
-        }
+        if (Sync(name, world) is { Count: > 0 } sync) { list.AddRange(sync); gap = true; }
         if (inParty && leader && !duty)
         {
             var who = partyCid;
@@ -124,6 +118,21 @@ public static unsafe class GameMenu
             list.Add(new MainWindow.MenuItem(on ? "Make Moderator" : "Remove Moderator", () => Moderators.Ask(name, world, on), Danger: !on, Gap: true));
         }
         if (near != null) Add("More game options", () => { if (Find(name, home) is { } o) AgentHUD.Instance()->OpenContextMenuFromTarget((GameObject*)o.Address); });
+    }
+
+    /// <summary>Asking to pair on each sync plugin you have running. One that can't right now is still there, and says why.</summary>
+    public static List<MainWindow.MenuItem> Sync(string name, string world)
+    {
+        var list = new List<MainWindow.MenuItem>();
+        if (Plugin.Cs.IsPvPExcludingDen || SyncPlugins.Loaded.Count == 0) return list;
+        var home = (ushort)Plugin.Dm.GetExcelSheet<Lumina.Excel.Sheets.World>().FirstOrDefault(w => w.Name.ExtractText() == world).RowId;
+        var near = Find(name, home);
+        foreach (var plug in SyncPlugins.Loaded)
+        {
+            var can = SyncPlugins.State(plug, name, near);
+            list.Add(new MainWindow.MenuItem(SyncPlugins.Says(plug, can), () => SyncPlugins.Pair(plug, name, () => Find(name, home)), Gap: list.Count == 0, Off: can != SyncPlugins.Can.Ask));
+        }
+        return list;
     }
 
     /// <summary>Whether they're in your party (a cross-world one too), how many are, and whether you lead it.</summary>

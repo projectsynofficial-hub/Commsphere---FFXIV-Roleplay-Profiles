@@ -294,6 +294,15 @@ public sealed class Plugin : IDalamudPlugin
         }
 
         args.AddMenuItem(UI.NativeMenuIcon.Line("Open profile", () => Main.ShowPlayer(name, world)));
+        // the sync plugins put their own option on someone you click out in the world; from chat and lists it's only here
+        foreach (var item in UI.GameMenu.Sync(name, world))
+        {
+            var world3d = string.IsNullOrEmpty(args.AddonName);
+            if (item.Off ? !world3d || !item.Label.StartsWith("Paired") : world3d) continue;
+            var line = UI.NativeMenuIcon.Line(item.Label, item.Do);
+            line.IsEnabled = !item.Off;
+            args.AddMenuItem(line);
+        }
         if (UI.Moderators.Offer(name, world) is { } add) args.AddMenuItem(UI.NativeMenuIcon.Line(add ? "Make Moderator" : "Remove Moderator", () => UI.Moderators.Ask(name, world, add)));
         // someone near you who's on Commsphere: hand them something
         if (Session.Current != null && Cache.GetGentle(name, world) is { Found: true, Card: not null } &&

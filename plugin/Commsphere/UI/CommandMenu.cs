@@ -11,7 +11,7 @@ namespace Commsphere.UI;
 /// </summary>
 public sealed partial class MainWindow
 {
-    public readonly record struct MenuItem(string Label, Action Do, bool Danger = false, bool Gap = false);
+    public readonly record struct MenuItem(string Label, Action Do, bool Danger = false, bool Gap = false, bool Off = false);   // Off: shown, but can't be picked
 
     /// <summary>Right-click on this rect (in the current window) opens the menu with these items.</summary>
     private void RightClickMenu(Vector2 a, Vector2 b, string title, Func<List<MenuItem>> items)
@@ -162,9 +162,10 @@ public sealed class CommandMenuWindow : Dalamud.Interface.Windowing.Window
                 var ra = new Vector2(a.X + 8 * S, y);
                 var rb = new Vector2(b.X - 8 * S, y + rowH);
                 var (clicked, hov) = Hit($"##cm{item.Label}", ra, rb - ra);
+                if (item.Off) hov = clicked = false;
                 if (hov)
                     dl.AddRectFilledMultiColor(ra, rb, U(0.36f, 0.2f, 0.85f, 0.85f), U(0.36f, 0.2f, 0.85f, 0.25f), U(0.36f, 0.2f, 0.85f, 0.25f), U(0.36f, 0.2f, 0.85f, 0.85f));
-                var col = item.Danger ? (hov ? new Vector4(1f, 0.6f, 0.6f, 1f) : Red) : hov ? White : new Vector4(0.85f, 0.93f, 1f, 0.95f);
+                var col = item.Off ? Dim with { W = 0.45f } : item.Danger ? (hov ? new Vector4(1f, 0.6f, 0.6f, 1f) : Red) : hov ? White : new Vector4(0.85f, 0.93f, 1f, 0.95f);
                 var ls = Measure(item.Label);
                 Text(new Vector2(ra.X + 26 * S, y + (rowH - ls.Y) / 2), item.Label, col);
                 if (hov) Cursor(new Vector2(ra.X - 6 * S, y + rowH / 2));

@@ -149,6 +149,9 @@ public sealed partial class MainWindow
                 ("F", "Refresh", () => { Plugin.Cache.Forget(); Workshop.Load(); }));
         else
             Hints(new Vector2(x0, 0), max,
+            [
+                .. SyncPlugins.Loaded.Count > 0 && !Plugin.Cs.IsPvPExcludingDen
+                    ? new (string, string, Action)[] { ("P", "Pair", () => Plugin.Menu.Open(prof.Name, GameMenu.Sync(prof.Name, prof.World), ImGui.GetMousePos())) } : [],
                 ("B", "Bond", () => ImGui.OpenPopup("bondpop")),
                 ("I", "Ignore", () => { Cfg.Ignored.Add(key); Cfg.Save(); }),
                 ("M", Cfg.FlaggedMature.Contains(key) ? "Unflag mature" : "Flag mature", () =>
@@ -168,7 +171,8 @@ public sealed partial class MainWindow
                     Ses.Note("Copied. Paste it into any chat line: Commsphere players can click it to open this profile.");
                 }),
                 ("R", "Report", () => ImGui.OpenPopup("reportpop")),
-                ("F", "Refresh", () => Plugin.Cache.Forget()));
+                ("F", "Refresh", () => Plugin.Cache.Forget()),
+            ]);
         ThankPopup(prof);
         BondPopup(prof);
         QuickPopup();
