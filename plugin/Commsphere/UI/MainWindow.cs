@@ -635,7 +635,9 @@ public sealed partial class MainWindow : Window
             case Page.Journal:
                 if (sphereEdit != null && journalTab == 2) { if (!dry) { sphereEdit = null; Story.Recording = null; } return true; }
                 break;
-            case Page.Quests: return QuestBack(dry);
+            case Page.Quests:
+                if (QuestBack(dry)) return true;
+                break;
             case Page.Workshop:
                 if (wsTab == 1 && synthReturn is { } from) { if (!dry) { Page = from; synthReturn = null; wsTab = 0; } return true; }
                 if (wsTab == 0 && wsEdit != null) { if (!dry) wsEdit = null; return true; }

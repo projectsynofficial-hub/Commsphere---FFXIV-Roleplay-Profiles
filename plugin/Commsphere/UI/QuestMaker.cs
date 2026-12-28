@@ -101,6 +101,8 @@ public sealed partial class MainWindow
 
     private bool QuestBack(bool dry)
     {
+        if (questNote != null) { if (!dry) questNote = null; return true; }
+        if (questTab != 0) return false;                  // a quest left open under My quests isn't what you're looking at
         if (questAdd) { if (!dry) questAdd = false; return true; }
         if (quest != null) { if (!dry) { quest.Keep(); if (quest.Blank) { quest.Forget(); drafts?.Remove(quest); } quest = null; LoadMyQuests(); } return true; }
         return false;
