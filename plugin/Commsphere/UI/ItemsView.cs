@@ -1009,6 +1009,7 @@ public sealed partial class MainWindow
 
     private void EditCreation(WsItem it)
     {
+        if (it.IsQuest) { OpenQuest(it); return; }
         itemsTab = 3;
         wsTab = 0;
         Page = Page.Workshop;
@@ -1134,7 +1135,6 @@ public sealed partial class MainWindow
             var sh = e.Shared; o.Toggle("Anyone with the code", ref sh, "Anyone you give the code to can import a copy. Off: only you can make copies."); e.Shared = sh;
 
             if (e.IsDoc) DocumentFields(o, d);
-            else if (e.IsQuest) QuestFields(o, e);
             else
             {
                 o.Heading("Using it");
@@ -1392,75 +1392,11 @@ public sealed partial class MainWindow
         return list.ToArray();
     }
 
-    private void QuestFields(Options o, WsItem e)
+    /// <summary>What's said on a step, line by line, with answers.</summary>
+    private void TalkFields(Options o, WsItem e, QuestStep st)
     {
         var d = e.Data;
-        o.Begin("Summary", "What the quest is about, shown in the Journal.");
-        var sm = d.Summary;
-        ImGui.InputTextMultiline("##wssum", ref sm, 600, new Vector2(o.ValueW, 60 * S)); d.Summary = sm;
-        o.Finish();
-        var rw = d.Reward; o.TextField("Reward", ref rw, 200, "Told to the player: a thank you, a favour owed.", "A bag of gil, a favour owed..."); d.Reward = rw;
-        RewardFields(o, e);
-        var camp = d.Campaign; o.TextField("Campaign", ref camp, 60, "The bigger story this quest is part of. Leave empty if it stands alone."); d.Campaign = camp;
-        if (camp.Trim() != "") { var chn = d.Chapter; o.Int("Chapter", ref chn, 0, 99, "To hand over the next chapter, add \"When the quest is finished\" further down."); d.Chapter = chn; }
-
-        o.Heading("Steps");
-        if (d.Steps.Count == 0) d.Steps.Add(new QuestStep { Title = "First step" });
-        wsStep = Math.Clamp(wsStep, 0, d.Steps.Count - 1);
-        o.Begin("Step", "");
-        var names = d.Steps.Select((s, i) => $"{i + 1}. {(s.Title == "" ? "(untitled)" : s.Title)}").ToArray();
-        Options.Dropdown("##wsstep", "Step", ref wsStep, names, Math.Min(o.ValueW, 320 * S));
-        ImGui.SameLine();
-        if (d.Steps.Count < 30 && Options.Btn("Add step")) { ShiftSteps(d, wsStep + 1, 1); d.Steps.Insert(wsStep + 1, new QuestStep { Title = "Next step" }); wsStep++; }
-        ImGui.SameLine();
-        if (d.Steps.Count > 1 && Options.Btn("Remove step")) { d.Steps.RemoveAt(wsStep); ShiftSteps(d, wsStep, -1); wsStep = Math.Max(0, wsStep - 1); }
-        o.Finish();
-        var st = d.Steps[wsStep];
-        var ti = st.Title; o.TextField("Title", ref ti, 80, "The objective, e.g. \"Speak to the innkeeper\"."); st.Title = ti;
-        o.Begin("Text", "What's happening at this step.");
-        var tx = st.Text;
-        ImGui.InputTextMultiline("##wssteptext", ref tx, 1500, new Vector2(o.ValueW, 70 * S)); st.Text = tx;
-        o.Finish();
-        var hi = st.Hint; o.TextField("Hint", ref hi, 200, "Shown under the step if they're stuck."); st.Hint = hi;
-
-        // finishes by itself: reach a place, or have something in your bag
-        var gk = Math.Max(0, Array.IndexOf(GoalKeys, st.Goal?.Kind ?? ""));
-        o.Choice("Finishes when", ref gk, GoalKinds, "Leave it to Step done, or let the step finish by itself.");
-        if (gk == 0) st.Goal = null;
-        else
-        {
-            st.Goal ??= new StepGoal();
-            st.Goal.Kind = GoalKeys[gk];
-            if (gk > 2) GoalFields(o, st.Goal);
-            else if (gk == 1)
-            {
-                o.Begin("The place", "");
-                ImGui.TextColored(st.Goal.Territory > 0 ? White : Soft, st.Goal.Territory > 0 ? $"{st.Goal.Zone}{(st.Goal.Ward > 0 ? $", Ward {st.Goal.Ward}" : "")} ({st.Goal.X:0}, {st.Goal.Z:0})" : "Not set yet");
-                ImGui.SameLine();
-                if (Options.SmallBtn("Use where I'm standing") && RpMap.Where() is { } wh)
-                {
-                    st.Goal.Territory = wh.Territory; st.Goal.Ward = wh.Ward; st.Goal.Zone = wh.Zone; st.Goal.X = wh.Pos.X; st.Goal.Z = wh.Pos.Z;
-                }
-                o.Finish();
-                var rad = st.Goal.Radius; o.Int("Within (yalms)", ref rad, 3, 200, "How close they need to get."); st.Goal.Radius = rad;
-            }
-            else
-            {
-                var all = Workshop.Mine.Where(m => !m.IsQuest).ToList();
-                if (all.Count == 0) o.Note("Make the item first.", Soft);
-                else
-                {
-                    var gi = Math.Max(0, all.FindIndex(m => m.Id == st.Goal.Item));
-                    o.Choice("Having", ref gi, all.Select(m => m.Name).ToArray(), "When this is in their bag, the step finishes. Hand it to them, or hide it in a stash.");
-                    st.Goal.Item = all[gi].Id;
-                    st.Goal.ItemName = all[gi].Name;
-                    var gc = st.Goal.Count; o.Int("How many", ref gc, 1, 99, ""); st.Goal.Count = gc;
-                }
-            }
-        }
-
-        o.Heading("Talk at this step");
-        o.Note("Played one line at a time. An answer can carry on, end the talk, jump to another step or finish the quest. More adds conditions, a dice check, and things it does.");
+        o.Note("{first}, {name}, {job}, {race} and {they}, {them}, {their} become the player's own.");
         var gotoNames = GotoNames(d);
         for (var li = 0; li < st.Dialogue.Count; li++)
         {

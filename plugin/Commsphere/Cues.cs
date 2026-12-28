@@ -58,7 +58,7 @@ public static class Cues
 {
     // ---------- what a maker's things remember about you ----------
 
-    private static string NotesKey(WsItem from) => $"{Workshop.CharacterId}:{from.Maker}@{from.MakerWorld}";
+    private static string NotesKey(WsItem from) => from.By != "" ? $"{Workshop.CharacterId}:~{from.By}" : $"{Workshop.CharacterId}:{from.Maker}@{from.MakerWorld}";
 
     public static bool Knows(WsItem from, string note) =>
         Plugin.Config.StoryNotes.TryGetValue(NotesKey(from), out var l) && l.Contains(note.Trim().ToLowerInvariant());
@@ -158,7 +158,7 @@ public static class Cues
     {
         var rules = from.Data.Rules.Where(r => r.When == when && (when != "link" || string.Equals(r.Arg.Trim(), arg.Trim(), StringComparison.OrdinalIgnoreCase)) && (when != "step" || r.Step == step)).ToList();
         var reward = when == "finished" && from.Data.Rewards.Any(g => g.Item != "");
-        if (reward && quest != null) { quest.Due = true; Plugin.Config.Save(); }
+        if (reward && quest is { Test: false }) { quest.Due = true; Plugin.Config.Save(); }
         Run(from, quest, rules.Select(r => (r.Id, r.If, r.Then, r.Otherwise)).ToList(), reward);
     }
 
@@ -185,6 +185,13 @@ public static class Cues
             var said = new List<string>();
             Here(r.Then, from, quest, said);
             Say(from, said);
+        }
+        if (quest is { Test: true })
+        {
+            // only trying it out: say what would have been handed over, and carry on as if it had been
+            foreach (var r in rules.Where(r => ask.Contains(r.Id))) { var told = new List<string>(); Here(r.Then, from, quest, told); foreach (var t in r.Then.Where(t => t.Kind is "give" or "take" or "quest")) told.Add($"(Test) {(t.Kind == "take" ? "Takes" : "Gives")} {(t.N > 1 ? t.N + " " : "")}{t.ItemName}."); Say(from, told); }
+            if (reward) Say(from, ["(Test) Gives " + Workshop.RewardText(from.Data) + "."]);
+            return;
         }
         if (reward) ask.Add("reward");
         if (ask.Count == 0)
@@ -285,7 +292,7 @@ public static class Cues
     }
 
     /// <summary>Close to whoever the goal names, with them targeted. Anyone will do when it names nobody.</summary>
-    public static bool WithThem(StepGoal g, float within = 10f) => g.Npc == 0 || Target() is { } t && t.Id == g.Npc && t.Distance <= within;
+    public static bool WithThem(StepGoal g, float within = 10f) => g.Npc == 0 || g.Territory > 0 && RpMap.Where() is { } h && h.Territory == g.Territory && System.Numerics.Vector2.Distance(new(h.Pos.X, h.Pos.Z), new(g.X, g.Z)) <= within || Target() is { } t && t.Id == g.Npc && t.Distance <= within;
 
     private static string Plain(string s) => new(s.ToLowerInvariant().Where(c => char.IsLetterOrDigit(c) || c == ' ').ToArray());
 

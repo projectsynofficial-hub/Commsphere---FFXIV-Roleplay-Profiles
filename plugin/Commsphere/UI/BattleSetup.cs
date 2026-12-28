@@ -14,6 +14,7 @@ public sealed class BattleSetupWindow : Window
     private sealed class Entry { public ulong Id; public string Name = ""; public bool Ours; public int Level = 2; }
 
     private static readonly string[] Levels = ["Small", "Weaker", "Even match", "Tougher", "Boss"];
+    public static int[] PointsOf(int level) => LevelPoints[Math.Clamp(level, 0, LevelPoints.Length - 1)];
     private static readonly int[][] LevelPoints = [[3, 1, 3, 3, 2, 2], [3, 3, 3, 3, 4, 4], [5, 5, 5, 5, 5, 5], [6, 6, 6, 5, 6, 5], [16, 7, 7, 6, 6, 5]];
     private static readonly string[] StatHelp =
     [

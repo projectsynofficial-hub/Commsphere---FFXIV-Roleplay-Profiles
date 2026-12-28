@@ -11,6 +11,7 @@ import { isRp, tagListing, isSocial, dcOfWorld } from "./pf";
 import { pullXivpf } from "./xivpf";
 import { ONLINE_MS, icNow, isOn, CODE_TTL_MS, Env, HOUR, HttpError, LODESTONE, MAX_BATCH, MAX_CARDS, MAX_CHARACTERS, MAX_ICON, MAX_PETS, MAX_PICTURE, MAX_SECTION_BYTES, PET_KINDS, auth, body, hits, isAdmin, isOwner, json, limit, nameKey, now, optionalAuth, ownCharacter, randomCode, randomToken, requireAdmin, section, sha256, sniffImage, str, throttle, validName, cleanAuras, liveAuras, ensureColumns } from "./core";
 import { extendedRoutes, expireTrades } from "./extended";
+import { questRoutes } from "./quests";
 import { battleRoutes, forgetBattles } from "./battles";
 import { communityRoutes, scenesFor } from "./community";
 import { storyRoutes, bondsFor, closeIdleScenes, forgetCharacters } from "./story";
@@ -633,6 +634,11 @@ async function route(req: Request, env: Env, ctx?: ExecutionContext): Promise<Re
     if (reason.length < 3) throw new HttpError(400, "Say briefly what's wrong.");
     let reporter: string | null = null;
     if (req.headers.get("authorization")) { try { reporter = await auth(req, env); } catch { reporter = null; } }
+    // a quest whose maker's name is off it still gets reported to the right door
+    if (b.itemId) {
+      const mk = await env.DB.prepare("SELECT c.name, c.world FROM items i JOIN characters c ON c.id = i.character_id WHERE i.id = ?").bind(String(b.itemId)).first<{ name: string; world: string }>();
+      if (mk) { b.name = mk.name; b.world = mk.world; }
+    }
     await env.DB.prepare("INSERT INTO reports (reporter, name_key, card_id, reason, created) VALUES (?,?,?,?,?)")
       .bind(reporter, nameKey(String(b.name ?? ""), String(b.world ?? "")), b.cardId ?? (b.itemId ? `item:${String(b.itemId).slice(0, 40)}` : b.stashId ? `stash:${String(b.stashId).slice(0, 40)}` : b.sphereId ? `sphere:${String(b.sphereId).slice(0, 40)}` : b.postId ? `post:${String(b.postId).slice(0, 40)}` : b.teamId ? `team:${String(b.teamId).slice(0, 40)}` : b.pfId ? `pf:${Math.floor(Number(b.pfId))}` : null), reason, now()).run();
     return json({ ok: true });
@@ -848,6 +854,11 @@ async function route(req: Request, env: Env, ctx?: ExecutionContext): Promise<Re
   // Workshop: items, documents and quests people make; bags, gifts and stashes.
   if (/^\/(items|inventory|trades|stashes|carried)(\/|$)/.test(path)) {
     const r = await extendedRoutes(req, env, m, path, url);
+    if (r) return r;
+  }
+
+  if (path === "/quests" || path.startsWith("/quests/")) {
+    const r = await questRoutes(req, env, m, path, url);
     if (r) return r;
   }
 

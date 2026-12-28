@@ -209,6 +209,7 @@ public sealed class DialogueWindow : Window
             return;
         }
         this.quest = progress;
+        Heard = false;
         after = null;
         memory = false;
         lines = steps[stepIndex].Dialogue.ToList();
@@ -384,6 +385,9 @@ public sealed class DialogueWindow : Window
         }
     }
 
+    /// <summary>The last talk went all the way to its end, rather than being closed or cut short by an answer.</summary>
+    public bool Heard { get; private set; }
+
     private void Next()
     {
         line++;
@@ -391,6 +395,7 @@ public sealed class DialogueWindow : Window
         pick = 0;
         Sfx.Request(Sfx.Kind.Move);
         if (line < lines.Count) return;
+        Heard = true;
         var then = after;
         after = null;
         IsOpen = false;

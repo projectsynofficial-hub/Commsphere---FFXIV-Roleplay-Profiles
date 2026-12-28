@@ -63,6 +63,8 @@ public static class Kin
 
     private static Regex W(string any) => new($@"\b(?:{any})(?:s|es)?\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
+    public static string Called(int kind) => kind <= 0 || kind >= All.Length ? "Other fiends" : All[kind].Name;
+
     /// <summary>Which it is, by its English name, whatever language the game's in.</summary>
     public static int Of(string name, bool person)
     {

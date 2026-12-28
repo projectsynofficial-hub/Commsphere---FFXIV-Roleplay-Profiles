@@ -262,7 +262,7 @@ public sealed partial class MainWindow
         o.Y += 8 * S;
     }
 
-    private void GoalFields(Options o, StepGoal g)
+    private void GoalFields(Options o, StepGoal g, bool who = true)
     {
         switch (g.Kind)
         {
@@ -284,7 +284,7 @@ public sealed partial class MainWindow
                 o.Finish();
                 break;
         }
-        if (g.Kind is not ("emote" or "say" or "talk")) return;
+        if (!who || g.Kind is not ("emote" or "say" or "talk")) return;
         o.Begin(g.Kind == "talk" ? "Who" : "To", g.Kind == "talk" ? "They need to target them from close by." : "");
         ImGui.TextColored(g.Npc != 0 ? White : Soft, g.Npc != 0 ? g.NpcName : g.Kind == "talk" ? "Nobody yet" : "Anyone");
         ImGui.SameLine();

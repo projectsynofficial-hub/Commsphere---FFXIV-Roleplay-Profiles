@@ -537,3 +537,14 @@ CREATE INDEX IF NOT EXISTS typing_until ON typing(until);
 CREATE TABLE IF NOT EXISTS grants ( id INTEGER PRIMARY KEY AUTOINCREMENT, to_char INTEGER NOT NULL, by_account TEXT NOT NULL, data TEXT NOT NULL, created INTEGER NOT NULL );
 CREATE INDEX IF NOT EXISTS grants_to ON grants(to_char, id);
 CREATE TABLE IF NOT EXISTS boons ( character_id INTEGER PRIMARY KEY, plus TEXT NOT NULL, by_account TEXT NOT NULL, updated INTEGER NOT NULL );
+
+-- Quests: who can play each one, who has, and what they said to its maker. The quest itself is a row in items.
+CREATE TABLE IF NOT EXISTS quests ( item_id TEXT PRIMARY KEY, account_id TEXT NOT NULL, who TEXT NOT NULL DEFAULT 'me', code TEXT NOT NULL DEFAULT '', named INTEGER NOT NULL DEFAULT 0, adult INTEGER NOT NULL DEFAULT 0, done INTEGER NOT NULL DEFAULT 0, notes INTEGER NOT NULL DEFAULT 1, copies INTEGER NOT NULL DEFAULT 0, kinds TEXT NOT NULL DEFAULT '[]', card TEXT NOT NULL DEFAULT '{}', minutes INTEGER NOT NULL DEFAULT 0, anon TEXT NOT NULL DEFAULT '', from_name TEXT NOT NULL DEFAULT '', shared_at INTEGER NOT NULL DEFAULT 0, updated INTEGER NOT NULL );
+CREATE INDEX IF NOT EXISTS quests_account ON quests(account_id);
+CREATE INDEX IF NOT EXISTS quests_who ON quests(who, shared_at);
+CREATE INDEX IF NOT EXISTS quests_code ON quests(code);
+CREATE TABLE IF NOT EXISTS quest_people ( item_id TEXT NOT NULL, kind TEXT NOT NULL, ref TEXT NOT NULL, name TEXT NOT NULL, world TEXT NOT NULL DEFAULT '', PRIMARY KEY (item_id, kind, ref) );
+CREATE INDEX IF NOT EXISTS quest_people_ref ON quest_people(kind, ref);
+CREATE TABLE IF NOT EXISTS quest_runs ( item_id TEXT NOT NULL, character_id INTEGER NOT NULL, started INTEGER NOT NULL, finished INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (item_id, character_id) );
+CREATE TABLE IF NOT EXISTS quest_notes ( id INTEGER PRIMARY KEY AUTOINCREMENT, item_id TEXT NOT NULL, character_id INTEGER NOT NULL, text TEXT NOT NULL, created INTEGER NOT NULL, seen INTEGER NOT NULL DEFAULT 0 );
+CREATE INDEX IF NOT EXISTS quest_notes_item ON quest_notes(item_id);

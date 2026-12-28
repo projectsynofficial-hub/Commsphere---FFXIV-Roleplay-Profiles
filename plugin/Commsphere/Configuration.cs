@@ -100,6 +100,8 @@ public class Configuration : IPluginConfiguration
     public Dictionary<int, string> GearsetCards { get; set; } = new();   // gearset number -> card id
     // quest progress, per character: "<characterId>:<itemId>"
     public Dictionary<string, QuestProgress> Quests { get; set; } = new();
+    public string FollowQuest { get; set; } = "";       // the one whose trail and battles are on, by the same key
+    public List<QuestFoe> MyEnemies { get; set; } = new(); // kept to use again in any quest
     public Dictionary<string, List<string>> StoryNotes { get; set; } = new();   // what a maker's quests and items remember about a character
 
     // Mature filter: cards containing these words are hidden behind a warning until you choose to view them.
@@ -165,6 +167,8 @@ public class QuestProgress
     public long Finished { get; set; }
     public bool Due { get; set; }                       // finished, but its reward hasn't arrived yet
     public List<int> Cleared { get; set; } = new();
+    public long Arrived { get; set; }                  // when this step began, for the ones with a time limit
+    public bool Test { get; set; }   // being tried out from the Quest Maker
     public WsItem? Quest { get; set; }   // the quest as it was when last seen, so it still reads if the scroll leaves your bag
 }
 

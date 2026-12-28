@@ -14,9 +14,11 @@ import {
 } from "./core";
 import { cleanIf, cleanRules, cleanThen, changeAuras, runRules, usedRules, RULE_ID, Ran } from "./rules";
 import { dcOfWorld } from "./pf";
+import { mayPlay, refreshCard } from "./quests";
 
 const MAX_ITEM_DATA = 64 * 1024;
-const MAX_BLUEPRINTS = 1000;      // per account
+const MAX_QUEST_DATA = 192 * 1024;   // trails and enemies take room
+export const MAX_BLUEPRINTS = 1000;      // per account
 export const MAX_BAG = 200;              // stacks per character
 const MAX_STACK = 999;
 const SLOTS = ["weapon", "offhand", "head", "body", "hands", "legs", "feet", "ears", "neck", "wrists", "ring", "ring2"];
@@ -27,7 +29,7 @@ const STASH_REACH = 15;          // yalms
 const TRADE_DAYS = 7;
 const MAX_OPEN_GIVES = 60;
 const KINDS = ["item", "document", "quest"];
-const GOALS = ["place", "item", "emote", "say", "talk", "time", "weather"];
+const GOALS = ["place", "item", "emote", "say", "talk", "time", "weather", "battle", "search"];
 const STYLES = ["parchment", "letter", "book", "sphere", "plain"];
 
 type Obj = Record<string, unknown>;
@@ -43,6 +45,32 @@ const DICE = /^\s*(\d{1,2})d(\d{1,3})\s*([+-]\s*\d{1,3})?\s*$/i;
 
 /** Only weapons have an effect: one that isn't said to go anywhere can still be one by its name, which the plugin works out. */
 const slotOf = (d: Obj) => ["", "weapon"].includes(SLOTS.includes(String(d.slot)) ? String(d.slot) : "");
+
+const num = (v: unknown) => { const n = Number(v); return Number.isFinite(n) ? Math.round(Math.max(-5000, Math.min(5000, n)) * 10) / 10 : 0; };
+
+const fine = (v: unknown) => { const n = Number(v); return Number.isFinite(n) ? Math.round(Math.max(-5000, Math.min(5000, n)) * 100) / 100 : 0; };
+
+/** Somebody to fight: what it looks like (a creature by its number, or a person who's already standing there) and how tough it is. */
+const foe = (v: unknown) => {
+  const f = obj(v), size = Number(f.size);
+  return {
+    name: txt(f.name, 60), base: int(f.base, 0, 4294967295, 0), nameId: int(f.nameId, 0, 4294967295, 0), person: flag(f.person), level: int(f.level, 0, 3, 1),
+    size: Number.isFinite(size) ? Math.round(Math.max(0.3, Math.min(4, size)) * 100) / 100 : 1, ally: flag(f.ally), betrays: flag(f.ally) && flag(f.betrays),
+    t: int(f.t, 0, 100000), x: fine(f.x), y: fine(f.y), z: fine(f.z), yaw: fine(f.yaw),
+  };
+};
+const foes = (v: unknown, max: number) => arr(v, max).map(foe).filter((f) => f.base > 0);
+const LINES = ["seen", "start", "hurt", "hp", "alone", "flees", "down", "lost", "turns"];
+
+function fightOf(v: unknown) {
+  const f = obj(v);
+  return {
+    foes: foes(f.foes, 5),
+    // said when something happens: they notice you, it starts, they're first hurt, they're down to so much, their friends have gone...
+    lines: arr(f.lines, 16).map((x) => { const l = obj(x); return { at: LINES.includes(String(l.at)) ? String(l.at) : "start", hp: int(l.hp, 1, 99, 50), who: int(l.who, 0, 4, 0), text: txt(l.text, 300) }; }).filter((l) => l.text.trim()),
+    fleeHp: int(f.fleeHp, 0, 99, 0), fleeAlone: flag(f.fleeAlone), leaderOnly: flag(f.leaderOnly), song: int(f.song, 0, 65535, 0),
+  };
+}
 
 /** Keep only the fields we know, each trimmed to its size. */
 function itemData(kind: string, v: unknown): string {
@@ -87,19 +115,29 @@ function itemData(kind: string, v: unknown): string {
     out.chapter = int(d.chapter, 0, 99, 0);
     // really handed over when it's finished, once per character
     out.rewards = arr(d.rewards, 6).map((g) => ({ item: txt(obj(g).item, 24), itemName: txt(obj(g).itemName, 60), n: int(obj(g).n, 1, 99, 1) })).filter((g) => /^IT-[A-Za-z0-9]{6,20}$/.test(g.item));
+    let points = 600;                  // across the whole quest
     out.steps = arr(d.steps, 30).map((s) => {
       const st = obj(s);
       return {
         title: txt(st.title, 80),
         text: txt(st.text, 1500),
         hint: txt(st.hint, 200),
+        optional: flag(st.optional), minutes: int(st.minutes, 0, 1440, 0), onFail: ["back", "on"].includes(String(st.onFail)) ? String(st.onFail) : "", failText: txt(st.failText, 300),
+        card: flag(st.card), after: txt(st.after, 300),
+        // the way there, drawn on the player's map; a point only names its zone when it's a new one
+        trail: arr(st.trail, 200).map(obj).map((p) => ({ t: int(p.t, 0, 100000), x: num(p.x), z: num(p.z), ...(txt(p.zone, 60) ? { zone: txt(p.zone, 60) } : {}) })).filter((p) => p.t > 0 && points-- > 0),
+        spots: arr(st.spots, 8).map(obj).map((p) => ({ kind: p.kind === "ambush" ? "ambush" : "message", t: int(p.t, 0, 100000), x: num(p.x), z: num(p.z), radius: int(p.radius, 3, 40, 8), speaker: txt(p.speaker, 40), text: txt(p.text, 300), foes: foes(p.foes, 4) })).filter((p) => p.t > 0),
+        people: foes(st.people, 8),            // standing about while it's this step
+        // random battles on the way: whatever the player has set, none, or the maker's own
+        walk: ["none", "mine"].includes(String(st.walk)) ? String(st.walk) : "", walkFoes: foes(st.walkFoes, 6), walkOften: int(st.walkOften, 0, 2, 1), pace: int(st.pace, 0, 3, 0),
+        fight: obj(st.goal).kind === "battle" ? fightOf(st.fight) : null,
         // finishes by itself when you get somewhere, or have something in your bag
         goal: (() => {
           const g = obj(st.goal);
           const kind = GOALS.includes(String(g.kind)) ? String(g.kind) : "";
           if (!kind) return null;
           return {
-            kind, territory: int(g.territory, 0, 100000), ward: int(g.ward, 0, 60), x: Number(g.x) || 0, z: Number(g.z) || 0,
+            kind, territory: int(g.territory, 0, 100000), ward: int(g.ward, 0, 60), x: Number(g.x) || 0, z: Number(g.z) || 0, y: Number(g.y) || 0, seconds: int(g.seconds, 0, 60, 4),
             radius: int(g.radius, 3, 200, 10), zone: txt(g.zone, 60), item: txt(g.item, 20), itemName: txt(g.itemName, 60), count: int(g.count, 1, 99, 1),
             // an emote or a few words, maybe to someone in particular; an hour or a weather to wait for
             emote: int(g.emote, 0, 65535, 0), text: txt(g.text, 80).trim(), npc: int(g.npc, 0, 4294967295, 0), npcName: txt(g.npcName, 60),
@@ -128,7 +166,7 @@ function itemData(kind: string, v: unknown): string {
     });
   }
   const s = JSON.stringify(out);
-  if (new TextEncoder().encode(s).length > MAX_ITEM_DATA) throw new HttpError(400, "That item is too large. Shorten its pages or steps.");
+  if (new TextEncoder().encode(s).length > (kind === "quest" ? MAX_QUEST_DATA : MAX_ITEM_DATA)) throw new HttpError(400, "That item is too large. Shorten its pages or steps.");
   return s;
 }
 
@@ -138,7 +176,7 @@ export function itemOut(r: Obj) {
   return {
     id: r.id, kind: r.kind, name: r.name, icon: r.icon, quality: r.quality, data, shared: r.shared === 1,
     retired: r.retired === 1, version: r.version, maker: r.maker_name ?? "", makerWorld: r.maker_world ?? "",
-    mine: r.mine === 1, updated: r.updated,
+    mine: r.mine === 1, updated: r.updated, by: r.by_mark ?? "",
   };
 }
 
@@ -156,7 +194,9 @@ function fields(b: Obj) {
 }
 
 export const ITEM_COLS = `i.id, i.kind, i.name, i.icon, i.quality, i.data, i.shared, i.retired, i.version, i.updated,
-  mk.name AS maker_name, mk.world AS maker_world`;
+  CASE WHEN (SELECT qn.named FROM quests qn WHERE qn.item_id = i.id) = 0 THEN '' ELSE mk.name END AS maker_name,
+  CASE WHEN (SELECT qn.named FROM quests qn WHERE qn.item_id = i.id) = 0 THEN '' ELSE mk.world END AS maker_world,
+  (SELECT qn.anon FROM quests qn WHERE qn.item_id = i.id AND qn.named = 0) AS by_mark`;
 
 async function bagCount(env: Env, cid: number) {
   const r = await env.DB.prepare("SELECT COUNT(*) AS n FROM inventory WHERE character_id = ?").bind(cid).first<{ n: number }>();
@@ -294,17 +334,18 @@ export async function extendedRoutes(req: Request, env: Env, m: string, path: st
       const viewer = await optionalAuth(req, env);
       const r = await env.DB.prepare(`SELECT ${ITEM_COLS}, (i.account_id = ?) AS mine FROM items i LEFT JOIN characters mk ON mk.id = i.character_id WHERE i.id = ? AND i.hidden = 0`)
         .bind(viewer ?? "", id).first<Obj>();
-      if (!r) throw new HttpError(404, "No item with that code.");
+      if (!r || r.kind === "quest" && !await mayPlay(env, viewer, id)) throw new HttpError(404, "No item with that code.");
       return json(itemOut(r));
     }
     const account = await auth(req, env);
     const it = await env.DB.prepare("SELECT * FROM items WHERE id = ? AND account_id = ?").bind(id, account).first<Obj>();
     if (!it) throw new HttpError(404, "That isn't one of your creations.");
     if (m === "PUT" && !im[2]) {
-      await limit(env, `items:${account}`, 60, HOUR);
+      await limit(env, it.kind === "quest" ? `quests:${account}` : `items:${account}`, it.kind === "quest" ? 240 : 60, HOUR);
       const f = fields({ ...(await body<Obj>(req)), kind: it.kind });
       await env.DB.prepare("UPDATE items SET name = ?, icon = ?, quality = ?, data = ?, shared = ?, version = version + 1, updated = ? WHERE id = ?")
         .bind(f.name, f.icon, f.quality, f.data, f.shared, now(), id).run();
+      if (it.kind === "quest") await refreshCard(env, id, f.data);
       return json({ ok: true });
     }
     if (m === "DELETE" && !im[2]) {
@@ -344,8 +385,8 @@ export async function extendedRoutes(req: Request, env: Env, m: string, path: st
     const b = await body<Obj>(req);
     const c = await ownCharacter(env, account, int(b.characterId, 0, 1e12));
     const code = str(b.code, 40, "code").trim();
-    const it = await env.DB.prepare("SELECT id, account_id, shared, retired, hidden FROM items WHERE id = ?").bind(code).first<Obj>();
-    if (!it || it.hidden === 1 || it.retired === 1 || (it.shared !== 1 && it.account_id !== account))
+    const it = await env.DB.prepare("SELECT id, account_id, kind, shared, retired, hidden FROM items WHERE id = ?").bind(code).first<Obj>();
+    if (!it || it.hidden === 1 || it.retired === 1 || (it.shared !== 1 && it.account_id !== account) || it.kind === "quest" && !await mayPlay(env, account, code))
       throw new HttpError(404, "Nothing to import with that code (or its maker hasn't shared it).");
     await addToBag(env, Number(c.id), code, 1);
     return json({ ok: true });

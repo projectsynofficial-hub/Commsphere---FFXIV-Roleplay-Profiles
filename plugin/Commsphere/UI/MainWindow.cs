@@ -9,7 +9,7 @@ using static Commsphere.UI.Blitz;
 
 namespace Commsphere.UI;
 
-public enum Page { Broadcast, Cards, Pets, Items, Journal, Thanks, TunedIn, Directory, Party, Characters, Customize, Settings, Moderation, Workshop, Bonds }
+public enum Page { Broadcast, Cards, Pets, Items, Journal, Thanks, TunedIn, Directory, Party, Characters, Customize, Settings, Moderation, Workshop, Bonds, Quests }
 
 /// <summary>
 /// The one Commsphere window, laid out like TRP3 (menu on the left, list in the middle, details on the right)
@@ -36,6 +36,8 @@ public sealed partial class MainWindow : Window
             case "directory": Page = Page.Directory; dirTab = 0; break;
             case "items": Page = Page.Items; itemsTab = 0; Workshop.Load(); break;
             case "workshop": Page = Page.Workshop; itemsTab = 3; if (!Workshop.MineLoaded) Workshop.LoadCreations(); break;
+            case "quests": quest = null; OpenQuests(0); break;
+            case "play": quest = null; OpenQuests(2); break;
             case "journal": Page = Page.Journal; journalTab = 0; break;
             case "spheres": Page = Page.Journal; journalTab = 2; break;
             case "memories": Page = Page.Journal; journalTab = 1; Story.LoadMemories(); break;
@@ -255,7 +257,7 @@ public sealed partial class MainWindow : Window
 
         // one menu, like the game's, on Home. Every other page has Back in the header, and HELP says where you are
         var home = Page == Page.Party && itemsFor == null && giveTo == null && bankFor == null;
-        var wide = home || Page is Page.Items or Page.Workshop;
+        var wide = home || Page is Page.Items or Page.Workshop or Page.Quests;
         AfterLink();
         if (!wide && Page != Page.Characters) HelpStrip(min.X, max.X, top, WhereHelp());
         var lx = min.X + (wide ? 40 : 64) * S;
@@ -275,6 +277,7 @@ public sealed partial class MainWindow : Window
             case Page.Party: PartyPage(lx, top, panelMax); break;
             case Page.Items: if (itemsTab == 3) itemsTab = 0; ItemsPage(lx, top, panelMax, max); break;
             case Page.Workshop: itemsTab = 3; itemsFor = null; bankFor = null; giveTo = null; ItemsPage(lx, top, panelMax, max); break;
+            case Page.Quests: QuestsPage(lx, top, panelMax, max); break;
             case Page.Journal: JournalPage(lx, lw, top, panelMin, panelMax, max); break;
             case Page.Thanks: ProfileGroupTabs(lx, top, panelMin); ThanksPage(lx, lw, top + 40 * S, panelMin, panelMax, max); break;
             case Page.Bonds: ProfileGroupTabs(lx, top, panelMin); BondsPage(lx, lw, top + 40 * S, panelMin, panelMax, max); break;
@@ -632,6 +635,7 @@ public sealed partial class MainWindow : Window
             case Page.Journal:
                 if (sphereEdit != null && journalTab == 2) { if (!dry) { sphereEdit = null; Story.Recording = null; } return true; }
                 break;
+            case Page.Quests: return QuestBack(dry);
             case Page.Workshop:
                 if (wsTab == 1 && synthReturn is { } from) { if (!dry) { Page = from; synthReturn = null; wsTab = 0; } return true; }
                 if (wsTab == 0 && wsEdit != null) { if (!dry) wsEdit = null; return true; }

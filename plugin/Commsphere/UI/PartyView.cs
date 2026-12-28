@@ -357,7 +357,8 @@ public sealed partial class MainWindow
         "Kick From Party" => "Remove them from your party.",
         "Items" => "The bag: things you carry, gifts waiting, stashes.",
         "Give Item" => "Hand them something from your bag.",
-        "Workshop" => "Make your own items, letters, books and quests.",
+        "Workshop" => "Make your own items, letters and books.",
+        "Quests" => "Play quests people have made, and make your own.",
         "Journal" => "Your quests, memories of your scenes, and memory spheres.",
         "Profiles" => "Your profiles, pets, bonds, linked characters and look.",
         "Directory" => "Everyone on Commsphere: look people up, see who's around.",
@@ -461,6 +462,7 @@ public sealed partial class MainWindow
         {
             new("Items", () => { itemsFor = null; giveTo = null; itemsTab = waiting > 0 ? 1 : 0; Page = Page.Items; Workshop.Load(); }, Badge: waiting),
             new("Workshop", () => { itemsFor = null; giveTo = null; Page = Page.Workshop; if (!Workshop.MineLoaded) Workshop.LoadCreations(); }),
+            new("Quests", () => OpenQuests(2)),
             new("Journal", () => { Page = Page.Journal; if (Story.NewMemories > 0) journalTab = 1; }, Badge: Story.NewMemories),
             new("Profiles", () => { show = Show.About; Page = Story.BondsWaiting > 0 ? Page.Bonds : Page.Cards; }, Badge: Story.BondsWaiting),
             new("Directory", () => { if (Story.GroupsWaiting > 0) OpenNews("groups"); else { show = Show.About; Page = Page.Directory; } }, Badge: Story.GroupsWaiting),

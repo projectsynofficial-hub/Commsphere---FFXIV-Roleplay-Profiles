@@ -163,7 +163,11 @@ public static unsafe partial class CombatStage
             if (Of(f) is { } a) { if (!f.Up) a.Pose(Fallen, Fall); else if (f.Low) a.Pose(Winded, WindedStart); }
     }
 
-    public static bool Start(List<Fighter> who, bool online = false, Func<bool>? replay = null)
+    /// <summary>A quest's own choice of music for the next one, 0 for yours.</summary>
+    public static int Tune;
+
+    /// <param name="private_">Nobody else can see who it's with, so they aren't shown it.</param>
+    public static bool Start(List<Fighter> who, bool online = false, Func<bool>? replay = null, bool private_ = false)
     {
         if (Watching) Stop();
         if (Fight != null || CantStart() != "" || !who.Any(f => f.Ours) || who.All(f => f.Ours)) return false;
@@ -176,7 +180,7 @@ public static unsafe partial class CombatStage
         testing = !online;
         if (!online && Cfg.FullOverdrive && Plugin.Session.Moderator) foreach (var f in who.Where(f => f.Me)) f.Overdrive = 1;
         Open(replay != null);
-        if (!online) Spectate.Show(who);
+        if (!online && !private_) Spectate.Show(who);
         return true;
     }
 
@@ -259,7 +263,9 @@ public static unsafe partial class CombatStage
     {
         if (Fight == null && actors.Count == 0) return;
         var finished = Now is Phase.Won or Phase.Lost;
+        bool? result = finished ? Now == Phase.Won : null;
         Wild = false;
+        Tune = 0;
         if (Fight != null && !Watching)
             try { Vitals.After(Fight, !testing); } catch (Exception e) { Plugin.Log.Warning(e, "Commsphere battle: couldn't keep how you came out of it"); }
         Fight = null;
@@ -294,6 +300,7 @@ public static unsafe partial class CombatStage
         BattleScreen.Clear(false);
         BattleMusic.Stop();
         UI.GlassBreak.Stop();
+        Cast.Ended(result);
     }
 
     // ---------- your turn ----------
@@ -1805,6 +1812,7 @@ public static unsafe partial class CombatStage
         {
             if (Fight == null) return;
             Acting = null;
+            if (!Online && !Watching && !Fight.Over) Cast.Between(Fight);
             if (Fight.Over) Finish(); else NextTurn();
         }
         if (wait == 0) Go(); else On(Clock + wait, Go);
@@ -1934,6 +1942,15 @@ public static unsafe partial class CombatStage
         if (Fight.Leave(f)) { Finish(); return; }
         // and if they were playing the NPCs, somebody else is now
         if (theirs || aimed || Now == Phase.Theirs && Duel.Runs(Fight.Now)) NextTurn();
+    }
+
+    /// <summary>An enemy that's had enough. It's out of it, and if it was the last the battle's won.</summary>
+    internal static void Desert(Fighter f, bool say)
+    {
+        if (Fight == null || f.Gone) return;
+        if (say) Plugin.Chat.Print(Disguise.Of($"[Commsphere] {f.Name} gets away."));
+        RunOff(f);
+        Fight.Leave(f);
     }
 
     /// <summary>Somebody turning and running for it, and the way they went.</summary>
@@ -2481,6 +2498,8 @@ public static unsafe partial class CombatStage
         catch { return null; }
     }
 
+    internal static float? SolidAt(Vector3 from, Vector3 way, float dist) => Solid(from, way, dist);
+
     private static bool Cut(Actor[] about, params Shot[] any) => Cut(about, null, Vector3.Zero, any);
     private static bool inOrder;                     // the first good one, rather than any
 
@@ -2940,6 +2959,7 @@ public static class BattleMusic
 
     public static void Battle()
     {
+        if (CombatStage.Tune > 0) { Play(null, CombatStage.Tune, true); return; }
         var picks = Plugin.Config.Combat.BattleSongs;
         Play(File("battle"), picks.Count > 0 ? picks[Random.Shared.Next(picks.Count)] : Bosses[Random.Shared.Next(Bosses.Length)], true);
     }

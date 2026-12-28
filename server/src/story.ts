@@ -245,6 +245,11 @@ export function forgetCharacters(env: Env, sql: string, arg: unknown) {
     q("DELETE FROM battle_aid WHERE to_char IN ($C)"),
     q("DELETE FROM battle_aid WHERE from_char IN ($C)"),
     q("DELETE FROM battle_people WHERE character_id IN ($C)"),
+    q("DELETE FROM quest_people WHERE kind = 'char' AND ref IN (SELECT CAST(id AS TEXT) FROM characters WHERE id IN ($C))"),
+    q("DELETE FROM quest_runs WHERE character_id IN ($C)"),
+    q("DELETE FROM quest_notes WHERE character_id IN ($C)"),
+    // a quest stays with whoever has it, but nobody new finds one whose maker has gone
+    q("UPDATE quests SET who = 'me' WHERE item_id IN (SELECT id FROM items WHERE character_id IN ($C))"),
   ];
 }
 

@@ -20,6 +20,7 @@ public class WsItem
     public string Maker { get; set; } = "";
     public string MakerWorld { get; set; } = "";
     public bool Mine { get; set; }
+    public string By { get; set; } = "";             // tells makers who keep their name off things apart, without saying who they are
     public long Updated { get; set; }
 
     public bool IsDoc => Kind == "document";
@@ -100,6 +101,8 @@ public class StepGoal
     public int From { get; set; }               // Eorzea hours
     public int To { get; set; }
     public int Weather { get; set; }
+    public float Y { get; set; }                 // how high up, for a battle's enemies to stand on
+    public int Seconds { get; set; } = 4;        // how long it takes to search
 }
 
 public class QuestStep
@@ -108,6 +111,20 @@ public class QuestStep
     public string Text { get; set; } = "";
     public string Hint { get; set; } = "";
     public StepGoal? Goal { get; set; }
+    public bool Optional { get; set; }
+    public int Minutes { get; set; }             // to do it in, 0 = no limit
+    public string OnFail { get; set; } = "";     // "" again, back a step, on regardless
+    public string FailText { get; set; } = "";
+    public bool Card { get; set; }               // its title comes up on the screen
+    public string After { get; set; } = "";      // said once it's done
+    public List<TrailPoint> Trail { get; set; } = new();
+    public List<TrailSpot> Spots { get; set; } = new();
+    public List<QuestFoe> People { get; set; } = new();      // standing about while it's this step
+    public string Walk { get; set; } = "";       // random battles on the way: "" the player's own setting, none, mine
+    public List<QuestFoe> WalkFoes { get; set; } = new();
+    public int WalkOften { get; set; } = 1;
+    public int Pace { get; set; }                // Trails.Harder
+    public QuestFight? Fight { get; set; }
     public List<DlgLine> Dialogue { get; set; } = new();
 }
 
@@ -491,9 +508,12 @@ public static class Workshop
     public static string QuestKey(long cid, string itemId) => $"{cid}:{itemId}";
 
     public static QuestProgress? Progress(string itemId) =>
-        Plugin.Config.Quests.TryGetValue(QuestKey(CharacterId, itemId), out var p) ? p : null;
+        Following.Test is { } t && t.ItemId == itemId ? t : Plugin.Config.Quests.TryGetValue(QuestKey(CharacterId, itemId), out var p) ? p : null;
 
     public static IEnumerable<QuestProgress> MyQuests() =>
+        (Following.Test is { } t ? new[] { t } : []).Concat(Saved());
+
+    private static IEnumerable<QuestProgress> Saved() =>
         Plugin.Config.Quests.Values.Where(q => q.CharacterId == CharacterId && q.Quest != null).OrderBy(q => q.Done).ThenByDescending(q => q.Started);
 
     public static QuestProgress StartQuest(WsItem quest)
@@ -504,6 +524,7 @@ public static class Workshop
             p = new QuestProgress { CharacterId = CharacterId, ItemId = quest.Id, Started = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() };
             Plugin.Config.Quests[key] = p;
         }
+        if (Following.Now == null) Following.Follow(p);
         p.Quest = quest.Clone();
         Plugin.Config.Save();
         return p;
@@ -539,6 +560,7 @@ public static class Workshop
     /// <summary>Move a quest on and let the new step begin: its rules, then its talk.</summary>
     public static void Advance(QuestProgress p, int step)
     {
+        if (p.Quest?.Data.Steps.ElementAtOrDefault(p.Step) is { } did && did.After.Trim() != "") Subtitles.Say("", Fill(did.After), p.Quest.Name);
         GoToStep(p, step);
         if (p.Done || p.Quest?.Data.Steps.ElementAtOrDefault(p.Step) is not { } next) return;
         Sfx.Request(Sfx.Kind.Confirm);
@@ -546,12 +568,15 @@ public static class Workshop
         Arrive(p);
     }
 
-    private static void Arrive(QuestProgress p)
+    internal static void Arrive(QuestProgress p)
     {
         if (p.Done || p.Quest is not { } q || p.Step >= q.Data.Steps.Count) return;
         var step = p.Step;
+        p.Arrived = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        if (!p.Test) Plugin.Config.Save();
+        if (q.Data.Steps[step].Card) Subtitles.Title(Fill(q.Data.Steps[step].Title), Fill(q.Name));
         Cues.Fire(q, p, "step", step: step);
-        if (!p.Done && p.Step == step && q.Data.Steps[step].Dialogue.Count > 0) Plugin.Talk.Play(p, q, step);
+        if (!p.Done && p.Step == step && q.Data.Steps[step].Dialogue.Count > 0 && q.Data.Steps[step].Goal is not { Kind: "talk", Territory: > 0 }) Plugin.Talk.Play(p, q, step);
     }
 
     /// <summary>What a step is waiting for you to do, for the kinds a player should be told about.</summary>
@@ -561,9 +586,12 @@ public static class Workshop
         return g?.Kind switch
         {
             "emote" when g.Emote > 0 => $"Do the {Cues.EmoteName((uint)g.Emote)} emote{to}.",
+            "talk" when g.NpcName != "" && g.Territory > 0 => $"Go up to {g.NpcName}.",
             "talk" when g.NpcName != "" => $"Go up to {g.NpcName} and target them.",
             "say" => $"Say the right words out loud{to}.",
             "time" => $"Wait until it's between {g.From}:00 and {g.To}:00 Eorzea time.",
+            "search" => "Get there and stand still to search.",
+            "battle" => "Win the battle.",
             "weather" when g.Weather > 0 => $"Wait for the weather: {Cues.WeatherList().FirstOrDefault(w => w.Id == g.Weather).Name}.",
             _ => "",
         };
@@ -582,7 +610,7 @@ public static class Workshop
             Finish(p);
         else
             p.Step = step;
-        Plugin.Config.Save();
+        if (!p.Test) Plugin.Config.Save();
     }
 
     public static void Finish(QuestProgress p)
@@ -590,14 +618,21 @@ public static class Workshop
         if (!p.Cleared.Contains(p.Step)) p.Cleared.Add(p.Step);
         p.Done = true;
         p.Finished = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        Plugin.Config.Save();
         Sfx.Request(Sfx.Kind.Confirm);
+        Subtitles.Title("Quest Complete", p.Quest?.Name ?? "");
+        if (p.Test) { Plugin.Chat.Print($"[Commsphere] That's the end of {p.Quest?.Name}. The test is over."); if (p.Quest != null) Cues.Fire(p.Quest, p, "finished"); Following.StopTest(); return; }
+        Plugin.Config.Save();
+        if (Following.Is(p) || Plugin.Config.FollowQuest == QuestKey(p.CharacterId, p.ItemId)) Following.Follow(null);
+        var (fid, fcid) = (p.ItemId, p.CharacterId);
+        Task.Run(async () => { try { var r = await Plugin.Api.FinishQuest(fid, fcid); if (r is { First: true, Notes: true }) await Plugin.Framework.RunOnFrameworkThread(() => Plugin.Main.AskNote(fid)); } catch (Exception e) { Plugin.Log.Debug("Commsphere quest: " + e.Message); } });
         Plugin.Chat.Print($"[Commsphere] Quest complete: {p.Quest?.Name}{(p.Quest != null && RewardText(p.Quest.Data) is { Length: > 0 } r ? $". Reward: {Fill(r)}" : "")}");
         if (p.Quest != null) Cues.Fire(p.Quest, p, "finished");
     }
 
     public static void Abandon(QuestProgress p)
     {
+        if (p.Test) { Following.StopTest(); return; }
+        if (Plugin.Config.FollowQuest == QuestKey(p.CharacterId, p.ItemId)) Following.Follow(null);
         Plugin.Config.Quests.Remove(QuestKey(p.CharacterId, p.ItemId));
         Plugin.Config.Save();
     }
@@ -627,7 +662,7 @@ public static class Workshop
         {
             var step = p.Quest!.Data.Steps.ElementAtOrDefault(p.Step);
             var g = step?.Goal;
-            if (g == null || g.Kind == "") continue;
+            if (g == null || g.Kind is "" or "battle" or "search" || g is { Kind: "talk", Territory: > 0 }) continue;      // those two are Following's
             var met = false;
             if (g.Kind == "place" && here is { } h && h.Territory == g.Territory && (g.Ward == 0 || h.Ward == g.Ward))
             {
@@ -647,6 +682,25 @@ public static class Workshop
         }
     }
 
+    private static readonly (string Tag, string She, string He, string They)[] Words =
+    [
+        ("they", "she", "he", "they"), ("them", "her", "him", "them"), ("their", "her", "his", "their"), ("theirs", "hers", "his", "theirs"), ("themself", "herself", "himself", "themself"),
+        ("are", "is", "is", "are"), ("were", "was", "was", "were"), ("have", "has", "has", "have"), ("s", "s", "s", ""), ("sir", "ma'am", "sir", "friend"),
+    ];
+
+    /// <summary>{they}, {their} and the rest become whatever the profile you're using says. With a capital, so do they. Anything it can't tell stays they.</summary>
+    public static string Pronoun(string s, string says)
+    {
+        var w = says.ToLowerInvariant().Split(new[] { ' ', '/', ',', '.', '|', '-' }, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault(x => x is "she" or "he" or "they" or "her" or "him") ?? "they";
+        foreach (var (tag, she, he, they) in Words)
+        {
+            var to = w is "she" or "her" ? she : w is "he" or "him" ? he : they;
+            s = s.Replace("{" + tag + "}", to);
+            if (to.Length > 0) s = s.Replace("{" + char.ToUpperInvariant(tag[0]) + tag[1..] + "}", char.ToUpperInvariant(to[0]) + to[1..]);
+        }
+        return s;
+    }
+
     /// <summary>{me} in quest text and dialogue becomes your RP name.</summary>
     public static string Fill(string s)
     {
@@ -655,6 +709,9 @@ public static class Workshop
         var card = c != null ? Plugin.Session.CardById(c.ActiveCard) : null;
         var me = card?.DisplayName(c!.Name) ?? c?.Name ?? Plugin.Ot.LocalPlayer?.Name.TextValue ?? "you";
         var first = me.Split(' ')[0];
-        return s.Replace("{me}", me).Replace("{first}", first);
+        s = s.Replace("{me}", me).Replace("{name}", me).Replace("{first}", first);
+        if (!s.Contains('{')) return s;
+        s = s.Replace("{job}", Plugin.Ot.LocalPlayer?.ClassJob.ValueNullable?.Name.ExtractText() is { Length: > 0 } j ? System.Globalization.CultureInfo.CurrentCulture.TextInfo.ToTitleCase(j) : "adventurer").Replace("{level}", (Plugin.Ot.LocalPlayer?.Level ?? 1).ToString()).Replace("{race}", card?.Characteristics.Race.Trim() is { Length: > 0 } r ? r : "traveler").Replace("{world}", c?.World ?? "");
+        return Pronoun(s, card?.Characteristics.Pronouns ?? "");
     }
 }

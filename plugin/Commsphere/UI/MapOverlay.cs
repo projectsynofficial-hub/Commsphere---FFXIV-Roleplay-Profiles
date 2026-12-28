@@ -33,7 +33,7 @@ public static class MapOverlay
 
     public static unsafe void Draw()
     {
-        if (!Plugin.Config.MapScanButton || !Plugin.Cs.IsLoggedIn)
+        if (!Plugin.Config.MapScanButton && Following.Step == null || !Plugin.Cs.IsLoggedIn)
             return;
         var addon = Plugin.Gui.GetAddonByName<AddonAreaMap>("AreaMap");
         if (addon == null)
@@ -59,7 +59,7 @@ public static class MapOverlay
         var nodeSize = new Vector2(node->Width, node->Height) * scale;
         var centre = nodeMin + nodeSize / 2;
 
-        ScanButton(nodeMin, nodeSize, scale, territory, world);
+        if (Plugin.Config.MapScanButton) ScanButton(nodeMin, nodeSize, scale, territory, world);
 
 
         var map = Plugin.Dm.GetExcelSheet<Map>().GetRowOrDefault(mapId);
@@ -76,6 +76,14 @@ public static class MapOverlay
             var tex = (new Vector2(x, z) + off) * sf;      // texels from the map's centre
             // the map texture zoomed around the map's middle, then panned; MapNudge lines it up with the game's arrow
             return centre + (MapNudge + mz * (tex - panRaw)) * scale;
+        }
+
+        if (Following.Step != null)
+        {
+            var bg = ImGui.GetBackgroundDrawList();
+            bg.PushClipRect(nodeMin, nodeMin + nodeSize, true);
+            QuestOverlay.OnMap(bg, ToScreen, territory, RpMap.Where() is { } at0 && at0.Territory == territory ? at0.Ward : 0, scale);
+            bg.PopClipRect();
         }
 
         var fresh = scannedTerritory == territory && scannedWorld == world && (DateTime.UtcNow - scannedAt).TotalMinutes < 5;

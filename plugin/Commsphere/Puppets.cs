@@ -1,0 +1,305 @@
+using System.Numerics;
+using Dalamud.Game.ClientState.Conditions;
+using FFXIVClientStructs.FFXIV.Client.Game.Character;
+using FFXIVClientStructs.FFXIV.Client.Game.Object;
+using Lumina.Excel.Sheets;
+using GameObj = FFXIVClientStructs.FFXIV.Client.Game.Object.GameObject;
+
+namespace Commsphere;
+
+/// <summary>One creature or person put into the world by a quest, on this screen and no other.</summary>
+public sealed class Puppet(ushort slot, nint address, ulong id, QuestFoe who)
+{
+    public readonly ushort Slot = slot;
+    public readonly nint Address = address;
+    public readonly ulong Id = id;
+    public readonly QuestFoe Who = who;
+    public readonly (uint Base, bool Person) Looks = (who.Base, who.Person);
+    public float Seen, Want = 1;
+    public bool Drawn, Asked;
+    public readonly DateTime Came = DateTime.UtcNow;
+    public Fighter? As;
+    public Vector3 At;
+    public float Yaw;
+    public float Natural = 1;            // how big the game draws them; the maker's size is on top
+}
+
+/// <summary>
+/// Makes them, the same way a summon is made: by this game's own means, and the server never hears of them. A creature comes with
+/// its own looks; a person is dressed from what the game keeps about them, so they needn't be anywhere near.
+/// </summary>
+public static unsafe class Puppets
+{
+    private static bool broken;
+
+    public static Puppet? Make(QuestFoe f, Vector3 at, float yaw)
+    {
+        if (broken || Plugin.Cs.IsGPosing || Plugin.Ot.LocalPlayer is not { Address: not 0 } me) return null;
+        try
+        {
+            ENpcBase person = default;
+            if (f.Person ? !Plugin.Dm.GetExcelSheet<ENpcBase>().TryGetRow(f.Base, out person) : !Plugin.Dm.GetExcelSheet<BNpcBase>().TryGetRow(f.Base, out _)) { Plugin.Log.Warning($"Commsphere quest: there's nobody numbered {f.Base}"); return null; }
+            var com = ClientObjectManager.Instance();
+            if (com == null) return null;
+            var slot = com->CreateBattleCharacter();
+            if (slot >= 0xFFFF) { Plugin.Log.Information("Commsphere quest: no room for anyone else"); return null; }
+            var c = com->GetObjectByIndex((ushort)slot);
+            if (c == null) return null;
+            var o = (GameObj*)c;
+            if (f.Person) Dress(c, person, (Character*)me.Address);
+            else { c->CharacterSetup.SetupBNpc(f.Base, f.NameId); c->NameId = f.NameId; }      // the name's what says which moves it has
+            o->BaseId = f.Base;
+            o->ObjectKind = ObjectKind.BattleNpc;
+            o->SubKind = 2;                       // the game's own enemies are 5, and those get asked about
+            o->TargetableStatus &= ~ObjectTargetableFlags.IsTargetable;
+            o->RenderFlags = VisibilityFlags.Nameplate;
+            o->Position = o->DefaultPosition = at;
+            o->Rotation = o->DefaultRotation = yaw;
+            c->Mode = CharacterModes.Normal;
+            c->Alpha = 0;
+            Plugin.Log.Information($"Commsphere quest: brought {f.Name}, {(f.Person ? "person" : "creature")} {f.Base}, model {c->ModelContainer.ModelCharaId}, as object {o->ObjectIndex}");
+            return new Puppet((ushort)slot, (nint)c, o->GetGameObjectId().Id, f) { At = at, Yaw = yaw, Natural = o->Scale is > 0.05f and < 20 and var n ? n : 1 };
+        }
+        catch (Exception e) { broken = true; Plugin.Log.Warning(e, "Commsphere quest: nobody can be brought in"); return null; }
+    }
+
+    /// <summary>A person starts as a copy of you, which is a whole working body, and then everything you can see of it is theirs.</summary>
+    private static void Dress(Character* c, ENpcBase p, Character* me)
+    {
+        c->CharacterSetup.CopyFromCharacter(me, CharacterSetupContainer.CopyFlags.None);
+        c->NameId = 0;
+        if (p.Scale > 0) ((GameObj*)c)->Scale = p.Scale;
+        c->ModelContainer.ModelCharaId = (int)p.ModelChara.RowId;
+        byte[] face =
+        [
+            (byte)p.Race.RowId, p.Gender, p.BodyType, p.Height, (byte)p.Tribe.RowId, p.Face, p.HairStyle, p.HairHighlight, p.SkinColor, p.EyeHeterochromia, p.HairColor, p.HairHighlightColor, p.FacialFeature,
+            p.FacialFeatureColor, p.Eyebrows, p.EyeColor, p.EyeShape, p.Nose, p.Jaw, p.Mouth, p.LipColor, p.BustOrTone1, p.ExtraFeature1, p.ExtraFeature2OrBust, p.FacePaint, p.FacePaintColor,
+        ];
+        var to = (byte*)&c->DrawData.CustomizeData;
+        for (var i = 0; i < face.Length; i++) to[i] = face[i];
+
+        // what they wear is either their own or one of the game's sets
+        var set = p.NpcEquip.RowId > 0 && p.NpcEquip.ValueNullable is { } e ? e : default(NpcEquip?);
+        void Wear(int slot, uint own, uint dye, uint dye2, uint? shared, uint sdye, uint sdye2)
+        {
+            var use = own is 0 or uint.MaxValue && shared is { } s ? (s, sdye, sdye2) : (own == uint.MaxValue ? 0 : own, dye, dye2);
+            ref var m = ref c->DrawData.EquipmentModelIds[slot];
+            (m.Id, m.Variant, m.Stain0, m.Stain1) = ((ushort)use.Item1, (byte)(use.Item1 >> 16), (byte)use.Item2, (byte)use.Item3);
+        }
+        Wear(0, p.ModelHead, p.DyeHead.RowId, p.Dye2Head.RowId, set?.ModelHead, set?.DyeHead.RowId ?? 0, set?.Dye2Head.RowId ?? 0);
+        Wear(1, p.ModelBody, p.DyeBody.RowId, p.Dye2Body.RowId, set?.ModelBody, set?.DyeBody.RowId ?? 0, set?.Dye2Body.RowId ?? 0);
+        Wear(2, p.ModelHands, p.DyeHands.RowId, p.Dye2Hands.RowId, set?.ModelHands, set?.DyeHands.RowId ?? 0, set?.Dye2Hands.RowId ?? 0);
+        Wear(3, p.ModelLegs, p.DyeLegs.RowId, p.Dye2Legs.RowId, set?.ModelLegs, set?.DyeLegs.RowId ?? 0, set?.Dye2Legs.RowId ?? 0);
+        Wear(4, p.ModelFeet, p.DyeFeet.RowId, p.Dye2Feet.RowId, set?.ModelFeet, set?.DyeFeet.RowId ?? 0, set?.Dye2Feet.RowId ?? 0);
+        Wear(5, p.ModelEars, p.DyeEars.RowId, p.Dye2Ears.RowId, set?.ModelEars, set?.DyeEars.RowId ?? 0, set?.Dye2Ears.RowId ?? 0);
+        Wear(6, p.ModelNeck, p.DyeNeck.RowId, p.Dye2Neck.RowId, set?.ModelNeck, set?.DyeNeck.RowId ?? 0, set?.Dye2Neck.RowId ?? 0);
+        Wear(7, p.ModelWrists, p.DyeWrists.RowId, p.Dye2Wrists.RowId, set?.ModelWrists, set?.DyeWrists.RowId ?? 0, set?.Dye2Wrists.RowId ?? 0);
+        Wear(8, p.ModelRightRing, p.DyeRightRing.RowId, p.Dye2RightRing.RowId, set?.ModelRightRing, set?.DyeRightRing.RowId ?? 0, set?.Dye2RightRing.RowId ?? 0);
+        Wear(9, p.ModelLeftRing, p.DyeLeftRing.RowId, p.Dye2LeftRing.RowId, set?.ModelLeftRing, set?.DyeLeftRing.RowId ?? 0, set?.Dye2LeftRing.RowId ?? 0);
+        c->DrawData.IsHatHidden = false;
+        c->DrawData.IsWeaponHidden = false;
+        c->DrawData.IsVisorToggled = p.Visor;
+        c->DrawData.SetGlasses(0, 0);
+
+        static WeaponModelId Held(ulong m, uint a, uint b) => new() { Id = (ushort)m, Type = (ushort)(m >> 16), Variant = (ushort)(m >> 32), Stain0 = (byte)a, Stain1 = (byte)b };
+        var main = p.ModelMainHand is 0 or ulong.MaxValue && set is { } s1 ? Held(s1.ModelMainHand, s1.DyeMainHand.RowId, s1.Dye2MainHand.RowId) : Held(p.ModelMainHand, p.DyeMainHand.RowId, p.Dye2MainHand.RowId);
+        var off = p.ModelOffHand is 0 or ulong.MaxValue && set is { } s2 ? Held(s2.ModelOffHand, s2.DyeOffHand.RowId, s2.Dye2OffHand.RowId) : Held(p.ModelOffHand, p.DyeOffHand.RowId, p.Dye2OffHand.RowId);
+        c->DrawData.LoadWeapon(DrawDataContainer.WeaponSlot.MainHand, main, 0, 0, 0, 0, false);
+        c->DrawData.LoadWeapon(DrawDataContainer.WeaponSlot.OffHand, off, 0, 0, 0, 0, false);
+    }
+
+    public static bool There(Puppet v)
+    {
+        var com = ClientObjectManager.Instance();
+        return com != null && (nint)com->GetObjectByIndex(v.Slot) == v.Address;
+    }
+
+    public static void Send(Puppet v)
+    {
+        try { if (There(v)) { ((GameObj*)v.Address)->DisableDraw(); ClientObjectManager.Instance()->DeleteObjectByIndex(v.Slot, 0); } }
+        catch (Exception e) { Plugin.Log.Warning(e, "Commsphere quest: somebody wouldn't go"); }
+    }
+
+    /// <summary>Every frame, for each: brought in, sized, faded in or out. False once it's gone or never came.</summary>
+    public static bool Tend(Puppet v, float dt)
+    {
+        if (!There(v)) return false;
+        var o = (GameObj*)v.Address;
+        var c = (Character*)v.Address;
+        if (!v.Drawn)
+        {
+            if (o->IsReadyToDraw()) { o->EnableDraw(); v.Drawn = true; }
+            else if (!v.Asked && (DateTime.UtcNow - v.Came).TotalSeconds > 0.7) { v.Asked = true; o->SetReadyToDraw(); }
+            else if ((DateTime.UtcNow - v.Came).TotalSeconds > 8) { Plugin.Log.Warning($"Commsphere quest: {v.Who.Name} ({v.Who.Base}) never loaded"); return false; }
+            c->Alpha = 0;
+            return true;
+        }
+var big = v.Natural * v.Who.Size;
+        if (o->DrawObject != null && Math.Abs(o->Scale - big) > 0.01f) { o->Scale = big; o->DrawObject->Scale = new Vector3(big); }
+        o->TargetableStatus &= ~ObjectTargetableFlags.IsTargetable;
+        if (v.Seen != v.Want) { v.Seen = Math.Clamp(v.Seen + Math.Sign(v.Want - v.Seen) * dt / 0.5f, 0, 1); if (Math.Abs(v.Seen - v.Want) < 0.01f) v.Seen = v.Want; c->Alpha = v.Seen; }
+        return true;
+    }
+
+    public static void Put(Puppet v, Vector3 at, float yaw)
+    {
+        if (Vector3.DistanceSquared(v.At, at) < 0.0001f && Math.Abs(v.Yaw - yaw) < 0.001f || !There(v)) return;
+        (v.At, v.Yaw) = (at, yaw);
+        var o = (GameObj*)v.Address;
+        o->SetPosition(at.X, at.Y, at.Z);
+        o->SetRotation(yaw);
+    }
+
+    public static float Tall(Puppet v) => There(v) ? Math.Clamp(((GameObj*)v.Address)->Height, 0.8f, 12) : 2;
+
+    // ---------- the ground ----------
+
+    private static float? Hit(Vector3 from, Vector3 way, float dist) => CombatStage.SolidAt(from, way, dist);
+
+    /// <summary>On the ground there: by its own height if it has one, else the nearest floor to how high you are.</summary>
+    public static Vector3 Floor(Vector3 at, float near)
+    {
+        var g = new Ground(Hit);
+        if (at.Y != 0 && g.Height(at, 1.5f, 3) is { } own) return at with { Y = own };
+        return at with { Y = g.Height(at with { Y = near }, 3, 12) ?? g.Height(at with { Y = near }, 40, 90) ?? (at.Y != 0 ? at.Y : near) };
+    }
+
+    /// <summary>Where each of them stands: wherever they've been put, or else side by side around the middle.</summary>
+    public static List<(QuestFoe Who, Vector3 At, float Yaw)> Spots(IEnumerable<QuestFoe> foes, uint zone, Vector3 middle, float yaw, float near)
+    {
+        var list = new List<(QuestFoe, Vector3, float)>();
+        var right = new Vector3(-MathF.Cos(yaw), 0, MathF.Sin(yaw));
+        var back = -new Vector3(MathF.Sin(yaw), 0, MathF.Cos(yaw));
+        var i = 0;
+        foreach (var f in foes)
+        {
+            if (f.T == zone) { list.Add((f, Floor(new(f.X, f.Y, f.Z), near), f.Yaw)); continue; }
+            var side = (i + 1) / 2 * (i % 2 == 0 ? 1 : -1);
+            i++;
+            list.Add((f, Floor(middle + right * side * 2.6f * Math.Max(1, f.Size) + back * Math.Abs(side) * 1.2f, near), yaw));
+        }
+        return list;
+    }
+}
+
+/// <summary>
+/// Everybody a step has standing about. While you're making a quest it's all of them, its enemies too, right where you've put them;
+/// while you're playing one it's the people in it.
+/// </summary>
+public static class Stand
+{
+    private const int Most = 14;
+    private static readonly List<Puppet> here = [];
+    public static IReadOnlyList<Puppet> Here => here;
+
+    /// <summary>The one being put down in the world, following the mouse.</summary>
+    public static QuestFoe? Hand { get; private set; }
+    private static (uint T, float X, float Y, float Z, float Yaw) was;
+    private static System.Action? then;
+    private static bool down, moved, turned;
+    private static Vector2 from;
+
+    public static void PutDown(QuestFoe f, System.Action done)
+    {
+        (Hand, then, was) = (f, done, (f.T, f.X, f.Y, f.Z, f.Yaw));
+        (down, moved) = (true, true);         // the click that got here doesn't count
+        Plugin.Main.IsOpen = false;
+    }
+
+    private static void Done(bool keep)
+    {
+        if (Hand is not { } f) return;
+        if (!keep) (f.T, f.X, f.Y, f.Z, f.Yaw) = was;
+        Hand = null;
+        Sfx.Request(keep ? Sfx.Kind.Confirm : Sfx.Kind.Back);
+        if (keep) then?.Invoke();
+        then = null;
+        Plugin.Main.IsOpen = true;
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
+
+    /// <summary>The mouse stays the game's, so you can still look around: only a click that doesn't drag puts them down.</summary>
+    private static void Carry(Vector3 me)
+    {
+        var f = Hand!;
+        var m = Dalamud.Bindings.ImGui.ImGui.GetMousePos();
+        if (Plugin.Main.IsOpen) { Done(false); return; }          // opened again some other way
+        var (left, right) = ((GetAsyncKeyState(1) & 0x8000) != 0, (GetAsyncKeyState(2) & 0x8000) != 0);
+        if (left || right)
+        {
+            if (!down) (down, moved, from, turned) = (true, Dalamud.Bindings.ImGui.ImGui.GetIO().WantCaptureMouse, m, right);
+            else if (Vector2.Distance(m, from) > 5) moved = true;
+            return;
+        }
+        if (down)
+        {
+            down = false;
+            if (!moved) { Done(!turned && f.T == Plugin.Cs.TerritoryType); return; }
+        }
+        if (Plugin.Gui.ScreenToWorld(m, out var at, 200))
+            (f.T, f.X, f.Y, f.Z, f.Yaw) = (Plugin.Cs.TerritoryType, MathF.Round(at.X, 2), MathF.Round(at.Y, 2), MathF.Round(at.Z, 2), MathF.Round(MathF.Atan2(me.X - at.X, me.Z - at.Z), 2));
+    }
+
+    public static void Clear()
+    {
+        foreach (var v in here) Puppets.Send(v);
+        here.Clear();
+    }
+
+    /// <summary>Every frame.</summary>
+    public static void Frame()
+    {
+        if (!Plugin.Cs.IsLoggedIn || Plugin.Ot.LocalPlayer is not { } me || Plugin.Cond[ConditionFlag.BetweenAreas] || Plugin.Cs.IsGPosing || Plugin.Cond[ConditionFlag.OccupiedInCutSceneEvent] || Plugin.Cond[ConditionFlag.WatchingCutscene])
+        {
+            if (Hand != null) Done(false);
+            if (here.Count > 0) Clear();
+            return;
+        }
+        if (Hand != null) Carry(me.Position);
+        var want = Wanted(me.Position);
+        var dt = Math.Min(0.1f, (float)Plugin.Framework.UpdateDelta.TotalSeconds);
+        foreach (var v in here.ToArray())
+        {
+            var i = want.FindIndex(w => ReferenceEquals(w.Who, v.Who) && v.Looks == (w.Who.Base, w.Who.Person));
+            v.Want = i >= 0 ? 1 : 0;
+            if (i >= 0) { Puppets.Put(v, want[i].At, want[i].Yaw); want.RemoveAt(i); }
+            if (Puppets.Tend(v, dt) && (i >= 0 || v.Drawn && v.Seen > 0)) continue;
+            Puppets.Send(v);
+            here.Remove(v);
+        }
+        // one at a time, so a crowd doesn't arrive in the same frame
+        if (want.Count > 0 && here.Count < Most && DateTime.UtcNow > next)
+        {
+            var w = want[0];
+            next = DateTime.UtcNow.AddSeconds(0.12);
+            if (Puppets.Make(w.Who, w.At, w.Yaw) is { } v) here.Add(v); else next = DateTime.UtcNow.AddSeconds(3);
+        }
+    }
+
+    private static DateTime next, nextLook;
+    private static (QuestStep? Step, string Mark, Vector3 From, List<(QuestFoe Who, Vector3 At, float Yaw)> Is) looked = (null, "", default, []);
+
+    private static List<(QuestFoe Who, Vector3 At, float Yaw)> Wanted(Vector3 me)
+    {
+        var edit = Following.Test == null && !CombatStage.Busy ? UI.MainWindow.Editing : null;
+        var s = edit ?? Following.Step;
+        if (s == null) return [];
+        var zone = Plugin.Cs.TerritoryType;
+        // finding the floor under each of them isn't worth doing again until something's moved
+        var all = edit != null ? s.People.Concat(s.Fight?.Foes ?? []).Concat(s.Spots.SelectMany(o => o.Foes)) : s.People;
+        var mark = $"{zone}{edit != null}{s.Goal?.Kind}{s.Goal?.Territory}{s.Goal?.X}{s.Goal?.Z}" + string.Concat(all.Select(f => $"|{f.Base}{f.T}{f.X}{f.Y}{f.Z}{f.Yaw}{f.Size}")) + string.Concat(s.Spots.Select(o => $"/{o.X}{o.Z}"));
+        if (looked.Step == s && looked.Mark == mark && (DateTime.UtcNow < nextLook || Vector3.Distance(me, looked.From) < 8)) return [.. looked.Is];
+        nextLook = DateTime.UtcNow.AddSeconds(1.5);
+        var list = Puppets.Spots(s.People.Where(f => f.T == zone), zone, default, 0, me.Y);
+        if (edit != null)
+        {
+            if (s.Goal is { Kind: "battle" } g && s.Fight is { } fight)
+                list.AddRange(g.Territory == zone ? Puppets.Spots(fight.Foes, zone, Puppets.Floor(new(g.X, g.Y, g.Z), me.Y), MathF.Atan2(me.X - g.X, me.Z - g.Z), me.Y) : Puppets.Spots(fight.Foes.Where(f => f.T == zone), zone, default, 0, me.Y));
+            foreach (var o in s.Spots.Where(o => o.T == zone && o.Kind == "ambush")) list.AddRange(Puppets.Spots(o.Foes, zone, Puppets.Floor(new(o.X, 0, o.Z), me.Y), MathF.Atan2(me.X - o.X, me.Z - o.Z), me.Y));
+        }
+        list = list.Where(w => Vector3.Distance(w.At, me) < 90).OrderBy(w => Vector3.Distance(w.At, me)).Take(Most).ToList();
+        looked = (s, mark, me, list);
+        return [.. list];
+    }
+}

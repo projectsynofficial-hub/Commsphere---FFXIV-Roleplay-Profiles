@@ -23,7 +23,7 @@ public sealed partial class MainWindow
         if (quests.Count == 0)
         {
             using (Use(Small))
-                TextWrapped(new Vector2(lx, y), "No quests yet. Quests come as scrolls: use one from your bag (Items) to start it, or make your own in the Workshop.", Soft, lx + lw);
+                TextWrapped(new Vector2(lx, y), "No quests yet. Pick one in Quests, or use a scroll from your bag.", Soft, lx + lw);
         }
         var rh = 46 * S;
         var shownDone = false;
@@ -54,11 +54,13 @@ public sealed partial class MainWindow
                 var steps = it.Data.Steps;
                 var sub = q.Done ? "Complete" : steps.Count > q.Step ? Fit(Workshop.Fill(steps[q.Step].Title), b.X - nx - 6 * S) : "";
                 Text(new Vector2(nx, a.Y + 22 * S), sub, q.Done ? Green : Soft);
+                if (!q.Done && Following.Is(q)) TextRight(new Vector2(b.X - 8 * S, a.Y + 4 * S), q.Test ? "Testing" : "Following", Gold);
             }
             if (clicked && !sel) { journalSel = q.ItemId; Sfx.Request(Sfx.Kind.Move); }
             var qq = q;
             RightClickMenu(a, b, it.Name, () =>
             [
+                new MenuItem(Following.Is(qq) ? "Stop following" : "Follow", () => Following.Follow(Following.Is(qq) ? null : qq)),
                 new MenuItem("Talk", () => Plugin.Talk.Play(qq, qq.Quest!, qq.Step)),
                 new MenuItem(qq.Done ? "Play again" : "Start over", () => Workshop.StartOver(qq)),
                 new MenuItem("Abandon", () => Confirm.Ask($"Abandon {qq.Quest!.Name}?", "Your progress is forgotten. You can start it again from the scroll if you still have it.", "Abandon", () => Workshop.Abandon(qq)), Danger: true, Gap: true),
@@ -74,7 +76,11 @@ public sealed partial class MainWindow
         var cur = p.Quest.Data.Steps.ElementAtOrDefault(p.Step);
         var hints = new List<(string, string, Action)>();
         if (!p.Done && cur?.Dialogue.Count > 0) hints.Add(("T", "Talk", () => Plugin.Talk.Play(p, p.Quest, p.Step)));
-        if (!p.Done) hints.Add(("D", p.Step + 1 >= p.Quest.Data.Steps.Count ? "Finish" : "Step done", () =>
+        if (!p.Done) hints.Add(("F", Following.Is(p) ? "Stop following" : "Follow", () => { if (p.Test) Following.StopTest(); else Following.Follow(Following.Is(p) ? null : p); }));
+        if (!p.Done && Following.Is(p) && cur?.Goal?.Kind == "battle" && Cast.Waiting) hints.Add(("G", "Fight again", Cast.Again));
+        // a battle has to be won, unless its maker says it can be left out or there are no battles here at all
+        if (!p.Done && cur?.Goal?.Kind == "battle" && (cur.Optional || p.Test || !Cfg.Combat.On || BattleStats.WhyNot != "")) hints.Add(("K", "Skip the battle", () => Workshop.Advance(p, p.Step + 1)));
+        else if (!p.Done && cur?.Goal?.Kind != "battle") hints.Add(("D", p.Step + 1 >= p.Quest.Data.Steps.Count ? "Finish" : "Step done", () =>
         {
             Workshop.Advance(p, p.Step + 1);
         }));
@@ -130,6 +136,10 @@ public sealed partial class MainWindow
                         ImGui.Indent(46 * S);
                         if (st.Text != "") Markup(Cues.Shape(st.Text, it), White);
                         if (Workshop.GoalText(st.Goal) is { Length: > 0 } goal) UText(Aqua, goal);
+                        if (st.Optional) UText(Soft, "You can leave this one out.");
+                        if (st.Goal?.Kind == "battle" && !Following.Is(p)) UText(Orange, "Follow this quest for its battle to start.");
+                        if (st.Goal?.Kind == "battle" && !Cfg.Combat.On) UText(Orange, "Battles are switched off in Settings, so you can skip it.");
+                        if (Following.Is(p) && Following.Left is { } mins) UText(Orange, $"{Math.Ceiling(mins):0} min left.");
                         if (st.Hint != "") ImGui.TextColored(Teal, "Hint: " + Workshop.Fill(st.Hint));
                         if (st.Dialogue.Count > 0) ImGui.TextColored(Gold, "Press Talk to hear what they have to say.");
                         ImGui.Unindent(46 * S);
