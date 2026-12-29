@@ -17,7 +17,7 @@ public sealed class Vital
     public DateTime Bitten { get; set; }                            // when poison last took something
     public Dictionary<string, int> Used { get; set; } = [];         // the game's medicines: how many of those you carry have been used in battles
     public Dictionary<string, int> Found { get; set; } = [];        // left behind by enemies in random battles
-    public List<string> Started { get; set; } = [];                 // the kinds of class they've been given something to begin with for
+    public List<string> Started { get; set; } = [];                 // the kind of class they were given something to begin with for. Anything in here, and they've had it
     public int[] Plus { get; set; } = [];                           // what a moderator's added to your battle stats
     public Dictionary<string, int[]> Built { get; set; } = [];     // for each class, how you've spent your points on its stats
     public long Granted { get; set; }                               // the last thing a moderator gave you that's been put in

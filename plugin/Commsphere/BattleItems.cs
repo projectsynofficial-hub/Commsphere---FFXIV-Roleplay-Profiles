@@ -139,14 +139,14 @@ public static class BattleItems
 
     /// <summary>
     /// A few things to begin with, going by what the class does: something for wounds and somebody who's down for everyone, more
-    /// for MP and a lost voice for those who cast, and for their eyes for those who don't. Once for each kind of class a character plays.
+    /// for MP and a lost voice for those who cast, and for their eyes for those who don't. Once for a character, going by the first
+    /// fighting class they're on: changing class never brings any more.
     /// </summary>
     public static string Begin(Vital v, uint job)
     {
-        if (!Arts.Fights(job)) return "";
+        if (v.Started.Count > 0 || !Arts.Fights(job)) return "";
         var s = Start.FirstOrDefault(x => x.Jobs.Contains(job));
         if (s.Role == null) s = Start[^1];
-        if (v.Started.Contains(s.Role)) return "";
         v.Started.Add(s.Role);
         foreach (var (item, n) in s.Kit) v.Found[item] = Math.Min(99, v.Found.GetValueOrDefault(item) + n);
         return string.Join(", ", s.Kit.Select(k => $"{k.N} {NameOf(k.Item)}"));
