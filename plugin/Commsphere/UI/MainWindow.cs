@@ -48,7 +48,7 @@ public sealed partial class MainWindow : Window
             case "battle": IsOpen = false; Plugin.OpenFight(); break;
             case "settings8stats": if (Ses.CardById(Ses.Current?.ActiveCard) is { } worn) { Page = Page.Cards; edit.Open(worn, 2); } else Page = Page.Cards; break;
             case "moderation" when Ses.Moderator: Page = Page.Moderation; break;
-            case ['s', 'e', 't', 't', 'i', 'n', 'g', 's', var n and >= '0' and <= '8']: Page = Page.Settings; settingsSel = n - '0'; break;
+            case ['s', 'e', 't', 't', 'i', 'n', 'g', 's', var n and >= '0' and <= '9']: Page = Page.Settings; settingsSel = n - '0'; break;
         }
         show = Show.About;
     }
@@ -1210,7 +1210,7 @@ public sealed partial class MainWindow : Window
                     continue;
                 shown++;
                 var sel = viewing != null && Configuration.Key(viewing.Value.Name, viewing.Value.World) == k;
-                if (ListRow($"##net{k}", lx, lw, y, sel, Short(p.Display, 22), p.Online ? White : White with { W = 0.5f }, p.World, Soft, !p.Online ? "Offline" : p.Ic == 1 ? "IC" : "OOC", p.Ic == 1 ? Green : p.Online ? White : Soft))
+                if (ListRow($"##net{k}", lx, lw, y, sel, Short(p.Display, 22), p.Online ? White : White with { W = 0.5f }, Disguise.Home(p.World), Soft, !p.Online ? "Offline" : p.Ic == 1 ? "IC" : "OOC", p.Ic == 1 ? Green : p.Online ? White : Soft))
                 {
                     viewing = (p.Name, p.World);
                     show = Show.About;
@@ -1653,7 +1653,7 @@ public sealed partial class MainWindow : Window
     // ---------- Settings ----------
 
     private bool hearing;     // a victory theme's being tried
-    private static readonly string[] SettingsGroups = ["Server", "Window", "Names & Cards", "Toolbar", "Mature Filter", "RP Map & Items", "Menus & Chat", "Account", "Battles"];
+    private static readonly string[] SettingsGroups = ["Server", "Window", "Names & Cards", "Toolbar", "Mature Filter", "RP Map & Items", "Menus & Chat", "Account", "Battles", "Recording"];
 
     private string blockName = "", blockNote = "";
 
@@ -1790,6 +1790,19 @@ public sealed partial class MainWindow : Window
         switch (settingsSel)
         {
             case 8: BattleSettings(ref o, ref save); break;
+            case 9:
+            {
+                o.Heading("Recording and Streaming");
+                o.Note("Only what's on your screen changes. Nobody else sees a difference.");
+                var c = Cfg.Combat;
+                bool mine = c.HideName, all = c.HideEveryone;
+                var shown = c.HideNameAs;
+                o.Toggle("Hide my name", ref mine, "Your character and profile names are drawn as something else, everywhere.");
+                o.Toggle("Hide everyone's name", ref all, "Yours too, along with worlds and Free Companies. Other people show as Player 1, Player 2 and so on: over their heads, in chat, in here and in the game's own windows.");
+                if (mine || all) o.TextField("Show me as", ref shown, 24, "What your own name is swapped for.", "Hero");
+                if (mine != c.HideName || all != c.HideEveryone || shown != c.HideNameAs) { (c.HideName, c.HideEveryone, c.HideNameAs) = (mine, all, shown); save = true; Disguise.Tick(true); }
+                break;
+            }
             case 0:
                 o.Heading("Help");
                 o.Note("How everything works, and what's new. Also /sphere help.");

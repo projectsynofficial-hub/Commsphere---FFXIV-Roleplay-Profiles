@@ -106,7 +106,7 @@ public sealed class SceneWindow : Window
             {
                 ImGui.TextColored(White, h.Title);
                 ImGui.SameLine();
-                ImGui.TextColored(Soft, $"by {h.Owner}  \u00B7  {h.Count} in it");
+                ImGui.TextColored(Soft, $"by {Disguise.Of(h.Owner)}  \u00B7  {h.Count} in it");
                 ImGui.SameLine(w - 60 * S);
                 if (Options.SmallBtn($"Join##{h.Id}")) Scenes.Act("join", h.Id);
             }
@@ -116,7 +116,7 @@ public sealed class SceneWindow : Window
         }
 
         using (Use(Menu)) ImGui.TextColored(Gold, cur.Title);
-        ImGui.TextColored(Soft, $"{cur.Zone}  \u00B7  started by {cur.Owner}");
+        ImGui.TextColored(Soft, $"{cur.Zone}  \u00B7  started by {Disguise.Of(cur.Owner)}");
         ImGui.Dummy(new Vector2(1, 4 * S));
         ImGui.TextColored(Teal, $"In the scene ({cur.Members.Count})");
         var line = string.Join(",  ", cur.Members.Select(m => m.Display + (m.Ic ? "" : " (OOC)")));
@@ -162,7 +162,7 @@ public sealed class SceneWindow : Window
                 .OrderByDescending(r => r.At).ToList();
             foreach (var r in rolls)
             {
-                ImGui.TextColored(White, r.Name);
+                ImGui.TextColored(White, Disguise.Of(r.Name));
                 ImGui.SameLine();
                 ImGui.TextColored(Soft, (r.Label != "" ? r.Label + ": " : "") + r.Expr);
                 ImGui.SameLine();
@@ -229,7 +229,7 @@ public sealed class ItemViewWindow : Window
         ImGui.BeginGroup();
         using (Use(Menu)) ImGui.TextColored(Workshop.QualityColour(item.Quality), item.Name);
         ImGui.TextColored(Soft, item.IsDoc ? "Document" : item.IsQuest ? "Quest" : $"{Workshop.QualityName(item.Quality)}{(item.Data.Category != "" ? "  \u00B7  " + item.Data.Category : "")}");
-        if (item.Maker != "") ImGui.TextColored(Dim, $"Made by {item.Maker} @ {item.MakerWorld}");
+        if (item.Maker != "") ImGui.TextColored(Dim, Disguise.Of($"Made by {item.Maker} @ {item.MakerWorld}"));
         ImGui.EndGroup();
         ImGui.SetCursorScreenPos(new Vector2(p.X, Math.Max(ImGui.GetCursorScreenPos().Y, p.Y + isz + 8 * S)));
         ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + 380 * S);

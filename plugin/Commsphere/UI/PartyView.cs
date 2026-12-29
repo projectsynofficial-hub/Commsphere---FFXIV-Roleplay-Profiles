@@ -715,7 +715,7 @@ public sealed partial class MainWindow
             var l1 = c == null ? me ? (Ses.SignedIn && Ses.Me == null ? "Loading..." : "Not linked yet") : (prof == null ? "Checking..." : "Not on Commsphere") : string.Join(" \u00B7 ", new[] { c.Race, c.Job }.Where(s => s.Trim() != "").DefaultIfEmpty("On Commsphere"));
             if (narrow && c != null) l1 = c.Race.Trim() != "" ? c.Race.Trim() : c.Job.Trim();
             var l2 = narrow && m.Level > 0 ? $"Lv{m.Level} {m.Job}" + (m.Distance >= 0 ? $"  \u00B7  {m.Distance:0}y" : "")
-                : (m.Level > 0 ? $"Lv{m.Level} {m.Job}  \u00B7  " : "") + m.World + (m.Distance >= 0 ? $"  \u00B7  {m.Distance:0}y" : "");
+                : (m.Level > 0 ? $"Lv{m.Level} {m.Job}  \u00B7  " : "") + Disguise.Home(m.World) + (m.Distance >= 0 ? $"  \u00B7  {m.Distance:0}y" : "");
             if (m.Off) (l1, l2) = ("Offline", m.World);
             iw = Math.Max(Measure(l1).X, Measure(l2).X);
             var ly = h < 56 * S ? 4 * S : 12 * S;

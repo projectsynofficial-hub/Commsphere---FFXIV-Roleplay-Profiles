@@ -61,6 +61,7 @@ public sealed partial class Api : IDisposable
             throw new ApiException(message, (int)res.StatusCode);
         }
 
+        Everyone.Read(text);
         return JsonSerializer.Deserialize<T>(text, Json.Options)!;
     }
 

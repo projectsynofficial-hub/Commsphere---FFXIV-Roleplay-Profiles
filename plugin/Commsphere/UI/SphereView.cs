@@ -309,14 +309,14 @@ public static class SphereOverlay
                 hov = ImGui.IsItemHovered();
             }
             ImGui.End();
-            var t = s.Title;
+            var t = Disguise.Of(s.Title);
             var ts = ImGui.CalcTextSize(t);
             var tp = new Vector2(at.X - ts.X / 2, at.Y + r * 1.5f + 4 * k);
             dl.AddText(tp + new Vector2(1, 1), ImGui.GetColorU32(new Vector4(0, 0.03f, 0.1f, 0.9f)), t);
             dl.AddText(tp, ImGui.GetColorU32(hov ? Gold : White), t);
             if (hov)
             {
-                var by = s.KeyName != "" && !s.Mine ? $"{s.Display}  (needs {s.KeyName})" : s.Display;
+                var by = s.KeyName != "" && !s.Mine ? $"{Disguise.Of(s.Display)}  (needs {s.KeyName})" : Disguise.Of(s.Display);
                 var bs = ImGui.CalcTextSize(by);
                 dl.AddText(new Vector2(at.X - bs.X / 2 + 1, tp.Y + ts.Y + 1), ImGui.GetColorU32(new Vector4(0, 0.03f, 0.1f, 0.9f)), by);
                 dl.AddText(new Vector2(at.X - bs.X / 2, tp.Y + ts.Y), ImGui.GetColorU32(Soft), by);
@@ -369,14 +369,14 @@ public sealed class SphereWindow : Window
         Options.PushFieldStyle();
         var w = ImGui.GetContentRegionAvail().X;
         using (Use(Menu)) ImGui.TextColored(Gold, s.Title);
-        ImGui.TextColored(Soft, $"Left by {s.Display} in {s.Zone}");
+        ImGui.TextColored(Soft, Disguise.Of($"Left by {s.Display} in {s.Zone}"));
         ImGui.Dummy(new Vector2(1, 4 * S));
         if (ImGui.BeginChild("##said", new Vector2(w, Math.Max(60 * S, ImGui.GetContentRegionAvail().Y - 112 * S))))
         {
             ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + w - 20 * S);
             foreach (var r in s.Said)
             {
-                ImGui.TextColored(Aqua, r.Display);
+                ImGui.TextColored(Aqua, Disguise.Of(r.Display));
                 ImGui.SameLine();
                 ImGui.TextColored(Dim, DateTimeOffset.FromUnixTimeMilliseconds(r.Created).ToLocalTime().ToString("d MMM"));
                 if (r.Mine || s.Mine)

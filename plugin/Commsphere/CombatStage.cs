@@ -319,6 +319,7 @@ public static unsafe partial class CombatStage
             Duel.Speak(f, to, Say.Ask);
             return;
         }
+        if (!m.Area && !Fight.Targets(f, m).Contains(to)) return;      // somebody's drawn them off
         Picked = m;
         PickedTarget = to;
         posts.Clear();

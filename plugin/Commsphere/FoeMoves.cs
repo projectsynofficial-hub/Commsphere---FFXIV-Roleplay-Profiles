@@ -113,10 +113,10 @@ public static unsafe class FoeMoves
         if (!Plugin.Dm.GetExcelSheet<ActionRow>().TryGetRow(id, out var a)) return null;
         var name = a.Name.ExtractText();
         if (name == "" || a.ActionCategory.RowId == 1 || a.AnimationEnd.RowId is 0 or > 60000) return null;
-        return Make(id, name, a.ActionCategory.RowId, a.Cast100ms, a.Range, a.EffectRange, a.CanTargetHostile, JobMoves.Wide(a), did);
+        return Make(id, name, a.ActionCategory.RowId, a.Cast100ms, a.Range, a.EffectRange, a.CanTargetHostile, JobMoves.Wide(a), did, a.AttackType.RowId == 5 && a.Aspect is >= 1 and <= 6);
     }
 
-    public static Move? Make(uint id, string name, uint category, int cast, int range, int reach, bool hostile, bool wide, string did)
+    public static Move? Make(uint id, string name, uint category, int cast, int range, int reach, bool hostile, bool wide, string did, bool magic = false)
     {
         var heals = did == "h";
         var boosts = did == "b";
@@ -126,7 +126,7 @@ public static unsafe class FoeMoves
         return new Move(char.ToUpperInvariant(name[0]) + name[1..], heals ? MoveKind.White : spell ? MoveKind.Black : category == 3 ? MoveKind.Skill : MoveKind.Special)
         {
             Weight = boosts ? 1 : weight, Cost = weight == 2 ? 7 : 4, Heals = heals, Boosts = boosts, SelfOnly = boosts,
-            Area = wide && !boosts, FromAfar = heals || boosts || spell || range > 5 || range == 0 && reach > 15, Action = id, Base = id,
+            Area = wide && !boosts, FromAfar = heals || boosts || spell || range > 5 || range == 0 && reach > 15, Action = id, Base = id, Casts = spell || magic || heals,
         };
     }
 

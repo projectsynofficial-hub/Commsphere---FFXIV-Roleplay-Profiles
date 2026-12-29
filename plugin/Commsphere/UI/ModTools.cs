@@ -77,7 +77,7 @@ public sealed partial class MainWindow
             foreach (var p in list)
             {
                 var key = $"{p.Name}@{p.World}";
-                if (ListRow($"##tp{key}", lx, lw, y, toolWho == key, Short(p.Name, 24), White, p.World, Aqua, p.Where, p.Col)) PickTool(key);
+                if (ListRow($"##tp{key}", lx, lw, y, toolWho == key, Short(p.Name, 24), White, Disguise.Home(p.World), Aqua, p.Where, p.Col)) PickTool(key);
                 y += 40 * S;
             }
             ImGui.SetCursorScreenPos(new Vector2(lx, y));

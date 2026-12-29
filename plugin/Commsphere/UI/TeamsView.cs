@@ -195,7 +195,7 @@ public sealed partial class MainWindow
         {
             Options.VioletTitle("Add One of Your Characters");
             foreach (var c in (Ses.Me?.Characters ?? []).Where(c => t.Roster.All(r => r.Id != c.Id)))
-                if (ImGui.Selectable($"{c.Name} @ {c.World}##add{c.Id}"))
+                if (ImGui.Selectable($"{Disguise.Of($"{c.Name} @ {c.World}")}##add{c.Id}"))
                     Ses.Act(api => api.AddOwnCharacter(t.Id, c.Id), r => teamSel = r, "Added to the roster.");
             ImGui.TextColored(Soft, "Other players join by answering one of your posts.");
             ImGui.EndPopup();

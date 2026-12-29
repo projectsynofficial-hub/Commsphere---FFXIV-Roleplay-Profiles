@@ -514,7 +514,7 @@ public sealed partial class MainWindow
                 var st = a.Status == "accepted" ? ("ACCEPTED", Green) : a.Status == "declined" ? ("DECLINED", Red) : (a.Ic == 1 ? "IN CHARACTER" : "", Green);
                 using (Use(Small))
                 {
-                    Text(new Vector2(x + fs + 14 * S, y + 26 * S), a.World, Soft);
+                    Text(new Vector2(x + fs + 14 * S, y + 26 * S), Disguise.Home(a.World), Soft);
                     if (st.Item1 != "") TextRight(new Vector2(x + w - 10 * S, y + 4 * S), st.Item1, st.Item2);
                 }
                 ImGui.SetCursorScreenPos(new Vector2(x + fs + 14 * S, y + 48 * S));
@@ -598,7 +598,7 @@ public sealed partial class MainWindow
         using (Use(Menu))
             Text(new Vector2(x + fs + 16 * S, y + 2 * S), p.Name, White);
         using (Use(Small))
-            Text(new Vector2(x + fs + 16 * S, y + 30 * S), $"{p.HomeWorld}{(p.Ic == 1 ? "   \u00B7   ON AIR" : "")}", p.Ic == 1 ? Green : Soft);
+            Text(new Vector2(x + fs + 16 * S, y + 30 * S), $"{Disguise.Home(p.HomeWorld)}{(p.Ic == 1 ? "   \u00B7   ON AIR" : "")}", p.Ic == 1 ? Green : Soft);
         y += fs + 20 * S;
 
         // facts
@@ -764,7 +764,7 @@ public sealed partial class MainWindow
         using (Use(Menu))
             Text(new Vector2(x, y), p.Name, White);
         using (Use(Small))
-            Text(new Vector2(x, y + 28 * S), $"{p.HomeWorld}  \u00B7  listed on {p.World} ({p.Dc})", Soft);
+            Text(new Vector2(x, y + 28 * S), Everyone.On ? $"Listed in {p.Dc}" : $"{p.HomeWorld}  \u00B7  listed on {p.World} ({p.Dc})", Soft);
         y += 56 * S;
 
         void Fact(string label, string value)

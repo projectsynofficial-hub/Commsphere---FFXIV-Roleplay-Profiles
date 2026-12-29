@@ -34,6 +34,7 @@ public static class ChatNames
 
     private static void OnChat(IHandleableChatMessage m)
     {
+        try { Everyone.Heard(m.Sender, m.Message); if (Everyone.On && Everyone.Changed) Disguise.Tick(true); } catch (Exception e) { Plugin.Log.Debug("Commsphere names: " + e.Message); }
         Named(m);
         if (!Disguise.Chat) return;
         try

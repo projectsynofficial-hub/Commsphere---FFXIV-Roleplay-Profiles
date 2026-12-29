@@ -106,7 +106,7 @@ public sealed partial class MainWindow
             if (reportItem is { } it)
             {
                 Options.VioletTitle($"Report {it.Name}");
-                ImGui.TextColored(White, $"Made by {it.Maker} @ {it.MakerWorld}. For things that break the rules, not things you just don't like.");
+                ImGui.TextColored(White, Disguise.Of($"Made by {it.Maker} @ {it.MakerWorld}. For things that break the rules, not things you just don't like."));
                 ImGui.InputTextMultiline("##itemreason", ref reportText, 500, new Vector2(460 * S, 90 * S));
                 if (Options.Btn("Send report") && reportText.Trim().Length >= 3)
                 {
@@ -742,7 +742,7 @@ public sealed partial class MainWindow
             {
                 foreach (var s in near)
                 {
-                    if (ImGui.Selectable($"{s.Name}  ({s.Owner}, {s.Distance(here.Value.Pos):0} yalms)##{s.Id}"))
+                    if (ImGui.Selectable($"{s.Name}  ({Disguise.Of(s.Owner)}, {s.Distance(here.Value.Pos):0} yalms)##{s.Id}"))
                     {
                         var (sid, eid, cnt, p) = (s.Id, e.Id, e.Count, here.Value);
                         Ses.Act(api => api.PutInStash(sid, eid, cnt, p), _ => { bagOpen = null; Workshop.Load(); Workshop.LookAround(true); }, $"Put in {s.Name}.");

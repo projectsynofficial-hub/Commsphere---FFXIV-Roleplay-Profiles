@@ -78,7 +78,7 @@ public static class Vitals
         v.Od = Math.Clamp((int)MathF.Round(f.Overdrive * 1000), 0, 1000);
         v.Ails.Clear();
         var now = DateTime.UtcNow;
-        foreach (var a in Lasting) if (f.Up && f.On.TryGetValue(a, out var turns) && turns > 0) v.Ails[a.ToString()] = now.AddMinutes(turns);
+        foreach (var a in Lasting) if (f.Up && f.On.TryGetValue(a, out var turns) && turns > 0) v.Ails[a.ToString()] = now.AddMinutes(Math.Min(turns, 5));
         v.Bitten = now;
     }
 
@@ -130,7 +130,7 @@ public static class Vitals
         : CombatStage.Busy ? "Not during a battle. Use the battle menu."
         : Duel.Now != Duel.Stage.None ? "Not while a battle's being arranged."
         : Plugin.Cond[ConditionFlag.InCombat] || Plugin.Cond[ConditionFlag.BoundByDuty] || Plugin.Cond[ConditionFlag.BoundByDuty56] || Plugin.Cond[ConditionFlag.BoundByDuty95] ? "Not in a real fight or a duty."
-        : m is { Spell: true } && Ailing(Mine, Ail.Silence) ? "You're silenced."
+        : m is { Voiced: true } && Ailing(Mine, Ail.Silence) ? "You're silenced."
         : m != null && Of(Mine.Mp, Self.MaxMp) < m.Cost ? $"Not enough MP. It costs {m.Cost}."
         : "";
 

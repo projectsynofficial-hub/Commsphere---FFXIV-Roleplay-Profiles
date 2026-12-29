@@ -153,7 +153,7 @@ public static class MapOverlay
         {
             ImGui.BeginTooltip();
             ImGui.TextColored(Gold, hoveredSphere.Title);
-            ImGui.TextColored(Soft, hoveredSphere.Mine ? "Your memory sphere" : $"A memory sphere left by {hoveredSphere.Display}");
+            ImGui.TextColored(Soft, hoveredSphere.Mine ? "Your memory sphere" : Disguise.Of($"A memory sphere left by {hoveredSphere.Display}"));
             if (hoveredSphere.Ward > 0) ImGui.TextUnformatted($"Ward {hoveredSphere.Ward}{(hoveredSphere.Plot > 0 ? $", Plot {hoveredSphere.Plot}" : "")}");
             if (hoveredSphere.KeyName != "") ImGui.TextUnformatted($"Needs {hoveredSphere.KeyName}");
             ImGui.EndTooltip();
@@ -208,7 +208,7 @@ public static class MapOverlay
         {
             ImGui.BeginTooltip();
             ImGui.TextColored(Gold, hoveredStash.Name);
-            ImGui.TextColored(Soft, hoveredStash.Mine ? "Your stash" : $"Left by {hoveredStash.Owner}");
+            ImGui.TextColored(Soft, hoveredStash.Mine ? "Your stash" : Disguise.Of($"Left by {hoveredStash.Owner}"));
             if (hoveredStash.Ward > 0) ImGui.TextUnformatted($"Ward {hoveredStash.Ward}{(hoveredStash.Plot > 0 ? $", Plot {hoveredStash.Plot}" : "")}");
             ImGui.TextUnformatted($"{hoveredStash.Count ?? 0} thing{(hoveredStash.Count == 1 ? "" : "s")} inside");
             ImGui.TextColored(Soft, "Walk up to it, then open it from Commsphere, Items, Stashes.");
@@ -219,8 +219,8 @@ public static class MapOverlay
         {
             dl.AddCircle(hoveredAt, r + 3f * scale, ImGui.GetColorU32(Gold), 20, 2f);
             ImGui.BeginTooltip();
-            ImGui.TextColored(FromHex(hovered.Color, White), hovered.Display);
-            ImGui.TextColored(Soft, $"{hovered.Name} @ {hovered.HomeWorld}");
+            ImGui.TextColored(FromHex(hovered.Color, White), Disguise.Of(hovered.Display));
+            ImGui.TextColored(Soft, Disguise.Of($"{hovered.Name} @ {hovered.HomeWorld}"));
             ImGui.TextColored(hovered.Ic ? Green : Soft, hovered.Ic ? "In Character" : "Out of Character");
             if (hovered.Lfrp) ImGui.TextColored(Gold, "Looking for RP");
             if (hovered.Adult) ImGui.TextColored(RedSphere, "18+ profile");

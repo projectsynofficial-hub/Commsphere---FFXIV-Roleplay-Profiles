@@ -47,6 +47,7 @@ public static class PfWatch
             var noDuty = l.RawDuty == 0;
             if (string.IsNullOrWhiteSpace(text) || !(LooksRp.IsMatch(text) || (noDuty && !NotSocial.IsMatch(text))))
                 return;
+            Everyone.Add(PlainText.Clean(l.Name.TextValue), l.HomeWorld.Value.Name.ExtractText());
             lock (Gate)
             {
                 if (Sent.TryGetValue(l.Id, out var when) && (DateTime.UtcNow - when).TotalMinutes < 10)

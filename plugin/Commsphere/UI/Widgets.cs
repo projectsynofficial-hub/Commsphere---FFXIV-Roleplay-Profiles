@@ -333,7 +333,7 @@ public sealed class Options
     public static bool Dropdown(string id, string title, ref int value, string[] options, float width)
     {
         var changed = false;
-        var preview = value >= 0 && value < options.Length ? options[value] : options[0];
+        var preview = Disguise.Of(value >= 0 && value < options.Length ? options[value] : options[0]);
         var room = width - 34 * S;
         if (ImGui.CalcTextSize(preview).X > room)
         {
@@ -356,7 +356,7 @@ public sealed class Options
             VioletTitle(title);
             for (var i = 0; i < options.Length; i++)
             {
-                if (ImGui.Selectable($"{(i == value ? "> " : "   ")}{options[i]}##{i}", i == value))
+                if (ImGui.Selectable($"{(i == value ? "> " : "   ")}{Disguise.Of(options[i])}##{i}", i == value))
                 {
                     value = i;
                     changed = true;

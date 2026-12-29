@@ -165,10 +165,11 @@ public static class NamePlates
         foreach (var h in handlers)
             try
             {
-                if (h.PlayerCharacter is { } pc && pc.GameObjectId == Plugin.Ot.LocalPlayer?.GameObjectId)
+                if (h.PlayerCharacter is { } pc && (pc.GameObjectId == Plugin.Ot.LocalPlayer?.GameObjectId || Plugin.Config.Combat.HideEveryone))
                 {
+                    if (pc.GameObjectId != Plugin.Ot.LocalPlayer?.GameObjectId) Everyone.Add(pc.Name.TextValue, pc.HomeWorld.ValueNullable?.Name.ExtractText());
                     // the title and free company would give you away as easily
-                    h.Name = new SeString(new List<Payload> { new TextPayload(Disguise.Of(pc.Name.TextValue)) });
+                    h.Name = new SeString(new List<Payload> { new TextPayload(Disguise.Of(pc.Name.TextValue) is var hid && hid == pc.Name.TextValue ? "Player" : hid) });
                     h.Title = new SeString(new List<Payload>());
                     h.DisplayTitle = false;
                     h.FreeCompanyTag = new SeString(new List<Payload>());

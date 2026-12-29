@@ -231,7 +231,7 @@ public sealed partial class MainWindow
                 if (Crew.Shares(p)) Together(w);
                 if (d.Campaign != "") UText(Aqua, d.Chapter > 0 ? $"{d.Campaign}, Chapter {d.Chapter}" : d.Campaign);
                 if (d.Summary != "") UText(Soft, Workshop.Fill(d.Summary));
-                if (it.Maker != "") ImGui.TextColored(Dim, $"From {it.Maker} @ {it.MakerWorld}");
+                if (it.Maker != "") ImGui.TextColored(Dim, Disguise.Of($"From {it.Maker} @ {it.MakerWorld}"));
                 ImGui.Dummy(new Vector2(1, 10 * S));
                 for (var i = 0; i < d.Steps.Count; i++)
                 {

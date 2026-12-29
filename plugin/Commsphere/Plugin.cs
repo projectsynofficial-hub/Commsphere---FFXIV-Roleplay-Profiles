@@ -122,6 +122,7 @@ public sealed class Plugin : IDalamudPlugin
         Cm.OnMenuOpened += OnMenu;
         PfWatch.Init();
         Disguise.Init();
+        Everyone.Init();
         ChatNames.Init();
         NamePlates.Init();
         RollCommand.Init();
@@ -415,6 +416,7 @@ public sealed class Plugin : IDalamudPlugin
         FoeMoves.Dispose();
         ChatNames.Dispose();
         ChatLinks.Dispose();
+        Everyone.Dispose();
         Disguise.Dispose();
         NamePlates.Dispose();
         Framework.Update -= OnUpdate;

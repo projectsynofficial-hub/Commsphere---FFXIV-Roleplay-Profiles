@@ -119,7 +119,7 @@ public sealed partial class MainWindow
                 if (matchTeam != null) ImGui.TextColored(Green, $"{matchTeam.Name} is on Commsphere: they'll be asked to accept.");
                 else if (q.Length >= 2)
                 {
-                    foreach (var f in matchFound) if (ImGui.Selectable($"{f.Name}  ({f.World})##mf{f.Id}", false, ImGuiSelectableFlags.DontClosePopups)) { matchTeam = f; matchAway = f.Name; }
+                    foreach (var f in matchFound) if (ImGui.Selectable($"{Disguise.Of($"{f.Name}  ({f.World})")}##mf{f.Id}", false, ImGuiSelectableFlags.DontClosePopups)) { matchTeam = f; matchAway = f.Name; }
                     ImGui.TextColored(Soft, matchFound.Count > 0 ? "Pick them here, or leave it as typed if they aren't on Commsphere." : "Not on Commsphere, so the result is yours to keep.");
                 }
             }

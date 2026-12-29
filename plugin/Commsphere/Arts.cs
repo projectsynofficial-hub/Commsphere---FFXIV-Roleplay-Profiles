@@ -103,6 +103,21 @@ public static class Arts
         "pbr" => Ail.PowerBreak, "mbr" => Ail.MagicBreak, "abr" => Ail.ArmorBreak, "tbr" => Ail.MentalBreak, "stn" => Ail.Stance, "spk" => Ail.Spikes, _ => null,
     };
 
+    /// <summary>For the rest of the battle.</summary>
+    public const int Always = 99;
+
+    /// <summary>
+    /// How long something stays, in turns of whoever has it. Most of FFX's stay until they're cured, dispelled or KO'd; Regen is ten
+    /// turns; and what takes somebody's turns or choices away runs out.
+    /// </summary>
+    public static int Lasts(Ail s, int turns) => s switch
+    {
+        Ail.Haste or Ail.Protect or Ail.Shell or Ail.Cheer or Ail.Focus or Ail.Luck or Ail.Aim or Ail.Counter or Ail.Tough or Ail.Spikes
+            or Ail.Poison or Ail.PowerBreak or Ail.MagicBreak or Ail.ArmorBreak or Ail.MentalBreak => Always,
+        Ail.Regen => 10,
+        _ => turns,
+    };
+
     public static bool Bad(Ail s) => s is Ail.Slow or >= Ail.Silence and <= Ail.MentalBreak;
 
     public static string Name(Ail s) => s switch
@@ -121,8 +136,8 @@ public static class Arts
 
     private static string Word(Part p) => Of(p.Code) is { } s ? s switch
     {
-        Ail.Unhurt => "no damage until your next turn", Ail.Holdfast => "can't fall below 1 HP until your next turn", Ail.Stance => "enemies go for you until you use it again",
-        Ail.Provoke => "attacks only you for 3 turns", Ail.Threaten => "loses a turn", Ail.Doom => "KO in 5 turns", Ail.Spikes => "slows whoever hits you", _ => Name(s),
+        Ail.Unhurt => "no damage until your next turn", Ail.Holdfast => "can't fall below 1 HP until your next turn", Ail.Stance => "single attacks can only go for you, for 3 turns",
+        Ail.Provoke => "can only go for you on their next 2 turns", Ail.Threaten => "loses a turn", Ail.Doom => "KO in 5 turns", Ail.Spikes => "slows whoever hits you", _ => Name(s),
     } : p.Code switch
     {
         "dly" => "Delay", "dem" => $"takes {p.Turns}% of its HP", "pet" => "Petrify", "die" => "instant KO", "dsp" => "Dispel", "esu" => "Esuna", "shk" => "passes the enemies' attention on", "grd" => "takes physical hits for them until your next turn",
@@ -156,7 +171,8 @@ public static class Arts
         return (wait, hit * (job switch
         {
             0 => 1, 1 or 3 or 19 or 21 or 32 or 37 => 0.9f,         // tanks last, and make themselves the ones to hit
-            6 or 24 or 28 or 33 or 40 => 0.95f,                     // healers keep everyone going
+            28 or 33 => 0.88f, 6 or 24 => 0.92f, 40 => 0.95f,       // healers keep everyone going, more so now that what they put on you stays
+            27 or 35 => 1.27f, 20 or 42 => 1.21f,                   // and these get the least out of that
             _ => 1.15f,                                             // and the rest are there to do damage
         }), hp);
     }

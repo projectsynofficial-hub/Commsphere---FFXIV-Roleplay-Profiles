@@ -140,7 +140,7 @@ public sealed partial class MainWindow
                 using (Use(Menu)) Text(new Vector2(x + 34 * S, y + 2 * S), Fit(p.Display, 260 * S), FromHex(p.Color, White));
                 using (Use(Small))
                 {
-                    Text(new Vector2(x + 310 * S, y + 6 * S), p.Mine ? "you" : p.Display == p.Name ? p.World : $"{p.Name}, {p.World}", Soft);
+                    Text(new Vector2(x + 310 * S, y + 6 * S), p.Mine ? "you" : p.Display == p.Name ? Disguise.Home(p.World) : $"{p.Name}, {p.World}", Soft);
                     if (!p.Mine)
                     {
                         if (p.Thanked) TextRight(new Vector2(x1 - 10 * S, y + 6 * S), "Thanked", Green);

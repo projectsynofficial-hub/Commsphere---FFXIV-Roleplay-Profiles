@@ -63,6 +63,7 @@ public sealed class CombatConfig
     public bool HideFoes { get; set; }            // enemies out in the world aren't drawn, on this screen only
     public bool HideName { get; set; }            // for recording: your names are drawn as something else, on your screen only
     public string HideNameAs { get; set; } = "Hero";
+    public bool HideEveryone { get; set; }        // the same for every other player, with their worlds and Free Companies
     public Dictionary<string, float> Lunges { get; set; } = [];   // how far each of your animations carries you forward by itself
     public Dictionary<string, StrikeTiming> Swings { get; set; } = [];   // what's been learned about your own animations
     public List<int> BattleSongs { get; set; } = [];
@@ -118,6 +119,10 @@ public sealed record Move(string Name, MoveKind Kind)
     public string Text { get; init; } = "";
 
     public bool Spell => Kind is MoveKind.White or MoveKind.Black;
+    /// <summary>An enemy's that's magic whatever it's called, even when it's their biggest.</summary>
+    public bool Casts { get; init; }
+    /// <summary>What Silence stops: anything that's a spell, and anything kept under White Magic, Black Magic or Summon. As in FFX, an Overdrive isn't.</summary>
+    public bool Voiced => Casts || Kind != MoveKind.Overdrive && (Spell || Shown is MoveKind.White or MoveKind.Black or MoveKind.Summon);
     /// <summary>What a medicine gives, in a word or two.</summary>
     public string Gives => Cures is [var c] ? $"Cures {c}" : Hp >= BattleItems.All ? Mp > 0 ? "All HP and MP" : "All HP" : string.Join(", ", new[] { Hp > 0 ? $"{Hp} HP" : "", Mp > 0 ? $"{Mp} MP" : "", Wakes > 0 ? "Revives" : "" }.Where(x => x != ""));
     /// <summary>Which of the lasting ailments it takes away: Esuna all of them, each medicine its own.</summary>
@@ -295,15 +300,15 @@ public sealed class Fighter
         if (s == Ail.Haste) On.Remove(Ail.Slow);
         if (s == Ail.Slow) On.Remove(Ail.Haste);
         if (Tires(s)) worn[s] = Math.Min(5, worn.GetValueOrDefault(s) + 1);
-        On[s] = turns;
+        turns = Arts.Lasts(s, turns);
+        // the same again never cuts it short, and a count that's running down isn't put back up
+        On[s] = On.TryGetValue(s, out var had) ? s == Ail.Doom ? Math.Min(had, turns) : Math.Max(had, turns) : turns;
     }
 
     /// <summary>Down: nothing stays on them but a stance.</summary>
     public void Fall()
     {
-        var stance = Has(Ail.Stance);
         On.Clear();
-        if (stance) On[Ail.Stance] = 99;
         Provoker = Covering = null;
         Covers = Defending = Evasive = Spent = false;
         Loud = Gems = Tuned = Stacks = 0;
@@ -341,7 +346,7 @@ public sealed class Fighter
         Hp = Math.Max(1, Vitals.Of(was[0], MaxHp));
         Mp = Vitals.Of(was[1], MaxMp);
         Overdrive = Math.Clamp(was[2], 0, 1000) / 1000f;
-        for (var i = 0; i < Vitals.Lasting.Length; i++) { On.Remove(Vitals.Lasting[i]); if (was[3 + i] > 0) On[Vitals.Lasting[i]] = was[3 + i]; }
+        for (var i = 0; i < Vitals.Lasting.Length; i++) { On.Remove(Vitals.Lasting[i]); if (was[3 + i] > 0) On[Vitals.Lasting[i]] = Vitals.Lasting[i] == Ail.Poison ? Arts.Always : was[3 + i]; }
     }
 }
 
@@ -373,7 +378,7 @@ public sealed record Blow(int Number, Fighter By, Fighter To, Move Move, Outcome
 public sealed class Fight(Func<int, int>? roll = null)
 {
     /// <summary>Goes up whenever a change here would make the same battle come out differently. Only the same ones can play together.</summary>
-    public const int Rules = 14;
+    public const int Rules = 15;
 
     /// <summary>How many players a side has on the field at once, as in FFX. The others wait and are switched in.</summary>
     public const int Front = 3;
@@ -482,7 +487,7 @@ public sealed class Fight(Func<int, int>? roll = null)
         }
         foreach (var s in f.On.Keys.ToList())
         {
-            if (s is Ail.Nul or Ail.AutoLife or Ail.Stance or Ail.Unhurt or Ail.Holdfast) continue;      // these end some other way
+            if (s is Ail.Nul or Ail.AutoLife or Ail.Unhurt or Ail.Holdfast || f.On[s] >= Arts.Always) continue;      // these end some other way
             if (--f.On[s] > 0) continue;
             f.On.Remove(s);
             if (s == Ail.Provoke) f.Provoker = null;
@@ -542,13 +547,24 @@ public sealed class Fight(Func<int, int>? roll = null)
 
     /// <summary>Who it can be used on: the other side, or for anything kind, your own with yourself first.</summary>
     public IEnumerable<Fighter> Targets(Fighter by, Move m) =>
-        m.Kind == MoveKind.Switch ? Bench(by.Ours) : m.Kind == MoveKind.Defend || m.SelfOnly && m.Friendly ? [by] : !m.Friendly && !m.Area && m.Kind != MoveKind.Item && by.Has(Ail.Provoke) && by.Provoker is { Up: true, Benched: false } him ? [him] : m.Wakes > 0 ? Field.Where(f => !f.Gone && !f.Up && f.Ours == by.Ours) : Field.Where(f => f.Up && f.Ours == (m.Friendly ? by.Ours : !by.Ours)).OrderByDescending(f => f == by);
+        m.Kind == MoveKind.Switch ? Bench(by.Ours) : m.Kind == MoveKind.Defend || m.SelfOnly && m.Friendly ? [by] : Drawn(by, m) is { Count: > 0 } held ? held : m.Wakes > 0 ? Field.Where(f => !f.Gone && !f.Up && f.Ours == by.Ours) : Field.Where(f => f.Up && f.Ours == (m.Friendly ? by.Ours : !by.Ours)).OrderByDescending(f => f == by);
+
+    /// <summary>
+    /// Who they've no choice but to go for: whoever provoked them, or else anyone on the other side in a tank's stance. It's the
+    /// same for people as it is for enemies. Only what's for everyone at once gets past.
+    /// </summary>
+    private List<Fighter> Drawn(Fighter by, Move m)
+    {
+        if (m.Friendly || m.Area || m.Kind is MoveKind.Defend or MoveKind.Switch || m.Wakes > 0 || m.Kind == MoveKind.Item && m.Hurts == 0) return [];
+        if (by.Has(Ail.Provoke) && by.Provoker is { Up: true, Benched: false, Gone: false } him && him.Ours != by.Ours) return [him];
+        return Field.Where(f => f.Up && f.Ours != by.Ours && f.Has(Ail.Stance)).ToList();
+    }
 
     /// <summary>Somebody who'll take a physical hit meant for them: Guard and Sentinel, as in FFX. Spells and blows for everyone go past.</summary>
     private Fighter Shielded(Move m, Fighter to) => m.Friendly || m.Afflicts || m.Area || m.Spell || m.Kind == MoveKind.Item ? to
         : Field.FirstOrDefault(f => f.Up && f != to && f.Ours == to.Ours && !f.Helpless && f.Covering == to) ?? Field.FirstOrDefault(f => f.Up && f != to && f.Ours == to.Ours && !f.Helpless && f.Covers && !to.Covers) ?? to;
 
-    public bool Can(Fighter f, Move m) => !(f.Has(Ail.Silence) && m.Spell) && !(f.Has(Ail.Berserk) && m.Kind != MoveKind.Attack) && Gems.Needs(f, m) == "" && Able(f, m);
+    public bool Can(Fighter f, Move m) => !(f.Has(Ail.Silence) && m.Voiced) && !(f.Has(Ail.Berserk) && m.Kind != MoveKind.Attack) && Gems.Needs(f, m) == "" && Able(f, m);
 
     private bool Able(Fighter f, Move m) => m.Kind == MoveKind.Switch ? Bench(f.Ours).Any() : m.Kind == MoveKind.Item ? f.Bag.GetValueOrDefault(m.Name) > 0 && Targets(f, m).Any() : m.Kind == MoveKind.Overdrive ? f.Overdrive >= 1 : f.Mp >= m.Cost && (m.Wakes == 0 || Targets(f, m).Any());
 
@@ -746,7 +762,6 @@ public sealed class Fight(Func<int, int>? roll = null)
             if (p.Self || !b.Move.Friendly && !Lands(p, i, b.By, b.To, b.RollA, b.RollB)) continue;
             if (Arts.Of(p.Code) is { } s)
             {
-                if (s == Ail.Stance) { if (!b.To.On.Remove(s)) b.To.On[s] = 99; continue; }       // the same again switches it off
                 if (s == Ail.Provoke) b.To.Provoker = b.By;
                 Give(b, s, p.Turns > 0 ? p.Turns : 3);
                 continue;

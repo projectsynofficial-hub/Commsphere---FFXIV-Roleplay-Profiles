@@ -565,7 +565,7 @@ public sealed partial class MainWindow
                 if (hov) GlowBar(a, b);
                 using (Use(Small)) Text(a + new Vector2(8, 5) * S, p.Kind == "event" && p.Starts is long s ? EventTime(s) : p.When != "" ? p.When : BoardLabels.Kind(p.Kind), Orange);
                 using (Use(Menu)) Text(a + new Vector2(8, 21) * S, Fit(p.Title, b.X - a.X - 260 * S), hov ? Gold : White);
-                using (Use(Small)) TextRight(new Vector2(b.X - 8 * S, a.Y + 25 * S), Fit(p.Location != "" ? p.Location : p.World, 230 * S), Soft);
+                using (Use(Small)) TextRight(new Vector2(b.X - 8 * S, a.Y + 25 * S), Fit(p.Location != "" ? p.Location : Disguise.Home(p.World), 230 * S), Soft);
                 RowLine(a.X, b.X, b.Y);
                 if (clicked) { dirTab = 1; boardEdit = null; applicantsFor = null; pfSel = null; boardSel = p; Sfx.Request(Sfx.Kind.Open); }
                 ry += 50 * S;
@@ -741,7 +741,7 @@ public sealed partial class MainWindow
                 ImGui.Dummy(new Vector2(1, 4 * S));
                 ImGui.TextColored(Gold, title);
                 foreach (var p in people)
-                    if (ImGui.Selectable($"{p.Name} @ {p.World}##inv{p.Name}{p.World}", false, ImGuiSelectableFlags.DontClosePopups)) Send(p.Name, p.World);
+                    if (ImGui.Selectable($"{Disguise.Of($"{p.Name} @ {p.World}")}##inv{p.Name}{p.World}", false, ImGuiSelectableFlags.DontClosePopups)) Send(p.Name, p.World);
             }
             if (ImGui.BeginChild("##ginvlist", new Vector2(360 * S, 260 * S)))
             {

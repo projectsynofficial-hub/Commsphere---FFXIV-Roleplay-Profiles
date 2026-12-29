@@ -1,4 +1,3 @@
-using System.Text.RegularExpressions;
 using Dalamud.Game.Text.SeStringHandling;
 using Dalamud.Game.Text.SeStringHandling.Payloads;
 
@@ -12,8 +11,9 @@ public static class Disguise
 {
     private const string Shared = "Blitz.Disguise";
     private static string[]? board;          // for Blitz HUD: what to show, then the names to hide, one a line; it answers in the third
+    private static bool all_;
     private static string known = "", alias = "";
-    private static Regex? names;
+    private static NameSwap? names;
     private static readonly Dictionary<string, string> done = [];
     private static DateTime next;
     private static readonly HashSet<string> Small = ["the", "and", "von", "van", "der", "del", "for"];
@@ -43,7 +43,9 @@ public static class Disguise
         next = DateTime.UtcNow.AddSeconds(1);
         var c = Plugin.Config.Combat;
         var all = new HashSet<string>();
-        if (c.HideName)
+        var everyone = c.HideEveryone;
+        if (everyone) Everyone.Look();
+        if (c.HideName || everyone)
         {
             void Add(string? n)
             {
@@ -59,11 +61,12 @@ public static class Disguise
         }
         var list = string.Join('\n', all.OrderByDescending(n => n.Length).ThenBy(n => n, StringComparer.Ordinal));
         var show = c.HideNameAs.Trim() is { Length: > 0 } a ? a : "Hero";
-        if (list == known && show == alias) return;
-        known = list;
-        alias = show;
+        if (list == known && show == alias && everyone == all_ && (!everyone || !Everyone.Changed)) return;
+        (known, alias, all_) = (list, show, everyone);
         done.Clear();
-        names = list == "" ? null : new Regex(@"(?<![\p{L}\p{N}])(?:" + string.Join('|', list.Split('\n').Select(Regex.Escape)) + @")(?![\p{L}\p{N}])", RegexOptions.CultureInvariant);
+        // an empty line with a tab says it's everyone, for the worlds
+        if (everyone) list = string.Join('\n', ((string[])["\t"]).Concat(list == "" ? [] : list.Split('\n')).Concat(Everyone.Lines()));
+        names = list == "" ? null : new NameSwap(list, alias, everyone ? Everyone.Worlds : []);
         if (board != null) { board[0] = names == null ? "" : alias; board[1] = list; }
         NamePlates.Bump();
     }
@@ -74,14 +77,33 @@ public static class Disguise
         if (names is not { } n || string.IsNullOrEmpty(s)) return s;
         if (done.TryGetValue(s, out var had)) return had;
         if (done.Count > 3000) done.Clear();
-        return done[s] = n.Replace(s, _ => alias);
+        return done[s] = n.Of(s);
     }
+
+    /// <summary>With everyone hidden, which world somebody's from goes too.</summary>
+    public static bool World(string s) => names?.World(s) == true;
+    public static string Home(string world) => names is { All: true } ? "" : world;
 
     /// <summary>The same for a line with links and colours in it; those stay.</summary>
     public static SeString Of(SeString s)
     {
-        if (names is not { } n || !n.IsMatch(s.TextValue)) return s;
-        return new SeString(s.Payloads.Select(p => p is TextPayload { Text: { } t } && n.IsMatch(t) ? new TextPayload(n.Replace(t, _ => alias)) : p).ToList());
+        if (names is not { } n) return s;
+        var (link, any) = (false, false);
+        var list = new List<Payload>(s.Payloads.Count);
+        foreach (var p in s.Payloads)
+        {
+            if (p is PlayerPayload) link = true;
+            else if (p is RawPayload r && r.Equals(RawPayload.LinkTerminator)) link = false;
+            else if (n.All && link && p is IconPayload { Icon: BitmapFontIcon.CrossWorld }) { any = true; continue; }
+            else if (p is TextPayload { Text: { } t })
+            {
+                // the world comes after the name, on its own
+                if (link && n.World(t)) { any = true; continue; }
+                if (n.Of(t) is var to && !ReferenceEquals(to, t)) { any = true; list.Add(new TextPayload(to)); continue; }
+            }
+            list.Add(p);
+        }
+        return any ? new SeString(list) : s;
     }
 
     /// <summary>Whether the game's own chat has to be changed as lines come in. Blitz HUD's is changed as it's drawn instead.</summary>
