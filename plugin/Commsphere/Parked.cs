@@ -9,10 +9,11 @@ using GameObj = FFXIVClientStructs.FFXIV.Client.Game.Object.GameObject;
 
 namespace Commsphere;
 
-/// <summary>A mount somebody's got off and left. Whose it is never comes with it.</summary>
+/// <summary>A mount somebody's got off and left. Whose it is is never said.</summary>
 public class ParkedMount
 {
     public string Id { get; set; } = "";
+    public string Who { get; set; } = "";        // a fingerprint, to match it with somebody you've seen riding it
     public uint Mount { get; set; }
     public ulong[] Gear { get; set; } = [];      // a company chocobo's barding and colour
     public float Size { get; set; } = 1;
@@ -150,7 +151,7 @@ public static class Parking
             var big = o->DrawObject != null ? o->DrawObject->Scale.X : o->Scale;
             var gear = new ulong[5];
             if (c->Mount.MountId == 1) for (var i = 0; i < 5; i++) gear[i] = on->DrawData.EquipmentModelIds[i].Value;
-            riding = new ParkedMount { Mount = c->Mount.MountId, Gear = c->Mount.MountId == 1 ? gear : [], Size = big is > 0.3f and < 3 ? big : 1, X = me.Position.X, Y = me.Position.Y, Z = me.Position.Z, Yaw = me.Rotation };
+            riding = new ParkedMount { Who = MountLooks.Mark(me.Name.TextValue, me.HomeWorld.ValueNullable?.Name.ExtractText() ?? ""), Mount = c->Mount.MountId, Gear = c->Mount.MountId == 1 ? gear : [], Size = big is > 0.3f and < 3 ? big : 1, X = me.Position.X, Y = me.Position.Y, Z = me.Position.Z, Yaw = me.Rotation };
             rode = DateTime.UtcNow;
             return;
         }
@@ -181,6 +182,7 @@ public static class Parking
         if (mine != null && (minePlace != now || Duty)) PutAway();
 
         if (Plugin.Config.SeeMounts && !Duty) Watch();
+        if (!Duty && (Plugin.Config.SeeMounts || Plugin.Config.LeaveMount)) MountLooks.Tick();
         if (busy || DateTime.UtcNow < wait || Plugin.Session.Current is not { } c || string.IsNullOrEmpty(Plugin.Config.Token)) return;
         if (toldAs != c.Id) (toldAs, tell) = (c.Id, true);
         var see = Plugin.Config.SeeMounts && !Duty;

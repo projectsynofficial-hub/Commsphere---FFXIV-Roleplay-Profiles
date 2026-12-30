@@ -435,7 +435,7 @@ public sealed class Plugin : IDalamudPlugin
         NamePlates.Dispose();
         Framework.Update -= OnUpdate;
         Framework.Update -= CombatTick;
-        try { Framework.RunOnFrameworkThread(() => { Cast.Clear(); Stand.Clear(); Parking.Clear(); CombatStage.Dispose(); Unseen.ShowAll(); WeaponGlow.Dispose(); }).Wait(1000); }   // everyone back where they were
+        try { Framework.RunOnFrameworkThread(() => { Cast.Clear(); Stand.Clear(); Parking.Clear(); MountLooks.Dispose(); CombatStage.Dispose(); Unseen.ShowAll(); WeaponGlow.Dispose(); }).Wait(1000); }   // everyone back where they were
         catch (Exception e) { Log.Warning(e, "Commsphere battle: clean-up"); }
         BattleScreen.Dispose();
         HudStats.Dispose();

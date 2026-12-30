@@ -24,6 +24,7 @@ public sealed class Puppet(ushort slot, nint address, ulong id, QuestFoe who)
     public nint Bones;
     public int Head = -1;
     public System.Action? Again;                // dresses it once more when it's ready, for what the game loaded in between
+    public System.Action? Gone;          // once it's been taken away
     public float Fade = 0.5f;            // seconds to come and go
     public float Natural = 1;            // how big the game draws them; the maker's size is on top
 }
@@ -98,8 +99,9 @@ public static unsafe class Puppets
             o->Rotation = o->DefaultRotation = p.Yaw;
             c->Mode = CharacterModes.Normal;
             c->Alpha = 0;
+            var gone = MountLooks.Dress(c, p.Who, p.Mount);
             Plugin.Log.Information($"Commsphere: mount {p.Mount} left standing, model {row.ModelChara.RowId}, as object {o->ObjectIndex}");
-            return new Puppet((ushort)slot, (nint)c, o->GetGameObjectId().Id, p.As!) { At = at, Yaw = p.Yaw, Natural = Math.Clamp(p.Size, 0.3f, 3), Fade = 0.2f, Again = Dress };
+            return new Puppet((ushort)slot, (nint)c, o->GetGameObjectId().Id, p.As!) { At = at, Yaw = p.Yaw, Natural = Math.Clamp(p.Size, 0.3f, 3), Fade = 0.2f, Again = Dress, Gone = gone };
         }
         catch (Exception e) { noMounts = true; Plugin.Log.Warning(e, "Commsphere: a mount can't be left standing"); return null; }
     }
@@ -170,6 +172,8 @@ public static unsafe class Puppets
     {
         try { if (There(v)) { ((GameObj*)v.Address)->DisableDraw(); ClientObjectManager.Instance()->DeleteObjectByIndex(v.Slot, 0); } }
         catch (Exception e) { Plugin.Log.Warning(e, "Commsphere quest: somebody wouldn't go"); }
+        v.Gone?.Invoke();
+        v.Gone = null;
     }
 
     /// <summary>Every frame, for each: brought in, sized, faded in or out. False once it's gone or never came.</summary>

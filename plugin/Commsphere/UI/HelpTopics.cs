@@ -145,6 +145,7 @@ public static class HelpTopics
         [
             T("Turn it on in {do*show:settings10*Config, Mounts}. When you get off your mount it stays there, and Commsphere players nearby see it too."),
             T("It goes when you leave the zone, log out, mount up again or put it away. /sphere park puts it away, or turns this on and off when there's nothing to put away."),
+            T("A modded mount keeps its look for anyone who can see your mods, as long as they've seen you riding it, then or another day. Anyone else sees the original."),
             T("It's for show: people walk through it and can't ride it. It isn't there in duties, group pose, cutscenes or Commsphere battles."),
         ]),
         new("map", "Out in the world", "The RP map", "settings5",
