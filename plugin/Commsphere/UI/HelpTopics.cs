@@ -51,6 +51,8 @@ public static class HelpTopics
         ]),
         new("new", "Start", "What's new", "",
         [
+            Of("1.16",
+                R("Parked mounts", "Leave your mount standing where you got off it, for everyone nearby on Commsphere. {do*parked*Parked mounts}")),
             Of("1.15",
                 R("Quests together", "Your party's on the quest its leader's on, and you fight its battles side by side. Alliances and other parties can join in too. {do*quests*Playing quests}")),
             Of("1.14",
@@ -139,6 +141,12 @@ public static class HelpTopics
         ]),
 
         // ---------- the world ----------
+        new("parked", "Out in the world", "Parked mounts", "settings10",
+        [
+            T("Turn it on in {do*show:settings10*Config, Mounts}. When you get off your mount it stays there, and Commsphere players nearby see it too."),
+            T("It goes when you leave the zone, log out, mount up again or put it away. /sphere park puts it away, or turns this on and off when there's nothing to put away."),
+            T("It's for show: people walk through it and can't ride it. It isn't there in duties, group pose, cutscenes or Commsphere battles."),
+        ]),
         new("map", "Out in the world", "The RP map", "settings5",
         [
             T("Open the game's map and press SCAN in the corner. It works for zones you aren't in too."),

@@ -48,6 +48,7 @@ public sealed partial class MainWindow : Window
             case "battle": IsOpen = false; Plugin.OpenFight(); break;
             case "settings8stats": if (Ses.CardById(Ses.Current?.ActiveCard) is { } worn) { Page = Page.Cards; edit.Open(worn, 2); } else Page = Page.Cards; break;
             case "moderation" when Ses.Moderator: Page = Page.Moderation; break;
+            case "settings10": Page = Page.Settings; settingsSel = 10; break;
             case ['s', 'e', 't', 't', 'i', 'n', 'g', 's', var n and >= '0' and <= '9']: Page = Page.Settings; settingsSel = n - '0'; break;
         }
         show = Show.About;
@@ -1653,7 +1654,7 @@ public sealed partial class MainWindow : Window
     // ---------- Settings ----------
 
     private bool hearing;     // a victory theme's being tried
-    private static readonly string[] SettingsGroups = ["Server", "Window", "Names & Cards", "Toolbar", "Mature Filter", "RP Map & Items", "Menus & Chat", "Account", "Battles", "Recording"];
+    private static readonly string[] SettingsGroups = ["Server", "Window", "Names & Cards", "Toolbar", "Mature Filter", "RP Map & Items", "Menus & Chat", "Account", "Battles", "Recording", "Mounts"];
 
     private string blockName = "", blockNote = "";
 
@@ -1790,6 +1791,16 @@ public sealed partial class MainWindow : Window
         switch (settingsSel)
         {
             case 8: BattleSettings(ref o, ref save); break;
+            case 10:
+            {
+                o.Heading("Parked Mounts");
+                bool leave = Cfg.LeaveMount, see = Cfg.SeeMounts;
+                o.Toggle("Leave my mount behind", ref leave, "It stays where you got off it until you leave the zone, mount up again or put it away. Commsphere players nearby see it too.");
+                o.Toggle("See other people's", ref see, "Mounts other Commsphere players have left standing near you.");
+                if (leave != Cfg.LeaveMount || see != Cfg.SeeMounts) { (Cfg.LeaveMount, Cfg.SeeMounts) = (leave, see); save = true; Parking.Changed(); }
+                if (Parking.Mine && Options.Plate("Put mine away", new Vector2(o.ValueX, o.Y + 6 * S), 180 * S)) Parking.PutAway();
+                break;
+            }
             case 9:
             {
                 o.Heading("Recording and Streaming");

@@ -250,6 +250,8 @@ const LATE_COLUMNS = [
 ];
 // Tables from 1.1.0, also in schema.sql: made here too, so updating a server is just "deploy".
 const LATE_TABLES = [
+  "CREATE TABLE IF NOT EXISTS parked ( character_id INTEGER PRIMARY KEY, id TEXT NOT NULL, world TEXT NOT NULL, territory INTEGER NOT NULL, ward INTEGER NOT NULL DEFAULT 0, instance INTEGER NOT NULL DEFAULT 0, mount INTEGER NOT NULL, gear TEXT NOT NULL DEFAULT '[]', size REAL NOT NULL DEFAULT 1, x REAL NOT NULL, y REAL NOT NULL, z REAL NOT NULL, yaw REAL NOT NULL, created INTEGER NOT NULL )",
+  "CREATE INDEX IF NOT EXISTS parked_place ON parked(territory, world)",
   "CREATE TABLE IF NOT EXISTS crews ( id TEXT PRIMARY KEY, item_id TEXT NOT NULL, lead INTEGER NOT NULL, code TEXT NOT NULL, step INTEGER NOT NULL DEFAULT 0, turn INTEGER NOT NULL DEFAULT 1, spots TEXT NOT NULL DEFAULT '[]', talk INTEGER NOT NULL DEFAULT 0, done INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL, updated INTEGER NOT NULL, begun INTEGER NOT NULL DEFAULT 0 )",
   "CREATE INDEX IF NOT EXISTS crews_code ON crews(code)",
   "CREATE INDEX IF NOT EXISTS crews_lead ON crews(lead)",

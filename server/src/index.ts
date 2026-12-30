@@ -6,6 +6,7 @@
  */
 
 import { typing } from "./typing";
+import { forgetParked, leftParked, parked, parkedAt } from "./parked";
 import { grantRoutes, grantsFor } from "./grants";
 import { isRp, tagListing, isSocial, dcOfWorld } from "./pf";
 import { pullXivpf } from "./xivpf";
@@ -850,6 +851,7 @@ async function route(req: Request, env: Env, ctx?: ExecutionContext): Promise<Re
   // RP Map: share where you are (opt-in, In Character only), stop sharing, and see who's where.
   if (m === "POST" && path === "/beat") return beat(req, env);
   if (m === "POST" && path === "/typing") return typing(req, env);
+  if (m === "POST" && path === "/parked") return parked(req, env);
   if (path === "/map" || path.startsWith("/map/")) return mapRoutes(req, env, m, path, url);
 
   // Workshop: items, documents and quests people make; bags, gifts and stashes.
@@ -1592,6 +1594,7 @@ async function beat(req: Request, env: Env): Promise<Response> {
     await env.DB.batch([
       env.DB.prepare("UPDATE characters SET seen = ? WHERE id = ? AND seen > ?").bind(now() - ONLINE_MS, c.id, now() - ONLINE_MS),
       env.DB.prepare("DELETE FROM rpmap WHERE character_id = ?").bind(c.id),
+      env.DB.prepare("DELETE FROM parked WHERE character_id = ?").bind(c.id),
     ]);
     return json({ ok: true });
   }
@@ -1607,7 +1610,9 @@ async function beat(req: Request, env: Env): Promise<Response> {
   // someone asking them to battle (the plugin usually hears sooner, by looking when it notices somebody's attention)
   const asked = b.battles === true ? await env.DB.prepare("SELECT COUNT(*) AS n FROM battle_people p JOIN battles x ON x.id = p.battle_id WHERE p.character_id = ?1 AND p.state = 'asked' AND x.status = 'open' UNION ALL SELECT COUNT(*) AS n FROM battle_aid WHERE to_char = ?1 ORDER BY n DESC LIMIT 1").bind(c.id).first<{ n: number }>() : null;
   const crews = await env.DB.prepare("SELECT COUNT(*) AS n FROM crew_people p JOIN crews c ON c.id = p.crew_id AND c.done = 0 WHERE p.character_id = ? AND p.state = 'invite'").bind(c.id).first<{ n: number }>();
-  return json({ questInvites: crews?.n ?? 0, grants: await grantsFor(env, c.id, b.got), battleAsk: asked?.n ?? 0, bondMark: `${bm?.n ?? 0}:${bm?.last ?? 0}`, groupInvites: g?.invites ?? 0, groupAsks: g?.asks ?? 0, ...(await scenesFor(env, c, b)), shown, gifts: gifts?.n ?? 0, lastGift: gifts?.last ?? 0 });
+  await leftParked(env, Number(c.id), b);
+  const standing = b.parked === true ? await parkedAt(env, Number(c.id), b) : undefined;
+  return json({ parked: standing, questInvites: crews?.n ?? 0, grants: await grantsFor(env, c.id, b.got), battleAsk: asked?.n ?? 0, bondMark: `${bm?.n ?? 0}:${bm?.last ?? 0}`, groupInvites: g?.invites ?? 0, groupAsks: g?.asks ?? 0, ...(await scenesFor(env, c, b)), shown, gifts: gifts?.n ?? 0, lastGift: gifts?.last ?? 0 });
 }
 
 async function mapRoutes(req: Request, env: Env, m: string, path: string, url: URL): Promise<Response> {
@@ -1690,6 +1695,7 @@ export default {
     ctx.waitUntil(expireTrades(env));
     ctx.waitUntil(forgetBattles(env));
     ctx.waitUntil(forgetCrews(env));
+    ctx.waitUntil(forgetParked(env));
     ctx.waitUntil(closeIdleScenes(env));
   },
 

@@ -23,6 +23,8 @@ public sealed class Puppet(ushort slot, nint address, ulong id, QuestFoe who)
     public float Yaw;
     public nint Bones;
     public int Head = -1;
+    public System.Action? Again;                // dresses it once more when it's ready, for what the game loaded in between
+    public float Fade = 0.5f;            // seconds to come and go
     public float Natural = 1;            // how big the game draws them; the maker's size is on top
 }
 
@@ -64,6 +66,48 @@ public static unsafe class Puppets
         }
         catch (Exception e) { broken = true; Plugin.Log.Warning(e, "Commsphere quest: nobody can be brought in"); return null; }
     }
+
+    /// <summary>A mount standing by itself, just where and just as big as it was. It's only ever something the game lists as a mount.</summary>
+    public static Puppet? MakeMount(ParkedMount p, Vector3 at)
+    {
+        if (noMounts || Plugin.Cs.IsGPosing || Plugin.Ot.LocalPlayer is not { Address: not 0 }) return null;
+        try
+        {
+            if (!Plugin.Dm.GetExcelSheet<Mount>().TryGetRow(p.Mount, out var row) || row.ModelChara.RowId == 0) return null;
+            var com = ClientObjectManager.Instance();
+            if (com == null) return null;
+            var slot = com->CreateBattleCharacter();
+            if (slot >= 0xFFFF) return null;
+            var c = (Character*)com->GetObjectByIndex((ushort)slot);
+            if (c == null) return null;
+            var o = (GameObj*)c;
+            void Dress()
+            {
+                c->ModelContainer.ModelCharaId = (int)row.ModelChara.RowId;
+                uint[] own = [(uint)row.EquipHead, (uint)row.EquipBody, 0, (uint)row.EquipLeg, (uint)row.EquipFoot];
+                for (var i = 0; i < 10; i++) c->DrawData.EquipmentModelIds[i].Value = i > 4 ? 0 : p.Mount == 1 && p.Gear.Length == 5 ? p.Gear[i] : own[i];
+            }
+            c->CharacterSetup.SetupBNpc(Creature, 0);
+            c->NameId = 0;
+            Dress();
+            o->ObjectKind = ObjectKind.BattleNpc;
+            o->SubKind = 2;
+            o->TargetableStatus &= ~ObjectTargetableFlags.IsTargetable;
+            o->RenderFlags = VisibilityFlags.Nameplate;
+            o->Position = o->DefaultPosition = at;
+            o->Rotation = o->DefaultRotation = p.Yaw;
+            c->Mode = CharacterModes.Normal;
+            c->Alpha = 0;
+            Plugin.Log.Information($"Commsphere: mount {p.Mount} left standing, model {row.ModelChara.RowId}, as object {o->ObjectIndex}");
+            return new Puppet((ushort)slot, (nint)c, o->GetGameObjectId().Id, p.As!) { At = at, Yaw = p.Yaw, Natural = Math.Clamp(p.Size, 0.3f, 3), Fade = 0.2f, Again = Dress };
+        }
+        catch (Exception e) { noMounts = true; Plugin.Log.Warning(e, "Commsphere: a mount can't be left standing"); return null; }
+    }
+
+    private static bool noMounts;
+    private static uint creature;
+    /// <summary>Some plain creature the game has, to start from: it's given the mount's looks before anyone sees it.</summary>
+    private static uint Creature => creature != 0 ? creature : creature = Plugin.Dm.GetExcelSheet<BNpcBase>().FirstOrDefault(b => b.RowId > 0 && b.ModelChara.RowId > 0 && b.ModelChara.ValueNullable?.Type == 3 && b.NpcEquip.RowId == 0 && b.BNpcCustomize.RowId == 0).RowId;
 
     private static uint body;
     /// <summary>Some person the game has as a fighter, dressed. Anybody will do: it's only a whole working body to start from.</summary>
@@ -140,6 +184,7 @@ public static unsafe class Puppets
             {
                 // whatever the game went on loading for the body they started from, this has the last word
                 if (v.Who.Person && Plugin.Dm.GetExcelSheet<ENpcBase>().TryGetRow(v.Looks.Base, out var p)) Dress(c, p);
+                v.Again?.Invoke();
                 o->EnableDraw();
                 v.Drawn = true;
             }
@@ -151,7 +196,7 @@ public static unsafe class Puppets
 var big = v.Natural * v.Who.Size;
         if (o->DrawObject != null && Math.Abs(o->Scale - big) > 0.01f) { o->Scale = big; o->DrawObject->Scale = new Vector3(big); }
         o->TargetableStatus &= ~ObjectTargetableFlags.IsTargetable;
-        if (v.Seen != v.Want) { v.Seen = Math.Clamp(v.Seen + Math.Sign(v.Want - v.Seen) * dt / 0.5f, 0, 1); if (Math.Abs(v.Seen - v.Want) < 0.01f) v.Seen = v.Want; c->Alpha = v.Seen; }
+        if (v.Seen != v.Want) { v.Seen = Math.Clamp(v.Seen + Math.Sign(v.Want - v.Seen) * dt / v.Fade, 0, 1); if (Math.Abs(v.Seen - v.Want) < 0.01f) v.Seen = v.Want; c->Alpha = v.Seen; }
         return true;
     }
 

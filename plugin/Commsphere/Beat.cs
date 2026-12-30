@@ -43,6 +43,8 @@ public static class Beat
         last = c.Id;
         next = DateTime.UtcNow.AddSeconds(Scenes.WindowOpen ? 5 : Scenes.Current != null ? 20 : 120);
         var share = Plugin.Config.MapShare;
+        var instance = Parking.Instance;
+        var where = $"{w.World}|{w.Territory}|{w.Ward}|{instance}";
         var got = Vitals.Mine.Granted;
         busy = true;
         Task.Run(async () =>
@@ -52,7 +54,7 @@ public static class Beat
                 var r = await Plugin.Api.Beat(new
                 {
                     characterId = c.Id, share, world = w.World, territory = w.Territory, map = w.Map, zone = w.Zone,
-                    got, battles = BattleStats.Can, ward = w.Ward, plot = w.Plot, x = w.Pos.X, z = w.Pos.Z,
+                    got, battles = BattleStats.Can, ward = w.Ward, plot = w.Plot, parked = Plugin.Config.SeeMounts, instance, x = w.Pos.X, z = w.Pos.Z,
                 });
                 await Plugin.Framework.RunOnFrameworkThread(() =>
                 {
@@ -60,6 +62,7 @@ public static class Beat
                     Grants.Take(c.Id, r.Grants);
                     Duel.Waiting(r.BattleAsk);
                     Crew.Waiting(r.QuestInvites);
+                    Parking.Arrived(where, r.Parked);
                     Workshop.GiftsWaiting(c.Id, r.Gifts, r.LastGift);
                     RpMap.Shared(r.Shown ? c.Id : 0, w);
                 });

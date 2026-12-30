@@ -152,6 +152,7 @@ public sealed class Plugin : IDalamudPlugin
         try { WeaponGlow.Tick(); } catch (Exception e) { Log.Error(e, "Commsphere: weapon effects"); }
         try { Subtitles.Tick(); Cast.Frame(); Stand.Frame(); if (DateTime.UtcNow >= nextQuest) { nextQuest = DateTime.UtcNow.AddMilliseconds(100); Crew.Tick(); Following.Tick(); UI.MainWindow.Recording(); } } catch (Exception e) { Log.Error(e, "Commsphere: quests"); }
         try { Unseen.Tick(); Wander.Tick(); } catch (Exception e) { Log.Error(e, "Commsphere: out in the world"); }
+        try { Parking.Frame(); } catch (Exception e) { Log.Error(e, "Commsphere: parked mounts"); }
         BattleTrace.Tick();
     }
 
@@ -170,7 +171,11 @@ public sealed class Plugin : IDalamudPlugin
         Main.IsOpen = true;
     }
 
-    private void OnLogout(int type, int code) => Beat.Bye();
+    private void OnLogout(int type, int code)
+    {
+        Beat.Bye();
+        Parking.Out();
+    }
 
     private void OnLogin()
     {
@@ -217,6 +222,14 @@ public sealed class Plugin : IDalamudPlugin
             Config.HudBattle = !Config.HudBattle;
             Config.Save();
             Chat.Print("[Commsphere] Battle mode on Blitz HUD is " + (!Config.HudBattle ? "off." : c == null || c.Status.Ic != 1 ? "on. It shows once you're In Character." : "on."));
+            return;
+        }
+        if (a is "park" or "unpark")
+        {
+            if (Parking.Mine) { Parking.PutAway(); return; }
+            Config.LeaveMount = !Config.LeaveMount;
+            Config.Save();
+            Chat.Print("[Commsphere] " + (Config.LeaveMount ? "Your mount stays where you get off it, until you leave the zone." : "Your mount goes away when you get off it, as usual."));
             return;
         }
         if (a == "scene")
@@ -347,6 +360,7 @@ public sealed class Plugin : IDalamudPlugin
         RollCommand.Tick();
         Story.Tick();
         RpMap.Tick();
+        try { Parking.Tick(); } catch (Exception e) { Log.Error(e, "Commsphere: parked mounts"); }
         Workshop.CheckGoals();
         Beat.Tick();
         Cache.Tick();
@@ -421,7 +435,7 @@ public sealed class Plugin : IDalamudPlugin
         NamePlates.Dispose();
         Framework.Update -= OnUpdate;
         Framework.Update -= CombatTick;
-        try { Framework.RunOnFrameworkThread(() => { Cast.Clear(); Stand.Clear(); CombatStage.Dispose(); Unseen.ShowAll(); WeaponGlow.Dispose(); }).Wait(1000); }   // everyone back where they were
+        try { Framework.RunOnFrameworkThread(() => { Cast.Clear(); Stand.Clear(); Parking.Clear(); CombatStage.Dispose(); Unseen.ShowAll(); WeaponGlow.Dispose(); }).Wait(1000); }   // everyone back where they were
         catch (Exception e) { Log.Warning(e, "Commsphere battle: clean-up"); }
         BattleScreen.Dispose();
         HudStats.Dispose();

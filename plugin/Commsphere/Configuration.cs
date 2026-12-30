@@ -49,6 +49,8 @@ public class Configuration : IPluginConfiguration
     public bool ContextMenu { get; set; } = true;
 
     // Chat, the TRP3 way
+    public bool LeaveMount { get; set; }                 // your mount stays where you got off it until you leave the zone
+    public bool SeeMounts { get; set; } = true;          // and so do other people's
     public bool TypingLine { get; set; } = true;         // "Alex is typing...", both ways
     public bool WeaponGlow { get; set; } = true;         // the effects people have given weapons they've made
     public bool HudBattle { get; set; }                  // battle mode on Blitz HUD: In Character people's profile HP, MP, level and overdrive

@@ -555,3 +555,7 @@ CREATE INDEX IF NOT EXISTS crews_code ON crews(code);
 CREATE INDEX IF NOT EXISTS crews_lead ON crews(lead);
 CREATE TABLE IF NOT EXISTS crew_people ( crew_id TEXT NOT NULL, character_id INTEGER NOT NULL, state TEXT NOT NULL, near TEXT NOT NULL DEFAULT '[]', joined INTEGER NOT NULL, seen INTEGER NOT NULL, pl INTEGER NOT NULL DEFAULT 0, team INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (crew_id, character_id) );
 CREATE INDEX IF NOT EXISTS crew_people_char ON crew_people(character_id, state);
+
+-- mounts people have left standing
+CREATE TABLE IF NOT EXISTS parked ( character_id INTEGER PRIMARY KEY, id TEXT NOT NULL, world TEXT NOT NULL, territory INTEGER NOT NULL, ward INTEGER NOT NULL DEFAULT 0, instance INTEGER NOT NULL DEFAULT 0, mount INTEGER NOT NULL, gear TEXT NOT NULL DEFAULT '[]', size REAL NOT NULL DEFAULT 1, x REAL NOT NULL, y REAL NOT NULL, z REAL NOT NULL, yaw REAL NOT NULL, created INTEGER NOT NULL );
+CREATE INDEX IF NOT EXISTS parked_place ON parked(territory, world);
