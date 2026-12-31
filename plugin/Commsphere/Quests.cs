@@ -335,6 +335,7 @@ public static class Following
         var q = quest.Clone();
         if (q.Id == "") q.Id = "test";
         Cues.Restart(q);
+        Vitals.Rest();
         Test = new QuestProgress { CharacterId = Workshop.CharacterId, ItemId = q.Id, Quest = q, Step = Math.Clamp(from, 0, Math.Max(0, q.Data.Steps.Count - 1)), Test = true, Started = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() };
         Reset();
         Plugin.Chat.Print($"[Commsphere] Testing {q.Name} from step {Test.Step + 1}. Nothing is handed out.");
@@ -678,7 +679,7 @@ public static unsafe class Cast
             var f = new Fighter
             {
                 Name = x.Who.Name, Ours = ours, ObjectId = x.Id, Points = [.. UI.BattleSetupWindow.PointsOf(level)], Boss = boss, Kind = Plugin.Ot.SearchById(x.Id) is { } it ? Kin.Of(it) : 0,
-                HpTimes = ours ? 1 : Commsphere.Fight.FoeHp(1, against, boss) * (wild ? Wander.Lighter(against) : 1), Picture = UI.BattleSetupWindow.PictureOf(x.Id),
+                HpTimes = ours ? 1 : Commsphere.Fight.FoeHp(1, against, boss) * (wild ? Wander.Lighter(against) : 1), HitTimes = ours ? 1 : Commsphere.Fight.FoeHit(1, against, boss, wild), Picture = UI.BattleSetupWindow.PictureOf(x.Id),
             };
             f.Moves.AddRange(FoeMoves.For(f));
             if (x.One is { } one) one.As = f;
@@ -833,7 +834,7 @@ public static unsafe class Cast
     {
         if (now != Stage.Fighting) return;
         var q = quest;
-        if (won == false) Speak("lost");
+        if (won == false) { Speak("lost"); Vitals.Rest(); }      // it's there to be tried again, and nobody can do that with 1 HP
         // an ally who was only waiting for this
         if (won == true && !second && fight != null && Them().Any(x => x.F is { Ours: true, Up: true } && fight.Foes[x.I].Betrays))
         {

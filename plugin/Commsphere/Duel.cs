@@ -241,7 +241,11 @@ public static class Duel
         if (Now != Stage.None || CombatStage.Fight != null || foes.Any(f => Plugin.Ot.All(o => o.GameObjectId != f.ObjectId))) return;
         CombatStage.Wild = aloneWild;
         var many = foes.Count(f => !f.Ours);
-        foreach (var f in foes.Where(f => !f.Ours)) f.HpTimes = Fight.FoeHp(1, many, f.Boss) * (aloneWild ? Wander.Lighter(many) : 1);
+        foreach (var f in foes.Where(f => !f.Ours))
+        {
+            f.HpTimes = Fight.FoeHp(1, many, f.Boss) * (aloneWild ? Wander.Lighter(many) : 1);
+            if (aloneQuest) f.HitTimes = Fight.FoeHit(1, many, f.Boss, aloneWild);
+        }
         if (aloneQuest) Cast.Alone();
         if (!CombatStage.Start([UI.BattleSetupWindow.Mine(), .. foes], private_: aloneQuest)) { CombatStage.Wild = false; if (aloneQuest) Cast.Clear(); }
     }

@@ -55,6 +55,7 @@ public static class HelpTopics
                 R("Groups on the way", "Put enemies in groups. Each is met before the step can end, or inside a circle on the map, or keeps turning up. Riders are stopped for them."),
                 R("Things to look at", "Put glints and objects in the world for players to click on and examine."),
                 R("What enemies leave", "Pick the items for each battle, with a chance each or a roulette."),
+                R("Fair for however many you are", "A quest's enemies hit as hard as suits the number of you: easier alone, harder for a full party. Lose, and your HP and MP come back so you can try again."),
                 R("Your quest leads", "It's at the top of the quest list in Blitz HUD, and the red arrow points to it.")),
             Of("1.16",
                 R("Parked mounts", "Leave your mount standing where you got off it, for everyone nearby on Commsphere. {do*parked*Parked mounts}")),

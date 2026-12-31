@@ -66,7 +66,8 @@ public static class Encounters
     private static string at = "";
     private static float walked, due = -1, inside, insideDue, from = -1;
     private static int left = -1, ring = -1;
-    private static DateTime tries, giveUp, near;
+    private static DateTime tries, giveUp, near, calm;
+    private static bool asked;
     private static (List<QuestFoe> Foes, int I, string Text)? next;
     public static string Why { get; private set; } = "";
     /// <summary>One's about to start, and you're being brought to a stop for it.</summary>
@@ -98,12 +99,18 @@ public static class Encounters
     /// <summary>The place itself waits until everyone on the way's been met.</summary>
     public static bool Holds(QuestProgress p) => Following.Is(p) && Following.Step is { } s && Left(p, s) > 0;
 
-    public static void Reset() { (at, walked, due, inside, from, left, ring, next, Why) = ("", 0, -1, 0, -1, -1, -1, null, ""); }
+    public static void Reset() { (at, walked, due, inside, from, left, ring, next, Why) = ("", 0, -1, 0, -1, -1, -1, null, ""); (calm, asked) = (default, false); }
+
+    /// <summary>You've clicked on something they're guarding: that brings them.</summary>
+    public static void Rouse() => asked = true;
 
     /// <summary>One's over. Beaten, it's done with; otherwise it's met again a little further on.</summary>
     internal static void Over(int i, bool? won)
     {
         (walked, due, inside, from, left) = (0, -1, 0, -1, -1);
+        asked = false;
+        // beaten or run from, they give you a moment: time to heal, or to walk away
+        if (won != true) { calm = DateTime.UtcNow.AddSeconds(20); if (Following.Now != null) Plugin.Chat.Print(won == false ? "[Commsphere] They've let you go, and you've got your breath back. They're still about." : "[Commsphere] You got away. They're still about."); }
         if (won != true || Following.Now is not { } p || Following.Step is not { } s || Of(s).ElementAtOrDefault(i) is not { } g) return;
         if (!g.Again && !Met(p).Contains(i)) Met(p).Add(i);
         if (!p.Test) Plugin.Config.Save();
@@ -154,6 +161,10 @@ public static class Encounters
         if (s.OnFoot && Riding) { if (Left(p, s) is > 0 and var w && Close(s, me)) Why = "Get off your mount. There are enemies about."; return; }
         if (step is > 0 and < 6) walked += step;
         var groups = Of(s);
+        if (asked && Still(p, s) is { Count: > 0 } them) { asked = false; calm = default; Bring(p, s, them[0]); return; }
+        asked = false;
+        // after one you didn't win, nobody comes until it's been a moment and you're on the move again
+        if (calm != default) { if (DateTime.UtcNow < calm) { walked = 0; return; } if (walked < 15) return; calm = default; walked = 0; from = -1; left = -1; near = default; }
 
         // inside a circle
         var i = groups.FindIndex(g => g.T == Plugin.Cs.TerritoryType && Vector2.Distance(new(g.X, g.Z), new(me.X, me.Z)) <= g.Radius && (g.Again || !Met(p).Contains(groups.IndexOf(g))));

@@ -74,7 +74,7 @@ public static unsafe class FoeMoves
             void Add(IEnumerable<uint> ids, string what)
             {
                 foreach (var id in ids)
-                    if (list.Count <= Most && Read(id, seen.GetValueOrDefault(name)?.GetValueOrDefault(id) ?? "") is { } m && list.All(x => x.Name != m.Name)) { list.Add(m); from = what; }
+                    if (list.Count <= Most && (what.EndsWith("seen doing") || Can(body, id)) && Read(id, seen.GetValueOrDefault(name)?.GetValueOrDefault(id) ?? "") is { } m && list.All(x => x.Name != m.Name)) { list.Add(m); from = what; }
             }
             if (name != 0 && seen.TryGetValue(name, out var had)) Add(had.Keys, "what it's been seen doing");
             var npc = o.ObjectKind == Dalamud.Game.ClientState.Objects.Enums.ObjectKind.BattleNpc;
@@ -105,6 +105,28 @@ public static unsafe class FoeMoves
         }
         catch (Exception e) { Plugin.Log.Warning(e, "Commsphere battle: couldn't work out what they can do"); }
         return list;
+    }
+
+    private static readonly Dictionary<(string, int, uint), bool> cans = [];
+    private static readonly string[] Holds = ["bt_common", "bt_swd_sld", "bt_emp_emp", "bt_2sp_emp", "bt_2ax_emp", "bt_2st_emp", "bt_swd_emp", "bt_clw_clw", "bt_2bw_emp", "bt_2gn_emp", "bt_stf_sld", "bt_stf_emp", "bt_2sw_emp", "bt_bld_bld", "bt_2kt_emp", "bt_2bk_emp"];
+
+    /// <summary>
+    /// Their kind of body has a movement for it, with what they're holding. Without one there's only a number: they'd stand there while it lands. Spells
+    /// are let through, since those have the casting to show.
+    /// </summary>
+    private static bool Can(Character* who, uint id)
+    {
+        if (!Plugin.Dm.GetExcelSheet<Lumina.Excel.Sheets.ModelChara>().TryGetRow((uint)Math.Max(0, who->ModelContainer.ModelCharaId), out var m) || m.Type is not (2 or 3)) return true;
+        if (!Plugin.Dm.GetExcelSheet<ActionRow>().TryGetRow(id, out var a) || a.AnimationEnd.RowId is 0 or > 60000) return false;
+        if (a.ActionCategory.RowId == 2 || a.AnimationEnd.ValueNullable is not { } line || line.LoadType == 0) return true;
+        var beast = $"{(m.Type == 3 ? 'm' : 'd')}{m.Model:0000}";
+        var hand = m.Type == 3 ? 0 : who->DrawData.Weapon(DrawDataContainer.WeaponSlot.MainHand).ModelId.Id / 100;
+        if (cans.TryGetValue((beast, hand, id), out var had)) return had;
+        var key = line.Key.ExtractText().Replace("[SKL_ID]", beast);
+        var held = hand switch { 2 => "bt_swd_sld", 3 => "bt_clw_clw", 4 => "bt_2ax_emp", 5 => "bt_2sp_emp", 6 => "bt_2bw_emp", _ => "" };
+        var root = $"chara/{(m.Type == 3 ? "monster" : "demihuman")}/{beast}/animation/a";
+        var in_ = m.Type == 3 ? Holds[..1] : held != "" ? ["bt_common", held] : Holds;
+        return cans[(beast, hand, id)] = in_.Any(b => Plugin.Dm.FileExists($"{root}0001/{b}/{key}.pap") || m.Base > 1 && Plugin.Dm.FileExists($"{root}{m.Base:0000}/{b}/{key}.pap"));
     }
 
     /// <summary>An action from the game as a move of theirs; null if it isn't something you'd use on anybody.</summary>

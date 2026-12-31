@@ -42,6 +42,7 @@ public static unsafe class Things
         public readonly List<(nint At, bool Glow, Part Of)> Made = [];
         public int Ages;
         public DateTime Next;
+        public bool Lit, Told;
     }
 
     private static readonly List<Placed> here = [];
@@ -145,13 +146,25 @@ public static unsafe class Things
             if (!Matrix4x4.Decompose(part.At * world, out var size, out var turn, out var pos)) continue;
             var o = (DrawObject*)at;
             var moved = Vector3.DistanceSquared(o->Position, pos) > 0.00001f || Vector3.DistanceSquared(o->Scale, size) > 0.00001f || MathF.Abs(Quaternion.Dot(o->Rotation, turn)) < 0.99999f;
-            if (!moved && v.Ages > 40) continue;
+            if (!moved && v.Ages > 40 && !glow) continue;
+            // an effect only starts once it's been told to run, and neither kind is drawn until the game's worked out whether it's in view
+            if (glow && (!v.Lit || ((VfxObject*)o)->VfxResourceInstance == null && v.Ages % 10 == 0)) { ((VfxObject*)o)->SomeFlags &= 0xF7; ((VfxObject*)o)->Update(0); }
             (o->Position, o->Rotation, o->Scale) = (pos, turn, size);
             o->IsVisible = true;
-            if (glow) { o->IsTransformChanged = true; if (v.Ages <= 1) ((VfxObject*)o)->Update(0); }
-            else o->NotifyTransformChanged();
+            if (!glow && (((BgObject*)o)->ModelResourceHandle == null || !Ready((BgObject*)o))) continue;
+            o->NotifyTransformChanged();
+            if (!glow) o->UpdateTransforms(false);
+            o->UpdateCulling();
+        }
+        v.Lit = true;
+        if (!v.Told && v.Ages > 30)
+        {
+            v.Told = true;
+            Plugin.Log.Information($"Commsphere quest: {t.Look} at {Spot(t, near):0.0}: {string.Join(", ", v.Made.Select(m => m.Glow ? $"effect {(((VfxObject*)m.At)->VfxResourceInstance != null ? "running" : "not running")}" : $"model {(((BgObject*)m.At)->ModelResourceHandle != null ? ((int)((BgObject*)m.At)->ModelResourceHandle->LoadState).ToString() : "missing")}"))}");
         }
     }
+
+    private static bool Ready(BgObject* o) => (int)o->ModelResourceHandle->LoadState == 7;
 
     private static void Remove(Placed v)
     {
@@ -252,11 +265,19 @@ public static unsafe class Things
                     if (h.ModelKey > 0 && h.Item.ValueNullable?.Name.ExtractText() is { Length: > 0 } n) list.Add(new(n, $"y{h.ModelKey}", "Outdoor furnishings"));
                 var names = Plugin.Dm.GetExcelSheet<EObjName>();
                 var used = new Dictionary<uint, int>();
+                var solid = new Dictionary<uint, bool>();
                 foreach (var o in Plugin.Dm.GetExcelSheet<EObj>())
                 {
                     if (o.SgbPath.RowId == 0) continue;
                     used[o.SgbPath.RowId] = used.GetValueOrDefault(o.SgbPath.RowId) + 1;
-                    if (names.TryGetRow(o.RowId, out var nm) && nm.Singular.ExtractText() is { Length: > 1 } s) list.Add(new(char.ToUpper(s[0]) + s[1..], $"e{o.SgbPath.RowId}", "From quests"));
+                    // a lot of what quests have you look at is only a sparkle over something that's part of the scenery
+                    if (!solid.TryGetValue(o.SgbPath.RowId, out var there))
+                    {
+                        var made = new List<Part>();
+                        try { if (PathOf($"e{o.SgbPath.RowId}") is { Length: > 0 } sg) Read(sg, Matrix4x4.Identity, made, 0); } catch { }
+                        solid[o.SgbPath.RowId] = there = made.Any(m => !m.Glow);
+                    }
+                    if (there && names.TryGetRow(o.RowId, out var nm) && nm.Singular.ExtractText() is { Length: > 1 } s) list.Add(new(char.ToUpper(s[0]) + s[1..], $"e{o.SgbPath.RowId}", "From quests"));
                 }
                 list = list.DistinctBy(e => (e.Name, e.Look)).OrderBy(e => e.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
                 foreach (var (id, _) in used.OrderByDescending(u => u.Value).Take(40))
@@ -295,7 +316,7 @@ public static unsafe class Things
         return want.Where(t => t != doing).Select(t => (t, Spot(t, me.Position.Y))).Select(x => (x.t, x.Item2, Vector3.Distance(x.Item2, me.Position))).Where(x => x.Item3 < 22);
     }
     /// <summary>There's nothing of the game's to see there, so it's drawn.</summary>
-    public static bool Bare(QuestThing t) => t.Look == "none" || here.FirstOrDefault(v => v.Who == t) is not { Made.Count: > 0 };
+    public static bool Bare(QuestThing t) => t.Look is "none" or "glint" || Parts(t.Look) is { } parts && parts.All(p => p.Glow) || here.FirstOrDefault(v => v.Who == t) is not { Made.Count: > 0 };
 
     private static void Tell(string s) { Says = s; saysTill = DateTime.UtcNow.AddSeconds(2.5); Sfx.Request(Sfx.Kind.Error); }
 
@@ -305,14 +326,16 @@ public static unsafe class Things
         var at = Spot(t, me.Position.Y);
         if (Plugin.Cond[ConditionFlag.Mounted] || Plugin.Cond[ConditionFlag.InFlight]) { Tell("Get off your mount first."); return; }
         if (Vector2.Distance(new(at.X, at.Z), new(me.Position.X, me.Position.Z)) > Reach + (t.Size > 1.5f ? t.Size : 0)) { Tell("You're too far away."); return; }
-        if (!t.Extra && Encounters.Holds(p)) { Tell("There are enemies about."); return; }
+        if (!t.Extra && Encounters.Holds(p)) { Tell("There are enemies about."); Encounters.Rouse(); return; }
         if (Plugin.Cond[ConditionFlag.InCombat] || Plugin.Cond[ConditionFlag.Occupied] || Plugin.Cond[ConditionFlag.Casting] || Plugin.Cond[ConditionFlag.Jumping]) return;
         (doing, began, stood) = (t, DateTime.UtcNow, me.Position);
         var c = (Character*)me.Address;
         if (Vector2.Distance(new(at.X, at.Z), new(me.Position.X, me.Position.Z)) > 0.4f) ((GameObj*)c)->SetRotation(MathF.Atan2(at.X - me.Position.X, at.Z - me.Position.Z));
         var a = Acts.FirstOrDefault(a => a.Act == t.Act);
         end = a.End;
-        if (a.Start > 0) c->Timeline.PlayActionTimeline(a.Start, a.Loop);
+        act = a.Start > 0 ? a : default;
+        (played, held, drew) = (false, false, c->IsWeaponDrawn);
+        if (drew) RpTag.Send("/battlemode off");      // they can't kneel and search with a weapon out
         Sfx.Request(Sfx.Kind.Confirm);
     }
 
@@ -320,8 +343,56 @@ public static unsafe class Things
     {
         if (doing == null) return;
         doing = null;
-        if (end > 0 && Plugin.Ot.LocalPlayer is { Address: not 0 } me && Vector3.Distance(me.Position, stood) < 0.3f) ((Character*)me.Address)->Timeline.PlayActionTimeline(end, 0);
-        end = 0;
+        if (Plugin.Ot.LocalPlayer is { Address: not 0 } me)
+        {
+            var c = (Character*)me.Address;
+            if (held)
+            {
+                c->Timeline.BaseOverride = oldBase;
+                if (c->Mode == CharacterModes.AnimLock) { c->Mode = oldMode; c->ModeParam = oldParam; }
+            }
+            if (played) c->Timeline.TimelineSequencer.PlayTimeline(end > 0 && Vector3.Distance(me.Position, stood) < 0.3f ? end : (ushort)3);
+        }
+        (end, act, played, held) = (0, default, false, false);
+    }
+
+    private static (string Act, string Name, ushort Start, ushort Loop, ushort End) act;
+    private static bool played, held, drew;
+    private static DateTime playedAt;
+    private static CharacterModes oldMode;
+    private static byte oldParam;
+    private static ushort oldBase;
+
+    /// <summary>
+    /// Down they go, and there they stay until it's done. Played by itself the game has them standing again a moment later, so
+    /// the pose is held the way an emote's is.
+    /// </summary>
+    private static void Pose(double since)
+    {
+        if (act.Start == 0 || Plugin.Ot.LocalPlayer is not { Address: not 0 } me) return;
+        var c = (Character*)me.Address;
+        var s = &c->Timeline.TimelineSequencer;
+        if (!played)
+        {
+            if (drew && (c->IsWeaponDrawn && since < 2 || since < 0.9)) return;
+            (played, playedAt) = (true, DateTime.UtcNow);
+            began = playedAt;                    // the time it takes starts with this, not with putting a weapon away
+            if (!held && c->Mode == CharacterModes.Normal)
+            {
+                (held, oldMode, oldParam, oldBase) = (true, c->Mode, c->ModeParam, c->Timeline.BaseOverride);
+                c->Mode = CharacterModes.AnimLock;
+                c->ModeParam = 0;
+            }
+            s->PlayTimeline(act.Start);
+            return;
+        }
+        if (act.Loop == 0 || !held || c->Timeline.BaseOverride == act.Loop) return;
+        var still = s->GetSlotTimeline(0) == act.Start || s->GetSlotTimeline(1) == act.Start;
+        var up = (DateTime.UtcNow - playedAt).TotalSeconds;
+        var len = AnimationFile.For(act.Start, me.ObjectIndex)?.Length is > 0.2f and var l ? l : 0.8f;
+        if (up < 0.2 || still && up < len - 0.05) return;
+        c->Timeline.BaseOverride = act.Loop;
+        s->PlayTimeline(act.Loop);
     }
 
     private static void Doing(Vector3 me)
@@ -330,6 +401,8 @@ public static unsafe class Things
         if (doing is not { } t) return;
         if (Following.Now is not { } p || Following.Step is not { } s || Of(s).IndexOf(t) is not (>= 0 and var i)) { Stop(); return; }
         if (Vector3.Distance(me, stood) > 0.3f || Plugin.Cond[ConditionFlag.Mounted]) { Stop(); return; }
+        Pose((DateTime.UtcNow - began).TotalSeconds);
+        if (act.Start > 0 && !played) return;
         if ((DateTime.UtcNow - began).TotalSeconds < Math.Max(0.4, t.Seconds)) return;
         Stop();
         foreach (var line in t.Text.Split('\n')) Subtitles.Say("", Workshop.Fill(line), t.Name);

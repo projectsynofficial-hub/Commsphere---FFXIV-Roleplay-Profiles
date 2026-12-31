@@ -884,11 +884,24 @@ public static unsafe partial class CombatStage
         /// </summary>
         public void Arm(bool on)
         {
-            if (on == armed || on && (Drawn || !Human || !Free)) return;
+            if (on == armed || on && (Drawn || !Human && !Beast.StartsWith('d') || !Free)) return;
             armed = on;
             if (on) Ch->Timeline.Flags3 |= 0x40; else Ch->Timeline.Flags3 &= 0xBF;
             if (on && still != 0) { still = BattleIdle; if (Holding == 0) Ch->Timeline.BaseOverride = still; }
             Play(on ? (ushort)1 : (ushort)2);
+        }
+
+        /// <summary>Where some of their bones are, measured from the body: whether they're really moving shows in these.</summary>
+        public Vector3[] Bones()
+        {
+            var body = Body;
+            if (body == null || body->Skeleton == null || body->Skeleton->PartialSkeletonCount == 0 || body->Skeleton->PartialSkeletons == null) return [];
+            var pose = body->Skeleton->PartialSkeletons[0].GetHavokPose(0);
+            if (pose == null || pose->ModelPose.Data == null || pose->ModelPose.Length is <= 0 or > 2000) return [];
+            var step = Math.Max(1, pose->ModelPose.Length / 40);
+            var at = new List<Vector3>();
+            for (var i = 0; i < pose->ModelPose.Length; i += step) { var t = pose->ModelPose.Data[i].Translation; at.Add(new(t.X, t.Y, t.Z)); }
+            return [.. at];
         }
 
         /// <summary>Where the hands are, measured from the body, so running and turning don't count.</summary>
@@ -1172,6 +1185,11 @@ public static unsafe partial class CombatStage
         static ushort Row(uint r) => r is > 0 and < ushort.MaxValue ? (ushort)r : (ushort)0;
     }
 
+    private static readonly HashSet<(string, ushort)> stiff = [], told_ = [];
+    private static readonly ushort[] Plain = [Swing, 113, 114, 121, 124, 127];
+    /// <summary>That movement, or if this creature turned out not to have it, the first plain attack it might.</summary>
+    private static ushort Moving(Actor who, ushort go) => who.Beast == "" || !stiff.Contains((who.Beast, go)) ? go : Plain.FirstOrDefault(x => !stiff.Contains((who.Beast, x))) is > 0 and var x ? x : go;
+
     private static readonly Dictionary<ushort, ushort> loops = [];
 
     /// <summary>What's held after the start of a cast: the row after it, magic_blk_start then magic_blk_loop. 0 if it hasn't one.</summary>
@@ -1273,6 +1291,7 @@ public static unsafe partial class CombatStage
         var emote = m.Action >= Commsphere.Move.Emote;
         var file = AnimationFile.For(fx.Go != 0 ? fx.Go : go, me.Index, me.Build, me.Beast);
         if (fx.Go != 0) hit = fx.Hit;
+        if (!me.Human && fx.Go == 0 && Moving(me, go) is var better && better != go) { go = better; file = AnimationFile.For(go, me.Index, me.Build, me.Beast); }
         // an emote keeps its own time, however long it is, unless it's a short one that doesn't say and the effects do
         double lasts = 0;
         if (emote && me.Human && AnimationFile.For(go, me.Index, me.Build) is { } own)
@@ -1443,10 +1462,40 @@ public static unsafe partial class CombatStage
                 me.Pose(go, 0, file is { Room: > 0 } ? null : it);
                 return;
             }
-            if (fx.Go == 0) { me.Play(go, it); return; }
+            if (fx.Go == 0) { me.Play(go, it); if (!me.Human && b.To != b.By) Watch(go, 0); return; }
             // the movement goes underneath, held as a stance is, and the other one's effects and sounds on top without its movement
             me.Pose(go);
             me.Play(fx.Go, it, false);
+        }
+
+        // Not every creature has every movement, and one without just stands there while the blow lands. So its bones are watched: if
+        // nothing's stirred, it does one of its plain attacks instead, everything waits for that, and it's remembered for next time
+        void Watch(ushort what, int tries)
+        {
+            var from = Clock;
+            Vector3[]? was = null;
+            float most = 0;
+            var done = false;
+            During(from, from + 0.75, _ =>
+            {
+                if (done) return;
+                var now = me.Bones();
+                if (now.Length == 0) return;
+                if (was == null || was.Length != now.Length) { was = now; return; }
+                for (var i = 0; i < now.Length; i++) most = Math.Max(most, Vector3.Distance(now[i], was[i]));
+                if (most > 0.12f) { done = true; if (told_.Add((me.Beast, what))) Plugin.Log.Information($"Commsphere battle: {me.Beast} moves for {what}"); return; }
+                var into = me.Playing(what);
+                if (Clock - from < (into ? 0.35 : 0.6)) return;
+                done = true;
+                stiff.Add((me.Beast, what));
+                var next = Moving(me, what);
+                Plugin.Log.Information($"Commsphere battle: {me.Beast} has nothing for {what}{(into ? "" : ", it never began")}{(next == what ? "" : $": trying {next}")}, weapon {(me.Drawn ? "out" : "away")}");
+                if (next == what || tries > 3) return;
+                beatStart = beatStart.AddSeconds(Clock - from);
+                (go, began) = (next, Clock);
+                me.Play(next, it);
+                On(Clock + 0.01, () => Watch(next, tries + 1));
+            });
         }
 
         // The game can take a moment to load an animation before it starts, and everything here is timed from when it was asked for.

@@ -52,7 +52,7 @@ public static unsafe class Puppets
             if (c == null) return null;
             var o = (GameObj*)c;
             if (f.Person) { c->CharacterSetup.SetupBNpc(Body, 0); Dress(c, person); }
-            else { c->CharacterSetup.SetupBNpc(f.Base, f.NameId); c->NameId = f.NameId; }      // the name's what says which moves it has
+            else { c->CharacterSetup.SetupBNpc(f.Base, f.NameId); c->NameId = f.NameId; Hand(c, f.Base); }      // the name's what says which moves it has
             o->BaseId = f.Base;
             o->ObjectKind = ObjectKind.BattleNpc;
             o->SubKind = 2;                       // the game's own enemies are 5, and those get asked about
@@ -62,10 +62,24 @@ public static unsafe class Puppets
             o->Rotation = o->DefaultRotation = yaw;
             c->Mode = CharacterModes.Normal;
             c->Alpha = 0;
-            Plugin.Log.Information($"Commsphere quest: brought {f.Name}, {(f.Person ? "person" : "creature")} {f.Base}, model {c->ModelContainer.ModelCharaId}, as object {o->ObjectIndex}");
+            Plugin.Log.Information($"Commsphere quest: brought {f.Name}, {(f.Person ? "person" : "creature")} {f.Base}, model {c->ModelContainer.ModelCharaId}, weapon {c->DrawData.Weapon(DrawDataContainer.WeaponSlot.MainHand).ModelId.Id}, as object {o->ObjectIndex}");
             return new Puppet((ushort)slot, (nint)c, o->GetGameObjectId().Id, f) { At = at, Yaw = yaw, Natural = o->Scale is > 0.05f and < 20 and var n ? n : 1 };
         }
         catch (Exception e) { broken = true; Plugin.Log.Warning(e, "Commsphere quest: nobody can be brought in"); return null; }
+    }
+
+    /// <summary>What a creature that wears things carries, if it's come without.</summary>
+    private static void Hand(Character* c, uint kind)
+    {
+        if (!Plugin.Dm.GetExcelSheet<BNpcBase>().TryGetRow(kind, out var b) || b.ModelChara.ValueNullable?.Type != 2 || b.NpcEquip.RowId == 0 || b.NpcEquip.ValueNullable is not { } e) return;
+        void Give(DrawDataContainer.WeaponSlot slot, ulong m)
+        {
+            if (m is 0 or ulong.MaxValue || c->DrawData.Weapon(slot).ModelId.Id != 0) return;
+            c->DrawData.LoadWeapon(slot, new WeaponModelId { Id = (ushort)m, Type = (ushort)(m >> 16), Variant = (ushort)(m >> 32) }, 0, 0, 0, 0, false);
+        }
+        Give(DrawDataContainer.WeaponSlot.MainHand, e.ModelMainHand);
+        Give(DrawDataContainer.WeaponSlot.OffHand, e.ModelOffHand);
+        c->DrawData.IsWeaponHidden = false;
     }
 
     /// <summary>A mount standing by itself, just where and just as big as it was. It's only ever something the game lists as a mount.</summary>

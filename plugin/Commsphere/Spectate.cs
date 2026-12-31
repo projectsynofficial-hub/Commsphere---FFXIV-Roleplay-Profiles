@@ -22,6 +22,7 @@ public class DuelNpc
         var f = new Fighter { Name = Name, Ours = Side == 0, Boss = Boss, Kind = Kind, ObjectId = ulong.TryParse(Id, System.Globalization.NumberStyles.HexNumber, null, out var id) ? id : 0 };
         if (Points.Length == 6) f.Points = [.. Points];
         if (Side != 0) f.HpTimes = Fight.FoeHp(players, foes, Boss) * (wild ? Wander.Lighter(foes) : 1);
+        if (Side != 0 && Look != null) f.HitTimes = Fight.FoeHit(players, foes, Boss, wild);
         return f;
     }
 }

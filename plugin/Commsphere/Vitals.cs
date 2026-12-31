@@ -92,6 +92,15 @@ public static class Vitals
         Plugin.Config.Save();
     }
 
+    /// <summary>HP and MP full and nothing wrong with you: a quest's battle was lost, or a test's beginning.</summary>
+    public static void Rest()
+    {
+        var v = Mine;
+        (v.Hp, v.Mp) = (1000, 1000);
+        v.Ails.Clear();
+        Plugin.Config.Save();
+    }
+
     private static int Part(int n, int of) => Math.Clamp((int)Math.Round(1000.0 * n / of), n > 0 ? 1 : 0, 1000);
     /// <summary>The number behind so many thousandths.</summary>
     public static int Of(int part, int max) => part <= 0 ? 0 : Math.Clamp((int)Math.Round(max * part / 1000.0), 1, max);

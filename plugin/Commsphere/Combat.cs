@@ -231,6 +231,7 @@ public sealed class Fighter
     public bool Gone;             // fled or dropped out
     public int Due;               // on their way in: how many turns will have been taken when they are
     public float HpTimes = 1;     // a whole party's enemies can take more
+    public float HitTimes = 1;    // and hit harder, where one person's go easier when there are several of them
     public ulong ObjectId;
     public int Song;                  // the victory theme they picked, 0 if they haven't
     public uint Win;              // how they celebrate: 0 as their class does, otherwise see WinPoses
@@ -378,7 +379,7 @@ public sealed record Blow(int Number, Fighter By, Fighter To, Move Move, Outcome
 public sealed class Fight(Func<int, int>? roll = null)
 {
     /// <summary>Goes up whenever a change here would make the same battle come out differently. Only the same ones can play together.</summary>
-    public const int Rules = 15;
+    public const int Rules = 16;
 
     /// <summary>How many players a side has on the field at once, as in FFX. The others wait and are switched in.</summary>
     public const int Front = 3;
@@ -390,6 +391,20 @@ public sealed class Fight(Func<int, int>? roll = null)
     public static float FoeHp(int players, int foes, bool boss) =>
         (1 + 0.6f * (Math.Clamp(players, 1, Front) - 1)) * (boss || foes <= 1 ? 1 : Math.Max(0.28f, 1.4f / foes))
         * (players < 2 ? 1 : boss ? 1.7f : 1.35f);      // a party that heals, guards and breaks between them gets far more out of each turn
+
+    // how hard each of them hits: one player against three can't take what a party of four can. Worked out by playing thousands of
+    // each, so an even match leaves you standing with a bit over half your HP. Down: 1, 2, 3, 4, 6 and 8 players. Across: 1 to 6 of them
+    private static readonly float[][] LightHit = [[1, .74f, .57f, .48f, .42f, .35f], [1.5f, 1.2f, .97f, .83f, .72f, .58f], [2, 1.8f, 1.35f, 1.15f, 1, .82f], [2.4f, 2.3f, 1.9f, 1.65f, 1.4f, 1.15f], [2.8f, 2.8f, 2.6f, 2.2f, 2, 1.55f], [3, 3, 3, 2.8f, 2.5f, 1.9f]];
+    private static readonly float[][] FullHit = [[.7f, .43f, .35f, .29f, .25f, .21f], [1.15f, .72f, .56f, .47f, .4f, .34f], [1.7f, 1.1f, .83f, .67f, .58f, .5f], [2.2f, 1.5f, 1.2f, .96f, .83f, .72f], [2.6f, 2, 1.5f, 1.25f, 1, .87f], [3, 2.5f, 2.1f, 1.8f, 1.55f, 1.3f]];
+    /// <summary>For a quest's enemies and the ones met on the way. A boss is as it's always been.</summary>
+    public static float FoeHit(int players, int foes, bool boss, bool light)
+    {
+        if (boss) return 1;
+        var t = light ? LightHit : FullHit;
+        var f = Math.Clamp(foes, 1, 6) - 1;
+        var p = Math.Clamp(players, 1, 8);
+        return p <= 4 ? t[p - 1][f] : p == 5 ? (t[3][f] + t[4][f]) / 2 : p == 6 ? t[4][f] : p == 7 ? (t[4][f] + t[5][f]) / 2 : t[5][f];
+    }
 
     private readonly Func<int, int> roll = roll ?? (n => Random.Shared.Next(1, n + 1));   // 1 to n
     public readonly List<Fighter> All = [];
@@ -611,7 +626,7 @@ public sealed class Fight(Func<int, int>? roll = null)
         var magic = m.Spell || m.Heals;
         // someone who fights with magic does with all but a plain swing of their staff
         var might = magic || Arts.Casts(by.Job) && m.Kind != MoveKind.Attack ? by.Stats.Magic : by.Stats.Strength;
-        double power = m.Power * Gems.Power(by, m) * Arts.Might(might) * (0.9 + roll(21) * 0.01 - 0.01) * Arts.Build(by.Job).Hit;
+        double power = m.Power * Gems.Power(by, m) * Arts.Might(might) * (0.9 + roll(21) * 0.01 - 0.01) * Arts.Build(by.Job).Hit * by.HitTimes;
         if (by.Has(Ail.Cheer)) power *= 1.2;
         if (by.Has(Ail.Focus) && magic) power *= 1.3;
         if (by.Has(magic ? Ail.MagicBreak : Ail.PowerBreak) && !m.Heals) power *= 0.7;
