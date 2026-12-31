@@ -113,7 +113,7 @@ public static unsafe partial class CombatStage
 
     /// <summary>It found you as you travelled: nobody's writing posts for it, and there may be something left behind.</summary>
     public static bool Wild;
-    public static List<(string Name, int Count)> Spoils { get; private set; } = [];
+    public static List<(string Name, int Count)> Spoils { get; internal set; } = [];
 
     /// <summary>Somebody else's, seen from outside: nothing of yours is touched and there's no battle screen.</summary>
     public static bool Watching { get; private set; }
@@ -1992,7 +1992,7 @@ public static unsafe partial class CombatStage
     private static void Finish()
     {
         var won = Fight!.Won;
-        Spoils = won && !Watching && (Wild || Loot.Worth(Fight)) ? Loot.Take(Fight) : [];
+        Spoils = !won || Watching ? [] : Cast.Spoils(Fight) ?? (Wild || Loot.Worth(Fight) ? Loot.Take(Fight) : []);
         To(won ? Phase.Won : Phase.Lost);
         beats.Clear();
         beatStart = DateTime.UtcNow;

@@ -48,15 +48,68 @@ public static class QuestOverlay
         var top = vp.Pos.Y + vp.Size.Y * 0.12f;
         if (Following.Left is { } left)
             Words(dl, Blitz.Title, $"{(int)left}:{(int)(left * 60 % 60):00}", mid, top, left <= 1 ? Orange : White);
-        if (Following.SearchDone > 0)
+        Look();
+        if (Things.Done > 0)
         {
             var (a, b) = (new Vector2(mid - 110 * S, vp.Pos.Y + vp.Size.Y * 0.70f), new Vector2(mid + 110 * S, vp.Pos.Y + vp.Size.Y * 0.70f + 10 * S));
-            Words(dl, Menu, "Searching", mid, a.Y - 30 * S, White);
+            Words(dl, Menu, Things.Doing_ is { Verb.Length: > 0 } d ? d.Verb : "Examining", mid, a.Y - 30 * S, White);
             dl.AddRectFilled(a - new Vector2(2 * S), b + new Vector2(2 * S), ImGui.GetColorU32(new Vector4(0.01f, 0.05f, 0.14f, 0.85f)));
-            dl.AddRectFilled(a, new Vector2(a.X + (b.X - a.X) * (float)Following.SearchDone, b.Y), ImGui.GetColorU32(Aqua));
+            dl.AddRectFilled(a, new Vector2(a.X + (b.X - a.X) * (float)Things.Done, b.Y), ImGui.GetColorU32(Aqua));
         }
         if (Cast.Resting && step.Goal?.Kind == "battle" && Subtitles.Now == null) Words(dl, Menu, "Walk on when you're ready for the next battle.", mid, vp.Pos.Y + vp.Size.Y * 0.72f, White);
+        if (Things.Says != "") Words(dl, Menu, Things.Says, mid, vp.Pos.Y + vp.Size.Y * 0.68f, Orange);
+        if (Encounters.Why != "" && Cast.Why == "") Words(dl, Menu, Encounters.Why, mid, vp.Pos.Y + vp.Size.Y * 0.72f, Orange);
         if (Cast.Why != "") Words(dl, Menu, Cast.Why, mid, vp.Pos.Y + vp.Size.Y * 0.72f, Orange);
+    }
+
+    /// <summary>What there is to look at. Within reach its name's over it, and a click on it, left or right, is a click on the thing itself.</summary>
+    private static void Look()
+    {
+        var n = 0;
+        foreach (var (t, at, far) in Things.Near())
+        {
+            if (!Plugin.Gui.WorldToScreen(at + new Vector3(0, 0.45f, 0), out var p)) continue;
+            var r = Math.Clamp(190f / Math.Max(3, far), 18, 46) * S;
+            var hov = false;
+            if (far < 12)
+            {
+                ImGui.SetNextWindowPos(p - new Vector2(r));
+                ImGui.SetNextWindowSize(new Vector2(r * 2));
+                ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, Vector2.Zero);
+                ImGui.PushStyleVar(ImGuiStyleVar.WindowMinSize, Vector2.One);
+                if (ImGui.Begin($"##questthing{n++}", ImGuiWindowFlags.NoDecoration | ImGuiWindowFlags.NoBackground | ImGuiWindowFlags.NoSavedSettings | ImGuiWindowFlags.NoMove | ImGuiWindowFlags.NoNav | ImGuiWindowFlags.NoFocusOnAppearing | ImGuiWindowFlags.NoBringToFrontOnFocus))
+                {
+                    var hit = ImGui.InvisibleButton("##it", new Vector2(r * 2), ImGuiButtonFlags.MouseButtonLeft | ImGuiButtonFlags.MouseButtonRight);
+                    hov = ImGui.IsItemHovered();
+                    if (hov) ImGui.SetMouseCursor(ImGuiMouseCursor.Hand);
+                    if (hit) Things.Click(t);
+                }
+                ImGui.End();
+                ImGui.PopStyleVar(2);
+            }
+            var dl = ImGui.GetBackgroundDrawList();
+            if (Things.Bare(t)) Glint(dl, p, r * 0.5f);
+            if (far > 12 && !hov) continue;
+            var name = t.Name.Trim() != "" ? Workshop.Fill(t.Name) : t.Verb.Trim() != "" ? t.Verb : "Examine";
+            Words(dl, Menu, name, p.X, p.Y - r - 24 * S, (hov ? Gold : LightAqua) with { W = Math.Clamp((13 - far) / 3, hov ? 1 : 0, 1) });
+            if (hov && t.Name.Trim() != "") Words(dl, Small, t.Verb.Trim() != "" ? t.Verb : "Examine", p.X, p.Y + r * 0.7f, White);
+        }
+    }
+
+    /// <summary>A twinkle, where the game has nothing of its own to show.</summary>
+    private static void Glint(ImDrawListPtr dl, Vector2 p, float r)
+    {
+        var t = (float)(ImGui.GetTime() % 1.8 / 1.8);
+        for (var i = 0; i < 3; i++)
+        {
+            var k = (t + i / 3f) % 1;
+            var c = p + new Vector2(MathF.Sin(i * 2.4f + 1) * r * 0.7f, MathF.Cos(i * 1.9f) * r * 0.5f);
+            var (a, b) = (MathF.Sin(k * MathF.PI), r * 0.75f * MathF.Sin(k * MathF.PI));
+            var col = ImGui.GetColorU32(new Vector4(1f, 0.95f, 0.72f, a));
+            dl.AddCircleFilled(c, b * 0.55f, ImGui.GetColorU32(new Vector4(1f, 0.8f, 0.35f, 0.28f * a)), 16);
+            dl.AddQuadFilled(c + new Vector2(0, -b), c + new Vector2(b * 0.16f, 0), c + new Vector2(0, b), c + new Vector2(-b * 0.16f, 0), col);
+            dl.AddQuadFilled(c + new Vector2(-b, 0), c + new Vector2(0, -b * 0.16f), c + new Vector2(b, 0), c + new Vector2(0, b * 0.16f), col);
+        }
     }
 
     /// <summary>Whoever a quest's put in the world has their name over them, and whoever's being put there says how.</summary>
@@ -75,7 +128,7 @@ public static class QuestOverlay
         if (Stand.Hand is not { } h) return;
         var vp = ImGui.GetMainViewport();
         if (Stand.Set) { Beside(h, vp.Pos, vp.Size); return; }
-        Words(dl, Blitz.Title, $"Click where {h.Name} stands", vp.Pos.X + vp.Size.X / 2, vp.Pos.Y + vp.Size.Y * 0.12f, White);
+        Words(dl, Blitz.Title, h is QuestThing ? $"Click where {(h.Name == "" ? "it" : h.Name)} goes" : $"Click where {h.Name} stands", vp.Pos.X + vp.Size.X / 2, vp.Pos.Y + vp.Size.Y * 0.12f, White);
         Words(dl, Menu, "Right-click to cancel", vp.Pos.X + vp.Size.X / 2, vp.Pos.Y + vp.Size.Y * 0.12f + 42 * S, Soft);
     }
 
@@ -177,7 +230,20 @@ public static class QuestOverlay
         var here = RpMap.Where();
         var done = here is { } h && h.Territory == territory ? Trails.Along(s.Trail, territory, h.Pos.X, h.Pos.Z) : null;
         Line(dl, s.Trail, to, territory, scale, done);
-        if (s.Goal is { Territory: > 0 } g && g.Territory == territory && (g.Ward == 0 || ward == 0 || g.Ward == ward)) End(dl, to(g.X, g.Z), scale, g.Kind == "battle");
+        if (Following.Aim() is { } g && g.T == territory && (s.Goal is not { Ward: > 0 } w || ward == 0 || w.Ward == ward)) Here(dl, to(g.X, g.Z), scale);
+    }
+
+    /// <summary>Where your quest is: Commsphere's own mark, with FFX's red pointer over it and a ring going out.</summary>
+    private static void Here(ImDrawListPtr dl, Vector2 at, float scale)
+    {
+        var t = (float)(ImGui.GetTime() % 1.4 / 1.4);
+        dl.AddCircle(at, (12 + 14 * t) * scale, ImGui.GetColorU32(new Vector4(1f, 0.55f, 0.85f, 1 - t)), 32, 2f * scale);
+        var r = 12f * scale;
+        dl.AddImage(Emblem, at - new Vector2(r), at + new Vector2(r));
+        var tip = at - new Vector2(0, (14 + 2.5f * MathF.Sin(t * MathF.Tau)) * scale);
+        var (l, m) = (tip + new Vector2(-7.5f, -17) * scale, tip + new Vector2(7.5f, -17) * scale);
+        dl.AddTriangleFilled(tip + new Vector2(0, 2) * scale, l + new Vector2(-2, -1.5f) * scale, m + new Vector2(2, -1.5f) * scale, ImGui.GetColorU32(new Vector4(0.12f, 0.02f, 0.04f, 0.9f)));
+        dl.AddTriangleFilled(tip, l, m, ImGui.GetColorU32(new Vector4(0.92f, 0.30f, 0.24f, 1f)));
     }
 
     public static void End(ImDrawListPtr dl, Vector2 at, float scale, bool fight)

@@ -16,8 +16,11 @@ public sealed class QuestMap
     /// <summary>Whoever's about to be put down: the next click on the map is where they stand.</summary>
     public QuestFoe? Hand { get; private set; }
     public Action<QuestFoe>? Down;
+    /// <summary>A group whose circle goes wherever the next click is.</summary>
+    public QuestGroup? Circle { get; set; }
+    public void Ring(QuestGroup? g) { (Circle, Hand, tool) = (g, null, Tool.None); if (g is { T: > 0 } && g.T != zone) (zone, zoom) = (g.T, -1); }
     private QuestFoe? lifted;
-    public void Hold(QuestFoe? f) { Hand = f; tool = Tool.None; if (f is { T: > 0 } && f.T != zone) (zone, zoom) = (f.T, -1); }
+    public void Hold(QuestFoe? f) { Hand = f; Circle = null; tool = Tool.None; if (f is { T: > 0 } && f.T != zone) (zone, zoom) = (f.T, -1); }
 
     private uint zone;
     private string find = "";
@@ -33,7 +36,7 @@ public sealed class QuestMap
     private static QuestStep? walkFor;
     public static bool Walking => walk != null;
 
-    public void Forget() { zoom = -1; zone = 0; tool = Tool.None; grabbed = -1; Hand = lifted = null; }
+    public void Forget() { zoom = -1; zone = 0; tool = Tool.None; grabbed = -1; Hand = lifted = null; Circle = null; }
 
     // ---------- a zone's map ----------
 
@@ -93,6 +96,19 @@ public sealed class QuestMap
             if (sheet is { } sh3) { var r = Math.Max(3, g.Radius) * sh3.Scale * zoom; DL.AddCircleFilled(To(g.X, g.Z), r, U(Gold with { W = 0.13f }), 40); DL.AddCircle(To(g.X, g.Z), r, U(Gold with { W = 0.6f }), 40, 1.4f * S); }
             QuestOverlay.End(DL, To(g.X, g.Z), 1.2f * S, g.Kind == "battle");
         }
+        for (var i = 0; i < s.Groups.Count && s.Walk == "mine"; i++)
+        {
+            var o = s.Groups[i];
+            if (sheet is not { } sh4) break;
+            var hand = o == Circle;
+            if (o.T != zone && !hand) continue;
+            var c = hand ? ImGui.GetMousePos() : To(o.X, o.Z);
+            var r = o.Radius * sh4.Scale * zoom;
+            var col = new Vector4(1f, 0.45f, 0.36f, 1);
+            DL.AddCircleFilled(c, r, U(col with { W = 0.16f }), 64);
+            DL.AddCircle(c, r, U(col with { W = hand ? Pulse : 0.85f }), 64, 1.8f * S);
+            using (Use(Menu)) { var t = (i + 1).ToString(); Text(c - Measure(t) / 2, t, col); }
+        }
         for (var i = 0; i < s.Spots.Count; i++)
         {
             var o = s.Spots[i];
@@ -110,14 +126,14 @@ public sealed class QuestMap
             DL.AddTriangleFilled(c + new Vector2(MathF.Sin(f.Yaw), MathF.Cos(f.Yaw)) * 22 * S, c + new Vector2(MathF.Sin(f.Yaw + 0.6f), MathF.Cos(f.Yaw + 0.6f)) * 13 * S, c + new Vector2(MathF.Sin(f.Yaw - 0.6f), MathF.Cos(f.Yaw - 0.6f)) * 13 * S, U(col));
             DL.AddCircleFilled(c, 14 * S, U(0.02f, 0.12f, 0.31f, 1), 24);
             DL.AddCircle(c, 14 * S, U(col), 24, 2.2f * S);
-            Marks.Draw(f.Person ? Marks.Mark.Mask : Marks.Mark.Claw, c, 9 * S, corner: false);
+            Marks.Draw(f is QuestThing ? Marks.Mark.Key : f.Person ? Marks.Mark.Mask : Marks.Mark.Claw, c, 9 * S, corner: false);
             using (Use(Small)) TextCentered(c + new Vector2(0, 17 * S), f.Name, White);
         }
         if (Hand is { } held && !(ImGui.GetMousePos() is var mp && (mp.X < a.X || mp.Y < a.Y || mp.X > b.X || mp.Y > b.Y)))
         {
             var c = ImGui.GetMousePos();
             DL.AddCircle(c, 14 * S, U(Gold with { W = Pulse }), 24, 2.2f * S);
-            Marks.Draw(held.Person ? Marks.Mark.Mask : Marks.Mark.Claw, c, 9 * S, corner: false);
+            Marks.Draw(held is QuestThing ? Marks.Mark.Key : held.Person ? Marks.Mark.Mask : Marks.Mark.Claw, c, 9 * S, corner: false);
             using (Use(Small)) TextCentered(c + new Vector2(0, 17 * S), held.Name, Gold);
         }
         if (RpMap.Where() is { } me && me.Territory == zone)
@@ -133,7 +149,7 @@ public sealed class QuestMap
         if (sheet is { } sheet2) Mouse(s, sheet2, a, b, mid, To);
     }
 
-    private IEnumerable<(QuestFoe Who, bool Foe)> Placed(QuestStep s) => s.People.Select(f => (f, false)).Concat((s.Goal?.Kind == "battle" ? s.Fight?.Foes ?? [] : []).Select(f => (f, true))).Where(x => x.Item1.T == zone);
+    private IEnumerable<(QuestFoe Who, bool Foe)> Placed(QuestStep s) => s.People.Select(f => (f, false)).Concat(s.Things.Select(f => ((QuestFoe)f, false))).Concat((s.Goal?.Kind == "battle" ? s.Fight?.Foes ?? [] : []).Select(f => (f, true))).Where(x => x.Item1.T == zone);
 
     private void Fit(Sheet sh, QuestStep s, Vector2 size)
     {
@@ -177,9 +193,10 @@ public sealed class QuestMap
             }
         }
         if (lifted is { } was && dragged && !ImGui.IsMouseDown(ImGuiMouseButton.Left)) { lifted = null; Down?.Invoke(was); }
-        if (over && Hand != null && ImGui.IsMouseClicked(ImGuiMouseButton.Right)) { Hand = null; return; }
+        if (over && (Hand != null || Circle != null) && ImGui.IsMouseClicked(ImGuiMouseButton.Right)) { Hand = null; Circle = null; return; }
         if (over && ImGui.IsMouseClicked(ImGuiMouseButton.Right) && Near() is >= 0 and var gone) { TakeOut(s.Trail, gone); return; }
         if (!clicked || dragged) return;
+        if (Circle is { } ring) { (ring.T, ring.X, ring.Z) = (zone, Round(w.X), Round(w.Y)); Circle = null; Sfx.Request(Sfx.Kind.Confirm); return; }
         if (Hand is { } f)
         {
             // facing whoever's coming: back along the trail, or towards you
@@ -269,7 +286,7 @@ public sealed class QuestMap
             if (Pill("qundo", "Undo", new Vector2(x, y), out var e2)) TakeOut(s.Trail, s.Trail.Count - 1);
             if (Pill("qclear", "Clear trail", new Vector2(e2 + 8 * S, y), out _)) Confirm.Ask("Clear the trail?", "Spots and the place stay.", "Clear", () => s.Trail.Clear());
         }
-        var says = Hand is { } hd ? $"Click where {hd.Name} stands. Right-click to leave it." : tool switch { Tool.Point => "Click along the way. Drag a point to move it, right-click to take it out.", Tool.Place => "Click where it is.", Tool.Ambush => "Click where they jump out.", Tool.Message => "Click where they see it.", _ => rec ? "Walk the way you want them to go." : "" };
+        var says = Circle != null ? "Click the middle of the circle. Right-click to leave it." : Hand is QuestThing ? "Click where it goes. Right-click to leave it." : Hand is { } hd ? $"Click where {hd.Name} stands. Right-click to leave it." : tool switch { Tool.Point => "Click along the way. Drag a point to move it, right-click to take it out.", Tool.Place => "Click where it is.", Tool.Ambush => "Click where they jump out.", Tool.Message => "Click where they see it.", _ => rec ? "Walk the way you want them to go." : "" };
         if (says != "") using (Use(Small)) { var sz = Measure(says); var p = new Vector2(a.X + 12 * S, y - 28 * S); DL.AddRectFilled(p - new Vector2(6, 3) * S, p + sz + new Vector2(6, 4) * S, U(0.01f, 0.05f, 0.16f, 0.85f)); Text(p, says, White); }
     }
 

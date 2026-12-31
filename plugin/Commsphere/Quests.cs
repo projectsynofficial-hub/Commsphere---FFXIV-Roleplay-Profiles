@@ -52,6 +52,7 @@ public class TrailSpot
     public string Speaker { get; set; } = "";
     public string Text { get; set; } = "";
     public List<QuestFoe> Foes { get; set; } = [];
+    public QuestDrops Drops { get; set; } = new();
 }
 
 public class FightLine
@@ -70,6 +71,7 @@ public class QuestFight
     public bool FleeAlone { get; set; }          // or once there's nobody else left
     public bool LeaderOnly { get; set; }         // the rest run when the leader falls
     public int Song { get; set; }                // 0 = the player's own battle theme
+    public QuestDrops Drops { get; set; } = new();
 }
 
 /// <summary>Who can play it and how it's listed.</summary>
@@ -209,6 +211,7 @@ public class QuestDraft
             if (s.Title.Trim() == "") l.Add((i, n + "it needs a title."));
             switch (s.Goal?.Kind)
             {
+                case "search" when s.Things.Any(t => !t.Extra): break;
                 case "place" or "search" when s.Goal.Territory == 0: l.Add((i, n + "put the place on the map.")); break;
                 case "item" when s.Goal.Item == "": l.Add((i, n + "pick the item.")); break;
                 case "talk" when s.Goal.Npc == 0: l.Add((i, n + "pick who they talk to.")); break;
@@ -218,7 +221,9 @@ public class QuestDraft
                 case "battle" when s.Fight?.Foes.Any(f => !f.Ally) != true: l.Add((i, n + "pick who they fight.")); break;
             }
             if (s.People.FirstOrDefault(f => f.T == 0) is { } lost) l.Add((i, n + $"put {lost.Name} on the map."));
-            if (s.Walk == "mine" && s.WalkFoes.Count == 0) l.Add((i, n + "pick enemies for the way there."));
+            if (s.Walk == "mine" && Encounters.Of(s) is var way && (way.Count == 0 || way.Any(g => !g.Local && g.Foes.Count == 0))) l.Add((i, n + "pick enemies for the way there."));
+            if (s.Things.Any(t => t.T == 0)) l.Add((i, n + "put everything to look at on the map."));
+            if (new[] { s.Fight?.Drops }.Concat(Encounters.Of(s).Select(g => g.Drops)).Concat(s.Spots.Select(o => o.Drops)).Any(x => x is { Mode: "mine" } && x.Items.Count + x.Wheel.Count == 0)) l.Add((i, n + "pick what the enemies leave, or set it to nothing."));
             if (s.Spots.Any(p => p.Kind == "ambush" && p.Foes.Count == 0)) l.Add((i, n + "an ambush has nobody in it."));
             if (s.Spots.Any(p => p.Kind == "message" && p.Text.Trim() == "")) l.Add((i, n + "a message has no words."));
             if (s.Dialogue.Any(x => x.Text.Trim() == "")) l.Add((i, n + "a line of talk is empty."));
@@ -354,10 +359,7 @@ public static class Following
     private static readonly HashSet<int> passed = [];        // the spots of this step that have happened
     private static DateTime began;
     private static bool warned;
-    private static int battles;
-    private static float still;
     private static Vector3 last;
-    public static double SearchDone { get; private set; }    // 0 to 1 while they're searching a spot
 
     private static void Reset() { at = atStep = ""; Cast.Clear(); Cast.Fresh(); Cast.Rested(); }
 
@@ -365,13 +367,12 @@ public static class Following
     public static string Walk => Step is { } s && Cfg.Combat.On ? s.Walk : "";
     public static int WalkOften => Step?.WalkOften ?? 1;
 
-    /// <summary>One to three of the maker's own, as tough as the way so far makes them.</summary>
-    public static List<QuestFoe> WalkFoes()
+    /// <summary>Where this step wants you, for the map and the pointers.</summary>
+    public static (uint T, float X, float Y, float Z)? Aim()
     {
-        if (Step is not { } s || s.WalkFoes.Count == 0) return [];
-        var here = RpMap.Where();
-        var more = Trails.Harder(s.Pace, here is { } h ? Trails.Along(s.Trail, h.Territory, h.Pos.X, h.Pos.Z) ?? 0 : 0, battles++);
-        return Enumerable.Range(0, Random.Shared.Next(1, 4)).Select(_ => { var f = s.WalkFoes[Random.Shared.Next(s.WalkFoes.Count)].Clone(); f.Level = Math.Min(3, f.Level + more); return f; }).ToList();
+        if (Now is not { } p || Step is not { } s) return null;
+        if (Things.Aim(p, s, Plugin.Ot.LocalPlayer?.Position ?? default) is { } t) return (t.T, t.X, t.Y, t.Z);
+        return s.Goal is { Territory: > 0 } g && g.Kind is "place" or "search" or "battle" or "talk" ? (s.Goal.Territory, s.Goal.X, s.Goal.Y, s.Goal.Z) : null;
     }
 
     /// <summary>Minutes left on this step, or null when it isn't timed.</summary>
@@ -398,11 +399,11 @@ public static class Following
     {
         if (Now is not { } p || Step is not { } s) { if (at != "") Reset(); return; }
         var key = $"{p.ItemId}:{p.Step}:{p.Arrived}";
-        if (key != at) { at = key; passed.Clear(); battles = 0; warned = false; still = 0; SearchDone = 0; talking = left_ = false; began = DateTime.UtcNow; if (Cast.Any) Cast.Clear(); }
+        if (key != at) { at = key; passed.Clear(); warned = false; talking = left_ = false; began = DateTime.UtcNow; if (Cast.Any) Cast.Clear(); }
         var which = $"{p.ItemId}:{p.Step}";
         if (which != atStep) { atStep = which; Cast.Fresh(); }
         if (RpMap.Where() is not { } here || Plugin.Cond[ConditionFlag.BetweenAreas] || Plugin.Cond[ConditionFlag.OccupiedInCutSceneEvent] || Plugin.Cond[ConditionFlag.WatchingCutscene]) return;
-        if (CombatStage.Busy || Plugin.Talk.IsOpen) { last = here.Pos; still = 0; return; }
+        if (CombatStage.Busy || Plugin.Talk.IsOpen) { last = here.Pos; return; }
 
         if (Left is { } left)
         {
@@ -433,6 +434,7 @@ public static class Following
             if (passed.Contains(i) || o.Kind != "message" && Crew.On && Crew.Now!.Spots.Contains(i) || o.T != here.Territory || Vector2.Distance(new(o.X, o.Z), new(here.Pos.X, here.Pos.Z)) > Math.Max(3, o.Radius)) continue;
             if (o.Kind == "message") { passed.Add(i); Subtitles.Say(Workshop.Fill(o.Speaker), Workshop.Fill(o.Text), p.Quest!.Name); continue; }
             if (!Cfg.Combat.On) { passed.Add(i); continue; }
+            if (!s.OnFoot && !Cast.Engaged && Crew.Starts && Encounters.Halt()) continue;
             if (Cast.Engaged || !Cast.Free) continue;         // riding past, or in the middle of something: it waits for you
             passed.Add(i);
             var n = i;
@@ -445,13 +447,6 @@ public static class Following
         }
 
         if (s.Goal is { Kind: "battle" } g && s.Fight is { } fight && Cfg.Combat.On) Cast.Watch(p, g, fight, here, (DateTime.UtcNow - began).TotalSeconds > 1.5);
-        if (s.Goal is { Kind: "search" } f && f.Territory == here.Territory && (f.Ward == 0 || f.Ward == here.Ward))
-        {
-            var close = Vector2.Distance(new(f.X, f.Z), new(here.Pos.X, here.Pos.Z)) <= Math.Max(3, f.Radius);
-            still = close && Vector3.Distance(last, here.Pos) < 0.05f && !Plugin.Cond[ConditionFlag.Mounted] ? still + 0.1f : 0;
-            SearchDone = close && f.Seconds > 0 ? Math.Min(1, still / f.Seconds) : 0;
-            if (close && still >= f.Seconds) { SearchDone = 0; Workshop.Advance(p, p.Step + 1); }
-        }
         last = here.Pos;
     }
 
@@ -583,13 +578,13 @@ public static unsafe class Cast
     }
 
     /// <summary>From nowhere: they're in front of you, and it starts.</summary>
-    public static void Ambush(List<QuestFoe> foes, bool random = false, int spot = -1)
+    public static void Ambush(List<QuestFoe> foes, bool random = false, int spot = -1, int group = -1)
     {
         if (Engaged || foes.Count == 0) return;
         var at = Ahead(6);
         var me = Plugin.Ot.LocalPlayer!.Position;
         Bring(foes, at, MathF.Atan2(me.X - at.X, me.Z - at.Z));
-        (quest, fight, wild, at_) = (null, null, random, random ? -2 : spot);
+        (quest, fight, wild, at_) = (null, null, random, group >= 0 ? -10 - group : random ? -2 : spot);
         Go();
     }
 
@@ -713,6 +708,17 @@ public static unsafe class Cast
         armed = false;
     }
 
+    /// <summary>What this one leaves. Null when it isn't a quest's battle, and then it's up to the usual.</summary>
+    internal static List<(string Name, int Count)>? Spoils(Fight f)
+    {
+        if (now != Stage.Fighting || Following.Now is not { } p) return null;
+        // somebody on your side is about to turn on you: it isn't won yet
+        if (!second && fight != null && Them().Any(x => x.F is { Ours: true, Up: true } && fight.Foes[x.I].Betrays)) return [];
+        var (d, slot) = Encounters.Of(Following.Step, p.Step, at_);
+        if (d == null) return p.Test ? [] : null;
+        return d.Mode == "" ? p.Test ? [] : Loot.Take(f) : Encounters.Take(p, d, slot);
+    }
+
     private static int at_ = -1;                   // the spot an ambush was at, -1 when it's the step's own battle and -2 for one met on the way
 
     /// <summary>How somebody here looks and where they're standing, for the others to bring them in too.</summary>
@@ -763,6 +769,7 @@ public static unsafe class Cast
         fight = !stage ? null : new QuestFight { Foes = looks, Lines = Lines(mine, looks), Song = mine?.Song ?? 0, FleeHp = N(4), FleeAlone = N(5) == 1, LeaderOnly = N(6) == 1 };
         (began, hurt, alone, second, wild) = (false, false, turned, turned, random);
         CombatStage.Tune = fight?.Song ?? 0;
+        at_ = N(2);
         now = Stage.Fighting;
     }
 
@@ -840,7 +847,7 @@ public static unsafe class Cast
         foreach (var v in here.ToArray()) { if (v.As is { Up: false }) { Send(v); continue; } v.Want = 0; v.As = null; }
         people.Clear(); said.Clear();
         (now, quest, fight, began, hurt, alone, wild) = (Stage.None, null, null, false, false, false, false);
-        if (q == null) return;
+        if (q == null) { if (at_ <= -10) Encounters.Over(-at_ - 10, won); return; }
         armed = won == true;
         Following.Fought(q, won);
     }

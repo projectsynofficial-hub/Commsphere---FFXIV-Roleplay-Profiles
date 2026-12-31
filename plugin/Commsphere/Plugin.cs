@@ -131,6 +131,8 @@ public sealed class Plugin : IDalamudPlugin
         Cues.Init();
         BattleScreen.Init();
         HudStats.Init();
+        QuestLink.Init();
+        Things.Init();
         Typing.Init();
         FoeMoves.Start();
 
@@ -147,10 +149,10 @@ public sealed class Plugin : IDalamudPlugin
         try { Spectate.Tick(); } catch (Exception e) { Log.Error(e, "Commsphere battles nearby"); }
         CombatStage.Tick();
         FoeMoves.Tick();
-        try { HudStats.Tick(); Typing.Tick(); } catch (Exception e) { Log.Debug("Commsphere: for the HUD: " + e.Message); }
+        try { HudStats.Tick(); QuestLink.Tick(); Typing.Tick(); } catch (Exception e) { Log.Debug("Commsphere: for the HUD: " + e.Message); }
         try { Vitals.Tick(); } catch (Exception e) { Log.Error(e, "Commsphere: between battles"); }
         try { WeaponGlow.Tick(); } catch (Exception e) { Log.Error(e, "Commsphere: weapon effects"); }
-        try { Subtitles.Tick(); Cast.Frame(); Stand.Frame(); if (DateTime.UtcNow >= nextQuest) { nextQuest = DateTime.UtcNow.AddMilliseconds(100); Crew.Tick(); Following.Tick(); UI.MainWindow.Recording(); } } catch (Exception e) { Log.Error(e, "Commsphere: quests"); }
+        try { Subtitles.Tick(); Cast.Frame(); Stand.Frame(); Things.Frame(); if (DateTime.UtcNow >= nextQuest) { nextQuest = DateTime.UtcNow.AddMilliseconds(100); Crew.Tick(); Following.Tick(); UI.MainWindow.Recording(); } } catch (Exception e) { Log.Error(e, "Commsphere: quests"); }
         try { Unseen.Tick(); Wander.Tick(); } catch (Exception e) { Log.Error(e, "Commsphere: out in the world"); }
         try { Parking.Frame(); } catch (Exception e) { Log.Error(e, "Commsphere: parked mounts"); }
         BattleTrace.Tick();
@@ -435,10 +437,11 @@ public sealed class Plugin : IDalamudPlugin
         NamePlates.Dispose();
         Framework.Update -= OnUpdate;
         Framework.Update -= CombatTick;
-        try { Framework.RunOnFrameworkThread(() => { Cast.Clear(); Stand.Clear(); Parking.Clear(); MountLooks.Dispose(); CombatStage.Dispose(); Unseen.ShowAll(); WeaponGlow.Dispose(); }).Wait(1000); }   // everyone back where they were
+        try { Framework.RunOnFrameworkThread(() => { Cast.Clear(); Stand.Clear(); Things.Dispose(); Parking.Clear(); MountLooks.Dispose(); CombatStage.Dispose(); Unseen.ShowAll(); WeaponGlow.Dispose(); }).Wait(1000); }   // everyone back where they were
         catch (Exception e) { Log.Warning(e, "Commsphere battle: clean-up"); }
         BattleScreen.Dispose();
         HudStats.Dispose();
+        QuestLink.Dispose();
         Typing.Dispose();
         Pi.UiBuilder.Draw -= UI.QuestOverlay.Draw;
         Pi.UiBuilder.Draw -= UI.BattleHud.Draw;

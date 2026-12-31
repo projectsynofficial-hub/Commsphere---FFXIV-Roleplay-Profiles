@@ -421,7 +421,7 @@ public static class Stand
                 list.AddRange(g.Territory == zone ? Puppets.Spots(fight.Foes, zone, Puppets.Floor(new(g.X, g.Y, g.Z), me.Y), MathF.Atan2(me.X - g.X, me.Z - g.Z), me.Y) : Puppets.Spots(fight.Foes.Where(f => f.T == zone), zone, default, 0, me.Y));
             foreach (var o in s.Spots.Where(o => o.T == zone && o.Kind == "ambush")) list.AddRange(Puppets.Spots(o.Foes, zone, Puppets.Floor(new(o.X, 0, o.Z), me.Y), MathF.Atan2(me.X - o.X, me.Z - o.Z), me.Y));
         }
-        list = list.Where(w => Vector3.Distance(w.At, me) < 90).OrderBy(w => Vector3.Distance(w.At, me)).Take(Most).ToList();
+        list = list.Where(w => w.Who is not QuestThing && Vector3.Distance(w.At, me) < 90).OrderBy(w => Vector3.Distance(w.At, me)).Take(Most).ToList();
         looked = (s, mark, me, list);
         return [.. list];
     }

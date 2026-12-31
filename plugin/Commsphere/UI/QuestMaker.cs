@@ -29,7 +29,7 @@ public sealed partial class MainWindow
     private static readonly (string Group, (string Kind, string Name, Marks.Mark Mark, string Says)[] Of)[] StepKinds =
     [
         ("Go and talk", [("place", "Reach a place", Marks.Mark.Map, "They follow the trail and it's done when they get there."), ("talk", "Go up to someone", Marks.Mark.Mask, "One of the game's own characters. It's done when they target them from close by."), ("", "By hand", Marks.Mark.Usable, "Nothing the game can check. They press Step done, or an answer in the talk moves them on.")]),
-        ("Find", [("search", "Search a spot", Marks.Mark.Key, "They stand still on the spot for a few seconds."), ("item", "Have an item", Marks.Mark.Gem, "One you've made. Give it to them, or leave it in a stash.")]),
+        ("Find", [("search", "Search a spot", Marks.Mark.Key, "They click on something there and look it over."), ("item", "Have an item", Marks.Mark.Gem, "One you've made. Give it to them, or leave it in a stash.")]),
         ("Fight", [("boss", "Boss", Marks.Mark.Overdrive, "One tough enemy with its own lines, and anybody it brings along."), ("battle", "Battle", Marks.Mark.Sword, "Any enemies you like, waiting at a place or turning up where they are.")]),
         ("Act", [("emote", "Use an emote", Marks.Mark.Flower, "To anyone, or to someone in particular."), ("say", "Say something", Marks.Mark.Scroll, "The right words, out loud."), ("time", "Wait for a time", Marks.Mark.SphereYellow, "A certain part of the Eorzean day."), ("weather", "Wait for weather", Marks.Mark.SphereBlue, "A certain weather.")]),
     ];
@@ -683,8 +683,8 @@ public sealed partial class MainWindow
     {
         var battle = s.Goal?.Kind == "battle";
         if (questPane == 1 && !battle) questPane = 0;
-        string[] names = battle ? ["Step", "Battle", "Characters", "On the way", "Talk"] : ["Step", "Characters", "On the way", "Talk"];
-        int[] panes = battle ? [0, 1, 4, 2, 3] : [0, 4, 2, 3];
+        string[] names = battle ? ["Step", "Battle", "Characters", "Objects", "On the way", "Talk"] : ["Step", "Characters", "Objects", "On the way", "Talk"];
+        int[] panes = battle ? [0, 1, 4, 5, 2, 3] : [0, 4, 5, 2, 3];
         var talk = questPane == 3;
         var split = talk ? x1 : x0 + (x1 - x0) * (questPane == 1 ? 0.34f : 0.44f);
         var (a, b) = (new Vector2(x0, y), new Vector2(talk ? x1 : split - 11 * S, bottom));
@@ -710,6 +710,7 @@ public sealed partial class MainWindow
             return;
         }
         if (questPane == 4) Scroll("##qpeople", ia, ib, (x, yy, r) => Characters(s, x, yy, r));
+        else if (questPane == 5) Scroll("##qthings", ia, ib, (x, yy, r) => Objects(s, x, yy, r));
         else if (questPane == 2) Scroll("##qway", ia, ib, (x, yy, r) => OnTheWay(s, x, yy, r));
         else Scroll("##qstep", ia, ib, (x, yy, r) => TheStep(q, s, x, yy, r));
         view.Draw(q, questStep, c, e);
@@ -736,7 +737,7 @@ public sealed partial class MainWindow
             using (Use(Small)) Text(new Vector2(x, y + 6 * S), g.Kind == "battle" ? "Starts within" : "Within", Soft);
             g.Radius = Number("srad", g.Radius, 3, 100, new Vector2(x + 110 * S, y));
             using (Use(Small)) Text(new Vector2(x + 228 * S, y + 6 * S), "yalms", Soft);
-            if (g.Kind == "search") { using (Use(Small)) Text(new Vector2(x + 290 * S, y + 6 * S), "for", Soft); g.Seconds = Number("ssec", g.Seconds, 0, 60, new Vector2(x + 320 * S, y)); using (Use(Small)) Text(new Vector2(x + 438 * S, y + 6 * S), "seconds", Soft); }
+            if (g.Kind == "search" && s.Things.All(t => t.Extra)) { using (Use(Small)) Text(new Vector2(x + 290 * S, y + 6 * S), "for", Soft); g.Seconds = Number("ssec", g.Seconds, 0, 60, new Vector2(x + 320 * S, y)); using (Use(Small)) Text(new Vector2(x + 438 * S, y + 6 * S), "seconds", Soft); }
             y += 38 * S;
         }
         else if (g != null)
@@ -808,9 +809,12 @@ public sealed partial class MainWindow
         s.Walk = keys[Seg("walk", ["None", "Their own setting", "My enemies"], Array.IndexOf(keys, s.Walk), new Vector2(x, y), r - x)]; y += 42 * S;
         if (s.Walk == "mine")
         {
-            FoeChips("wf", s.WalkFoes, 6, x, ref y, r);
+            y = Groups(s, x, y, r);
+            if (s.Groups.Any(g => g.Again)) {
             using (Use(Small)) Text(new Vector2(x, y + 7 * S), "How often", Soft);
-            s.WalkOften = Seg("often", ["Rarely", "Normal", "Often"], s.WalkOften, new Vector2(x + 100 * S, y), r - x - 100 * S); y += 38 * S;
+            s.WalkOften = Seg("often", ["Rarely", "Normal", "Often"], s.WalkOften, new Vector2(x + 100 * S, y), r - x - 100 * S); y += 38 * S; }
+            using (Use(Small)) Text(new Vector2(x, y + 7 * S), "If riding", Soft);
+            s.OnFoot = Seg("ride", ["Stopped anyway", "Left alone"], s.OnFoot ? 1 : 0, new Vector2(x + 100 * S, y), r - x - 100 * S) == 1; y += 38 * S;
             using (Use(Small)) Text(new Vector2(x, y + 7 * S), "They get", Soft);
             s.Pace = Seg("pace", ["No harder", "Harder", "Waves", "Hard at the end"], s.Pace, new Vector2(x + 100 * S, y), r - x - 100 * S); y += 46 * S;
         }
@@ -837,6 +841,7 @@ public sealed partial class MainWindow
             using (Use(Small)) Text(new Vector2(x + 16 * S, y + 6 * S), "Within", Soft);
             o.Radius = Number($"spr{i}", o.Radius, 3, 40, new Vector2(x + 76 * S, y));
             using (Use(Small)) Text(new Vector2(x + 194 * S, y + 6 * S), "yalms", Soft); y += 40 * S;
+            if (ambush) DropFields($"sd{i}", o.Drops, x + 16 * S, ref y, r);
         }
         return y;
     }
@@ -1005,6 +1010,12 @@ public sealed partial class MainWindow
     {
         view.Hold(null);
         if (quest?.Item.Data.Steps.ElementAtOrDefault(questStep) is not { } s || s.Goal is not { } g) return;
+        if (f is QuestThing t)
+        {
+            // the first thing to find is where the step sends them
+            if (g.Kind == "search" && !t.Extra && s.Things.FirstOrDefault(o => !o.Extra) == t) (g.Territory, g.X, g.Y, g.Z, g.Ward, g.Zone) = (f.T, f.X, f.Y, f.Z, RpMap.Where() is { } hw && hw.Territory == f.T ? hw.Ward : 0, RpMap.ZoneName(f.T));
+            return;
+        }
         var leads = g.Kind == "battle" && s.Fight?.Foes.FirstOrDefault(x => !x.Ally) == f;
         if (!leads && !(g.Kind is "talk" or "emote" or "say" && g.Npc == f.Base && s.People.Contains(f))) return;
         (g.Territory, g.X, g.Y, g.Z, g.Ward, g.Zone) = (f.T, f.X, f.Y, f.Z, RpMap.Where() is { } h && h.Territory == f.T ? h.Ward : 0, RpMap.ZoneName(f.T));
@@ -1200,7 +1211,9 @@ public sealed partial class MainWindow
             ImGui.EndChild();
             ImGui.EndPopup();
         }
-        return y + 40 * S;
+        y += 46 * S;
+        DropFields("fd", f.Drops, x, ref y, r);
+        return y;
     }
 
     private string songFind = "";

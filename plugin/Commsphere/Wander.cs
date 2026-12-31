@@ -132,21 +132,23 @@ public static unsafe class Wander
         // the quest being followed can leave them out, or bring its own
         var walk = Following.Walk;
         var own = walk == "mine" && !forced;
-        if (!Cfg.On || walk == "none" && !forced || !Cfg.Random && !forced && !own || Plugin.Ot.LocalPlayer is not { } me) { due = -1; return; }
+        if (own && Cfg.On && Plugin.Ot.LocalPlayer is { } us)
+        {
+            // the maker's own, whatever the player's set for themselves
+            var at = us.Position;
+            var by = Vector2.Distance(new(at.X, at.Z), new(last.X, last.Z));
+            (last, due) = (at, -1);
+            Encounters.Tick(at, by);
+            return;
+        }
+        if (!Cfg.On || walk == "none" && !forced || !Cfg.Random && !forced || Plugin.Ot.LocalPlayer is not { } me) { due = -1; return; }
         var here = me.Position;
         var step = Vector2.Distance(new(here.X, here.Z), new(last.X, last.Z));
         last = here;
         // straight after a battle, or somewhere new, it starts over
         var now = CombatStage.Fight != null;
-        if (was != now || zone != Plugin.Cs.TerritoryType || due < 0) { was = now; forced = false; zone = Plugin.Cs.TerritoryType; walked = 0; due = Due(own ? Following.WalkOften : Cfg.RandomOften, System.Random.Shared.NextDouble()); return; }
+        if (was != now || zone != Plugin.Cs.TerritoryType || due < 0) { was = now; forced = false; zone = Plugin.Cs.TerritoryType; walked = 0; due = Due(Cfg.RandomOften, System.Random.Shared.NextDouble()); return; }
         if (now || !forced && step is 0 or > 3 || Duel.Now != Duel.Stage.None || Busy.Any(b => Plugin.Cond[b]) || Vitals.Mine.Hp <= 3 || BattleStats.Job == 0 || me.ClassJob.RowId != BattleStats.Job || Safe()) return;
-        if (own)
-        {
-            if (Cast.Any || !Crew.Starts || (walked += step) < due) return;
-            due = -1;
-            Cast.Ambush(Following.WalkFoes(), true);
-            return;
-        }
         var (size, leader) = Party();
         if (!leader && !forced) return;
         walked += step;

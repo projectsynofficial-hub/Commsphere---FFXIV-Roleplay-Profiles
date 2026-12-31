@@ -60,6 +60,37 @@ export const foe = (v: unknown) => {
   };
 };
 const foes = (v: unknown, max: number) => arr(v, max).map(foe).filter((f) => f.base > 0);
+// the medicines battles know
+const MEDICINE = ["Potion", "Hi-Potion", "X-Potion", "Mega-Potion", "Ether", "Elixir", "Phoenix Down", "Antidote", "Eye Drops", "Echo Drops", "Max-Potion", "Super-Potion", "Hyper-Potion", "Ultra-Potion",
+  "Hi-Ether", "Mega-Ether", "X-Ether", "Max-Ether", "Super-Ether", "Hi-Elixir"];
+const IT = /^IT-[A-Za-z0-9]{6,20}$/;
+
+/** What a battle leaves behind: the game's own idea of it, nothing, or the maker's: some with a chance each, and a wheel that lands on one. */
+export function dropsOf(v: unknown) {
+  const d = obj(v), mode = d.mode === "mine" || d.mode === "none" ? String(d.mode) : "";
+  const list = (l: unknown) => arr(l, 10).map(obj).map((g) => ({ item: txt(g.item, 24), itemName: txt(g.itemName, 60), n: int(g.n, 1, 99, 1), chance: int(g.chance, 1, 100, 100) }))
+    .filter((g) => IT.test(g.item) || MEDICINE.includes(g.item));
+  return mode === "mine" ? { mode, items: list(d.items), wheel: list(d.wheel), spins: int(d.spins, 1, 3, 1) } : { mode };
+}
+
+/** Enemies met together on the way: once, in a place or wherever they've got to by then, or again and again. */
+const groupOf = (v: unknown) => {
+  const g = obj(v);
+  return {
+    foes: foes(g.foes, 5), local: flag(g.local), called: txt(g.called, 40).trim(), many: int(g.many, 1, 5, 3), level: int(g.level, 0, 3, 1), again: flag(g.again),
+    t: int(g.t, 0, 100000), x: num(g.x), z: num(g.z), radius: int(g.radius, 10, 400, 60), text: txt(g.text, 300), drops: dropsOf(g.drops),
+  };
+};
+
+/** Something to look at: a glint, something from the game's own furnishings and scenery, or a thing that's there already. */
+const thingOf = (v: unknown) => {
+  const o = obj(v), size = Number(o.size);
+  return {
+    name: txt(o.name, 60), look: /^(glint|none|[fye]\d{1,8})$/.test(String(o.look)) ? String(o.look) : "glint", verb: txt(o.verb, 24), act: ["search", "touch", "look", "open", "pick", "none"].includes(String(o.act)) ? String(o.act) : "search",
+    seconds: int(o.seconds, 0, 60, 3), text: txt(o.text, 600), extra: flag(o.extra), size: Number.isFinite(size) && size > 0 ? Math.round(Math.max(0.1, Math.min(10, size)) * 100) / 100 : 1,
+    t: int(o.t, 0, 100000), x: fine(o.x), y: fine(o.y), z: fine(o.z), yaw: fine(o.yaw), lift: Math.max(-10, Math.min(50, fine(o.lift))),
+  };
+};
 const LINES = ["seen", "start", "hurt", "hp", "alone", "flees", "down", "lost", "turns"];
 
 function fightOf(v: unknown) {
@@ -68,7 +99,7 @@ function fightOf(v: unknown) {
     foes: foes(f.foes, 5),
     // said when something happens: they notice you, it starts, they're first hurt, they're down to so much, their friends have gone...
     lines: arr(f.lines, 16).map((x) => { const l = obj(x); return { at: LINES.includes(String(l.at)) ? String(l.at) : "start", hp: int(l.hp, 1, 99, 50), who: int(l.who, 0, 4, 0), text: txt(l.text, 300) }; }).filter((l) => l.text.trim()),
-    fleeHp: int(f.fleeHp, 0, 99, 0), fleeAlone: flag(f.fleeAlone), leaderOnly: flag(f.leaderOnly), song: int(f.song, 0, 65535, 0),
+    fleeHp: int(f.fleeHp, 0, 99, 0), fleeAlone: flag(f.fleeAlone), leaderOnly: flag(f.leaderOnly), song: int(f.song, 0, 65535, 0), drops: dropsOf(f.drops),
   };
 }
 
@@ -126,10 +157,10 @@ function itemData(kind: string, v: unknown): string {
         card: flag(st.card), after: txt(st.after, 300),
         // the way there, drawn on the player's map; a point only names its zone when it's a new one
         trail: arr(st.trail, 200).map(obj).map((p) => ({ t: int(p.t, 0, 100000), x: num(p.x), z: num(p.z), ...(txt(p.zone, 60) ? { zone: txt(p.zone, 60) } : {}) })).filter((p) => p.t > 0 && points-- > 0),
-        spots: arr(st.spots, 8).map(obj).map((p) => ({ kind: p.kind === "ambush" ? "ambush" : "message", t: int(p.t, 0, 100000), x: num(p.x), z: num(p.z), radius: int(p.radius, 3, 40, 8), speaker: txt(p.speaker, 40), text: txt(p.text, 300), foes: foes(p.foes, 4) })).filter((p) => p.t > 0),
+        spots: arr(st.spots, 8).map(obj).map((p) => ({ kind: p.kind === "ambush" ? "ambush" : "message", t: int(p.t, 0, 100000), x: num(p.x), z: num(p.z), radius: int(p.radius, 3, 40, 8), speaker: txt(p.speaker, 40), text: txt(p.text, 300), foes: foes(p.foes, 4), drops: dropsOf(p.drops) })).filter((p) => p.t > 0),
         people: foes(st.people, 8),            // standing about while it's this step
         // random battles on the way: whatever the player has set, none, or the maker's own
-        walk: ["none", "mine"].includes(String(st.walk)) ? String(st.walk) : "", walkFoes: foes(st.walkFoes, 6), walkOften: int(st.walkOften, 0, 2, 1), pace: int(st.pace, 0, 3, 0),
+        walk: ["none", "mine"].includes(String(st.walk)) ? String(st.walk) : "", walkFoes: foes(st.walkFoes, 6), groups: arr(st.groups, 10).map(groupOf), onFoot: flag(st.onFoot), things: arr(st.things, 12).map(thingOf), find: int(st.find, 0, 12, 0), walkOften: int(st.walkOften, 0, 2, 1), pace: int(st.pace, 0, 3, 0),
         fight: obj(st.goal).kind === "battle" ? fightOf(st.fight) : null,
         // finishes by itself when you get somewhere, or have something in your bag
         goal: (() => {

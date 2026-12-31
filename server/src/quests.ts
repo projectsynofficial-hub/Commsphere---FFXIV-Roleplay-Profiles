@@ -3,8 +3,9 @@
  * goes in the player's bag when they start it, so one that's taken back can still be finished by whoever was already playing.
  */
 import { Env, HttpError, json, now, randomToken, body, str, auth, limit, HOUR, ownCharacter, optionalAuth, throttle } from "./core";
-import { addToBag, itemOut, ITEM_COLS, MAX_BLUEPRINTS } from "./extended";
+import { addToBag, dropsOf, itemOut, ITEM_COLS, MAX_BLUEPRINTS } from "./extended";
 
+type Drop = { item: string; itemName: string; n: number; chance: number };
 type Obj = Record<string, unknown>;
 const obj = (v: unknown): Obj => (v && typeof v === "object" && !Array.isArray(v) ? (v as Obj) : {});
 const arr = (v: unknown, max: number): unknown[] => (Array.isArray(v) ? v.slice(0, max) : []);
@@ -28,7 +29,7 @@ export function questCard(data: unknown): Obj {
       for (const x of foes) hardest = Math.max(hardest, Number(x.level) || 0);
       if (foes.some((x) => Number(x.level) === 3)) bosses++;
     }
-    fights += arr(st.spots, 8).filter((s) => obj(s).kind === "ambush").length;
+    fights += arr(st.spots, 8).filter((s) => obj(s).kind === "ambush").length + (st.walk === "mine" ? arr(st.groups, 10).filter((g) => !obj(g).again).length : 0);
     zone(obj(st.goal).zone);
     const t = arr(st.trail, 200).map(obj);
     for (let i = 1; i < t.length; i++) if (t[i].t === t[i - 1].t) far += Math.hypot(Number(t[i].x) - Number(t[i - 1].x), Number(t[i].z) - Number(t[i - 1].z));
@@ -133,7 +134,7 @@ export async function questRoutes(req: Request, env: Env, m: string, path: strin
     return json(questOut(r, false));
   }
 
-  const pm = path.match(/^\/quests\/(IT-[A-Za-z0-9]{6,20})(?:\/(start|finish|copy|note|notes|code))?$/);
+  const pm = path.match(/^\/quests\/(IT-[A-Za-z0-9]{6,20})(?:\/(start|finish|copy|note|notes|code|drop))?$/);
   if (!pm) return null;
   const [, id, what] = pm;
   const account = await auth(req, env);
@@ -218,6 +219,35 @@ export async function questRoutes(req: Request, env: Env, m: string, path: strin
     const r = await env.DB.prepare("UPDATE quest_runs SET finished = ? WHERE item_id = ? AND character_id = ? AND finished = 0").bind(now(), id, c.id).run();
     const q = await env.DB.prepare("SELECT notes FROM quests WHERE item_id = ?").bind(id).first<{ notes: number }>();
     return json({ ok: true, first: r.meta.changes > 0, notes: q?.notes === 1 && !own });
+  }
+
+  // a battle's been won. What it leaves is rolled here, for each of them; things from a Workshop only come once from each battle
+  if (what === "drop") {
+    await limit(env, `drop:${account}`, 60, 10 * 60_000);
+    const it = await env.DB.prepare("SELECT account_id, data FROM items WHERE id = ? AND kind = 'quest'").bind(id).first<{ account_id: string; data: string }>();
+    if (!it) throw new HttpError(404, "That quest isn't there any more.");
+    if (!own && !await env.DB.prepare("SELECT 1 AS x FROM quest_runs WHERE item_id = ?1 AND character_id = ?2 UNION SELECT 1 FROM crew_people p JOIN crews k ON k.id = p.crew_id WHERE k.item_id = ?1 AND p.character_id = ?2 LIMIT 1").bind(id, c.id).first()) throw new HttpError(400, "Start the quest first.");
+    const m = /^(\d{1,2}):(f|[gs]\d{1,2})$/.exec(String(b.slot ?? ""));
+    const st = m ? obj(arr(obj(JSON.parse(it.data)).steps, 30)[Number(m[1])]) : {};
+    const from = !m ? {} : m[2] === "f" ? obj(st.fight) : obj(arr(m[2][0] === "g" ? st.groups : st.spots, 12)[Number(m[2].slice(1))]);
+    const d = dropsOf(from.drops) as { mode: string; items?: Drop[]; wheel?: Drop[]; spins?: number };
+    if (d.mode !== "mine") return json({ got: [] });
+    const made = (g: Drop) => g.item.startsWith("IT-");
+    const first = (await env.DB.prepare("INSERT OR IGNORE INTO claims (character_id, item_id, rule, created) VALUES (?,?,?,?)").bind(c.id, id, `drop:${m![0]}`, now()).run()).meta.changes > 0;
+    const roll = (n: number) => crypto.getRandomValues(new Uint32Array(1))[0] % n;
+    const won = d.items!.filter((g) => roll(100) < g.chance);
+    // the wheel: each has as much of it as its number says
+    for (let i = 0, all = d.wheel!.reduce((n, g) => n + g.chance, 0); all > 0 && i < d.spins!; i++) { let n = roll(all); won.push(d.wheel!.find((g) => (n -= g.chance) < 0)!); }
+    const got: Record<string, unknown>[] = [];
+    for (const g of won) {
+      if (!made(g)) { got.push({ item: g.item, name: g.item, n: g.n }); continue; }
+      if (!first) continue;
+      // only what the same maker made, and still offers
+      const x = await env.DB.prepare("SELECT name FROM items WHERE id = ? AND account_id = ? AND retired = 0 AND hidden = 0 AND kind <> 'quest'").bind(g.item, it.account_id).first<{ name: string }>();
+      if (!x) continue;
+      try { await addToBag(env, Number(c.id), g.item, g.n); got.push({ item: g.item, name: x.name, n: g.n }); } catch { /* no room, or it's the only one they can have */ }
+    }
+    return json({ got });
   }
 
   if (what === "note") {

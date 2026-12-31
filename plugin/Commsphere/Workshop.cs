@@ -122,6 +122,10 @@ public class QuestStep
     public List<QuestFoe> People { get; set; } = new();      // standing about while it's this step
     public string Walk { get; set; } = "";       // random battles on the way: "" the player's own setting, none, mine
     public List<QuestFoe> WalkFoes { get; set; } = new();
+    public List<QuestGroup> Groups { get; set; } = new();    // WalkFoes is how they were kept before there were groups
+    public bool OnFoot { get; set; }             // riders are left alone until they get off
+    public List<QuestThing> Things { get; set; } = new();
+    public int Find { get; set; }                // how many of those it takes, 0 = all
     public int WalkOften { get; set; } = 1;
     public int Pace { get; set; }                // Trails.Harder
     public QuestFight? Fight { get; set; }
@@ -599,7 +603,7 @@ public static class Workshop
             "talk" when g.NpcName != "" => $"Go up to {g.NpcName} and target them.",
             "say" => $"Say the right words out loud{to}.",
             "time" => $"Wait until it's between {g.From}:00 and {g.To}:00 Eorzea time.",
-            "search" => "Get there and stand still to search.",
+            "search" => "Get there and look for something to examine.",
             "battle" => "Win the battle.",
             "weather" when g.Weather > 0 => $"Wait for the weather: {Cues.WeatherList().FirstOrDefault(w => w.Id == g.Weather).Name}.",
             _ => "",
@@ -682,7 +686,7 @@ public static class Workshop
             {
                 var dx = h.Pos.X - g.X;
                 var dz = h.Pos.Z - g.Z;
-                met = Math.Sqrt(dx * dx + dz * dz) <= Math.Max(3, g.Radius);
+                met = Math.Sqrt(dx * dx + dz * dz) <= Math.Max(3, g.Radius) && !Encounters.Holds(p);
             }
             else if (g.Kind == "item" && g.Item != "")
                 met = Carrying(g.Item) >= Math.Max(1, g.Count);

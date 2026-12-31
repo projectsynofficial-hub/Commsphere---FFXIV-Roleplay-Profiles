@@ -171,6 +171,9 @@ public class QuestProgress
     public long Finished { get; set; }
     public bool Due { get; set; }                       // finished, but its reward hasn't arrived yet
     public List<int> Cleared { get; set; } = new();
+    public int MetAt { get; set; } = -1;                // which step these two are about
+    public List<int> Met { get; set; } = new();         // the groups on the way that've been beaten
+    public List<int> Found { get; set; } = new();       // and what's been looked at
     public long Arrived { get; set; }                  // when this step began, for the ones with a time limit
     public bool Test { get; set; }   // being tried out from the Quest Maker
     public WsItem? Quest { get; set; }   // the quest as it was when last seen, so it still reads if the scroll leaves your bag
