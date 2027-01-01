@@ -866,6 +866,10 @@ public static unsafe partial class CombatStage
         }
         private string? beast;
 
+        /// <summary>It never leaves the spot, or turns on it.</summary>
+        public bool Rooted { get { if (rooted is { } r) return r; try { r = !Human && FoeMoves.Rooted(Ch->ModelContainer.ModelCharaId, Ch->NameId); } catch { r = false; } rooted = r; return r; } }
+        private bool? rooted;
+
         /// <summary>The movement it goes about with, seen from others of its kind if they've been about.</summary>
         public ushort Gait => FoeMoves.Gait(Ch->ModelContainer.ModelCharaId);
 
@@ -1261,8 +1265,10 @@ public static unsafe partial class CombatStage
         // somebody else's move is only known now
         if (me.Human && m.Kind != MoveKind.Item && m.Action is > 0 and < Commsphere.Move.Emote) me.Lend(m.Action);
         var (cast, go, hit) = m.Kind == MoveKind.Item ? ((ushort)0, me.Drawn ? (ushort)91 : (ushort)85, m.Hurts > 0 ? Struck : Animation(new Move("", MoveKind.White), b.By).Hit) : Animation(m, b.By);
-        if (b.To != b.By) me.Face(it.Home);
-        if (!m.Friendly) foreach (var x in b.Every) if (x.To != b.By && x.To.Up && Of(x.To) is { } h) h.Face(me.Home);
+        if (b.To != b.By && !me.Rooted) me.Face(it.Home);
+        if (!m.Friendly) foreach (var x in b.Every) if (x.To != b.By && x.To.Up && Of(x.To) is { Rooted: false } h) h.Face(me.Home);
+        // a beacon has no arm to swing: a plain attack of its is whatever else it does, only weaker
+        if (me.Rooted && m.Kind == MoveKind.Attack && m.Action == 0 && b.By.Moves.FirstOrDefault(x => x is { Action: > 0, Friendly: false, Boosts: false }) is { } like) (cast, go, hit) = Animation(like, b.By);
         // whoever this calls up does the work
         if (Guests.For(m.Base) is { } guest && m.Kind != MoveKind.Item) { Call(b, me, it, guest, cast, go); return; }
         // what a gem's left their Ruins as has a look of its own
@@ -1291,7 +1297,7 @@ public static unsafe partial class CombatStage
         var emote = m.Action >= Commsphere.Move.Emote;
         var file = AnimationFile.For(fx.Go != 0 ? fx.Go : go, me.Index, me.Build, me.Beast);
         if (fx.Go != 0) hit = fx.Hit;
-        if (!me.Human && fx.Go == 0 && Moving(me, go) is var better && better != go) { go = better; file = AnimationFile.For(go, me.Index, me.Build, me.Beast); }
+        if (!me.Human && !me.Rooted && fx.Go == 0 && Moving(me, go) is var better && better != go) { go = better; file = AnimationFile.For(go, me.Index, me.Build, me.Beast); }
         // an emote keeps its own time, however long it is, unless it's a short one that doesn't say and the effects do
         double lasts = 0;
         if (emote && me.Human && AnimationFile.For(go, me.Index, me.Build) is { } own)
@@ -1320,7 +1326,7 @@ public static unsafe partial class CombatStage
         var passes = me.Human && !dash && !thrown && file is { Homes: true, Hits.Length: > 1 } && b.To != b.By && !m.Friendly && far > 0.1f;
         if (passes) stop = far < 7 ? far - 9 : far > 14 ? far - 12 : 0;
         if (stop < 0) stop = thrown || passes || lunge > 0 && stop < -0.5f ? -Clear(me.Home, gap with { Y = 0 } / -far, -stop) : 0;
-        var near = b.To == b.By || Math.Abs(stop) <= 0.2f || m.Friendly && afar && stop > 40 || Math.Abs(gap.Y) >= 8 || far > 60;
+        var near = b.To == b.By || me.Rooted || Math.Abs(stop) <= 0.2f || m.Friendly && afar && stop > 40 || Math.Abs(gap.Y) >= 8 || far > 60;
         var there = near ? Vector3.Zero : gap with { Y = 0 } * (stop / far);
         var run = near ? 0 : dash ? Math.Clamp(stop / 38, 0.2, 0.42) : stop < 0 ? Math.Clamp(-stop / 11, 0.42, 0.8) : me.Floats ? Math.Clamp(stop / 6.5, 0.7, 2.6) : Math.Clamp(stop / 9, 0.4, 2.2);
         // and it lands when it gets there from wherever they ended up
@@ -1462,7 +1468,7 @@ public static unsafe partial class CombatStage
                 me.Pose(go, 0, file is { Room: > 0 } ? null : it);
                 return;
             }
-            if (fx.Go == 0) { me.Play(go, it); if (!me.Human && b.To != b.By) Watch(go, 0); return; }
+            if (fx.Go == 0) { me.Play(go, it); if (!me.Human && !me.Rooted && b.To != b.By) Watch(go, 0); return; }
             // the movement goes underneath, held as a stance is, and the other one's effects and sounds on top without its movement
             me.Pose(go);
             me.Play(fx.Go, it, false);
@@ -2547,6 +2553,21 @@ public static unsafe partial class CombatStage
     {
         try { return FFXIVClientStructs.FFXIV.Common.Component.BGCollision.BGCollisionModule.RaycastMaterialFilter(from, way, out var h, dist) ? Vector3.Distance(from, new Vector3(h.Point.X, h.Point.Y, h.Point.Z)) : null; }
         catch { return null; }
+    }
+
+    /// <summary>Nothing solid between the camera and there.</summary>
+    internal static bool InSight(Vector3 at)
+    {
+        try
+        {
+            if (Cam == null) return true;
+            var o = Cam->CameraBase.SceneCamera.Object.Position;
+            var from = new Vector3(o.X, o.Y, o.Z);
+            var way = at - from;
+            var d = way.Length();
+            return d < 0.5f || Solid(from, way / d, d - 0.3f) == null;
+        }
+        catch { return true; }
     }
 
     internal static float? SolidAt(Vector3 from, Vector3 way, float dist) => Solid(from, way, dist);

@@ -12,6 +12,7 @@ public static class QuestOverlay
     {
         if (!Plugin.Cs.IsLoggedIn) return;
         Names();
+        if (!CombatStage.Busy) Points(ImGui.GetBackgroundDrawList());
         var step = Following.Step;
         if (Subtitles.Now == null && Subtitles.Card == "" && step == null) return;
         S = ImGuiHelpers.GlobalScale * Plugin.Config.UiScale;
@@ -49,6 +50,7 @@ public static class QuestOverlay
         if (Following.Left is { } left)
             Words(dl, Blitz.Title, $"{(int)left}:{(int)(left * 60 % 60):00}", mid, top, left <= 1 ? Orange : White);
         Look();
+        SaveSphere.Ask();
         if (Things.Done > 0)
         {
             var (a, b) = (new Vector2(mid - 110 * S, vp.Pos.Y + vp.Size.Y * 0.70f), new Vector2(mid + 110 * S, vp.Pos.Y + vp.Size.Y * 0.70f + 10 * S));
@@ -60,6 +62,25 @@ public static class QuestOverlay
         if (Things.Says != "") Words(dl, Menu, Things.Says, mid, vp.Pos.Y + vp.Size.Y * 0.68f, Orange);
         if (Encounters.Why != "" && Cast.Why == "") Words(dl, Menu, Encounters.Why, mid, vp.Pos.Y + vp.Size.Y * 0.72f, Orange);
         if (Cast.Why != "") Words(dl, Menu, Cast.Why, mid, vp.Pos.Y + vp.Size.Y * 0.72f, Orange);
+    }
+
+    private static readonly Dictionary<QuestThing, (float Seen, DateTime Next, bool Clear)> sight = [];
+    /// <summary>The save points: their light, and the sphere itself for anybody without a model of one. Not through walls.</summary>
+    public static void Points(ImDrawListPtr dl)
+    {
+        if (Plugin.Ot.LocalPlayer is not { } me) return;
+        S = ImGuiHelpers.GlobalScale * Plugin.Config.UiScale;
+        foreach (var t in Things.Saving)
+        {
+            var at = Things.Spot(t, me.Position.Y);
+            var (seen, next, clear) = sight.GetValueOrDefault(t);
+            if (DateTime.UtcNow > next) (clear, next) = (CombatStage.InSight(at + new Vector3(0, 0.8f * t.Size, 0)), DateTime.UtcNow.AddSeconds(0.12));
+            var far = Vector3.Distance(at, me.Position);
+            seen += Math.Clamp((clear ? Math.Clamp((60 - far) / 15, 0, 1) : 0) - seen, -0.12f, 0.12f);
+            sight[t] = (seen, next, clear);
+            SaveSphere.Draw(dl, at, t.Size, Things.Drawn(t), ImGui.GetTime(), Saves.Lit == t ? Saves.Age : 99, seen, v => Plugin.Gui.WorldToScreen(v, out var p) ? p : null);
+        }
+        if (sight.Count > 60) sight.Clear();
     }
 
     /// <summary>What there is to look at. Within reach its name's over it, and a click on it, left or right, is a click on the thing itself.</summary>
@@ -90,9 +111,9 @@ public static class QuestOverlay
             var dl = ImGui.GetBackgroundDrawList();
             if (Things.Bare(t)) Glint(dl, p, r * 0.5f);
             if (far > 12 && !hov) continue;
-            var name = t.Name.Trim() != "" ? Workshop.Fill(t.Name) : t.Verb.Trim() != "" ? t.Verb : "Examine";
+            var name = t.Name.Trim() != "" ? Workshop.Fill(t.Name) : t.Verb.Trim() != "" ? t.Verb : Saves.Is(t) ? "Save point" : "Examine";
             Words(dl, Menu, name, p.X, p.Y - r - 24 * S, (hov ? Gold : LightAqua) with { W = Math.Clamp((13 - far) / 3, hov ? 1 : 0, 1) });
-            if (hov && t.Name.Trim() != "") Words(dl, Small, t.Verb.Trim() != "" ? t.Verb : "Examine", p.X, p.Y + r * 0.7f, White);
+            if (hov && t.Name.Trim() != "") Words(dl, Small, Saves.Is(t) ? "Touch" : t.Verb.Trim() != "" ? t.Verb : "Examine", p.X, p.Y + r * 0.7f, White);
         }
     }
 

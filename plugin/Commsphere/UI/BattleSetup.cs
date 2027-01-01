@@ -360,7 +360,7 @@ public sealed class BattleSetupWindow : Window
         ImGui.SameLine(220 * S); ImGui.TextColored(White, "MP"); ImGui.SameLine(330 * S); ImGui.TextColored(Gold, $"{Vitals.Of(Vitals.Mine.Mp, mp)} / {mp}");
         ImGui.TextColored(White, "Overdrive"); ImGui.SameLine(110 * S); ImGui.TextColored(Gold, $"{Vitals.Mine.Od / 10}%");
         if (Vitals.Mine.Ails.Count > 0) { ImGui.SameLine(220 * S); ImGui.TextColored(Orange, string.Join(", ", Vitals.Mine.Ails.Select(a => $"{a.Key} ({Math.Max(1, Math.Ceiling((a.Value - DateTime.UtcNow).TotalMinutes)):0} min)"))); }
-        ImGui.TextColored(Soft, "These carry over from battle to battle. Heal with your abilities or items, or target an aetheryte beside you.");
+        ImGui.TextColored(Soft, "These carry over from battle to battle and come back slowly in between. To be quicker, heal with your abilities or items, or target an aetheryte beside you.");
         var eight = Points.Stats;
         for (var i = 0; i < eight.Length; i++)
         {

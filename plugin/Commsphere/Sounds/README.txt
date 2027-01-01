@@ -6,4 +6,6 @@ Commsphere menu sounds. Files named after the sound they play:
   open     the window opens (uses confirm if missing)
   onair    going On Air (uses confirm if missing)
   offair   going Off-air (uses confirm if missing)
+  glass, miss   battle sounds
+  save     a save point being touched
 Any of .wav, .ogg, .mp3, .aiff. Mono or stereo. Keep them short.

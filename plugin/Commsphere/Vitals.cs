@@ -42,7 +42,7 @@ public sealed partial class Api
 
 /// <summary>
 /// Nothing resets when a battle ends: HP, MP, overdrive, what you've used up and what ails you all stay as they were, as in FFX.
-/// Whoever was KO'd comes round with 1 HP. Healing works outside a battle too: the action itself, your ability list, or an item.
+/// HP and MP come back slowly in between. Whoever was KO'd comes round with 1 HP. Healing works outside a battle too: the action itself, your ability list, or an item.
 /// Ailments wear off a minute for each turn they had left, and an aetheryte does what a save sphere does.
 /// </summary>
 public static class Vitals
@@ -228,7 +228,7 @@ public static class Vitals
         });
     }
 
-    private static DateTime nextSay;
+    private static DateTime keep, nextSay;
     private static void Say(string what, bool quiet = false)
     {
         // the action itself gets pressed over and over
@@ -294,6 +294,12 @@ public static class Vitals
         {
             Plugin.Config.Save();
             Plugin.Chat.Print($"[Commsphere] {string.Join(" and ", gone)} wore off.");
+        }
+        // you get your breath back between battles, from next to nothing to full in about two and a half minutes
+        if ((v.Hp < 1000 || v.Mp < 1000) && Cfg.On && Duel.Now == Duel.Stage.None && !Plugin.Cond[ConditionFlag.InCombat])
+        {
+            (v.Hp, v.Mp) = (Math.Min(1000, v.Hp + 7), Math.Min(1000, v.Mp + 7));
+            if (v.Hp >= 1000 && v.Mp >= 1000 || now > keep) { keep = now.AddSeconds(30); Plugin.Config.Save(); }
         }
         // touching an aetheryte
         if (Hurt && Cfg.On && Duel.Now == Duel.Stage.None && Plugin.Tm.Target is { ObjectKind: Dalamud.Game.ClientState.Objects.Enums.ObjectKind.Aetheryte } a

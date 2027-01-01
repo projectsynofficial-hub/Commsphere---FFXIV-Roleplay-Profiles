@@ -558,6 +558,7 @@ public static class Workshop
         if (p.Quest != null) Cues.Restart(p.Quest);
         p.Step = 0;
         p.Done = false;
+        p.Saved = null;
         p.Cleared.Clear();
         Plugin.Config.Save();
         if (p.Quest != null) { Cues.Fire(p.Quest, p, "started"); Arrive(p); }

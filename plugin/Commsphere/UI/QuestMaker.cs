@@ -683,8 +683,8 @@ public sealed partial class MainWindow
     {
         var battle = s.Goal?.Kind == "battle";
         if (questPane == 1 && !battle) questPane = 0;
-        string[] names = battle ? ["Step", "Battle", "Characters", "Objects", "On the way", "Talk"] : ["Step", "Characters", "Objects", "On the way", "Talk"];
-        int[] panes = battle ? [0, 1, 4, 5, 2, 3] : [0, 4, 5, 2, 3];
+        string[] names = battle ? ["Step", "Battle", "Characters", "Objects", "Saves", "On the way", "Talk"] : ["Step", "Characters", "Objects", "Save points", "On the way", "Talk"];
+        int[] panes = battle ? [0, 1, 4, 5, 6, 2, 3] : [0, 4, 5, 6, 2, 3];
         var talk = questPane == 3;
         var split = talk ? x1 : x0 + (x1 - x0) * (questPane == 1 ? 0.34f : 0.44f);
         var (a, b) = (new Vector2(x0, y), new Vector2(talk ? x1 : split - 11 * S, bottom));
@@ -711,6 +711,7 @@ public sealed partial class MainWindow
         }
         if (questPane == 4) Scroll("##qpeople", ia, ib, (x, yy, r) => Characters(s, x, yy, r));
         else if (questPane == 5) Scroll("##qthings", ia, ib, (x, yy, r) => Objects(s, x, yy, r));
+        else if (questPane == 6) Scroll("##qsaves", ia, ib, (x, yy, r) => SavePoints(s, x, yy, r));
         else if (questPane == 2) Scroll("##qway", ia, ib, (x, yy, r) => OnTheWay(s, x, yy, r));
         else Scroll("##qstep", ia, ib, (x, yy, r) => TheStep(q, s, x, yy, r));
         view.Draw(q, questStep, c, e);
@@ -1024,7 +1025,7 @@ public sealed partial class MainWindow
 
     private float Whereabouts(string id, QuestFoe f, float x, float y, float r)
     {
-        Label(new Vector2(x, y), "Where they stand"); y += 20 * S;
+        Label(new Vector2(x, y), f is QuestThing ? "Where it is" : "Where they stand"); y += 20 * S;
         using (Use(Small)) Text(new Vector2(x + 2 * S, y), Fit(f.T == 0 ? "Not put anywhere yet" : RpMap.ZoneName(f.T), r - x), f.T == 0 ? Soft : White); y += 24 * S;
         if (Pill(id + "m", f.T == 0 ? "Put on the map" : "Move", new Vector2(x, y), out var e1, view.Hand == f)) view.Hold(view.Hand == f ? null : f);
         if (Pill(id + "w", "In the world", new Vector2(e1 + 8 * S, y), out e1)) Stand.PutDown(f, () => PutOn(f));

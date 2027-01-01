@@ -33,8 +33,10 @@ public static unsafe class Things
     [
         ("search", "Search the ground", 181, 182, 183), ("touch", "Reach out", 172, 173, 174), ("look", "Look it over", 175, 176, 177), ("open", "Open a chest", 209, 0, 0), ("pick", "Pick it up", 5735, 0, 0), ("none", "Stand still", 0, 0, 0),
     ];
+    private static readonly (string Act, string Name, ushort Start, ushort Loop, ushort End) Touching = ("save", "", 172, 173, 174);
 
-    private sealed record Part(string Path, bool Glow, Matrix4x4 At);
+    /// <param name="Turn">Which way it turns, and how far in a second. It turns after In and before At.</param>
+    private sealed record Part(string Path, bool Glow, Matrix4x4 At, uint Id = 0) { public Vector3 Turn; public Matrix4x4 In = Matrix4x4.Identity; }
     private sealed class Placed
     {
         public required QuestThing Who;
@@ -55,7 +57,7 @@ public static unsafe class Things
     /// <summary>A search with nothing put down has a glint where the place is.</summary>
     public static List<QuestThing> Of(QuestStep s)
     {
-        if (s.Goal is not { Kind: "search", Territory: > 0 } g || s.Things.Any(t => !t.Extra)) return s.Things;
+        if (s.Goal is not { Kind: "search", Territory: > 0 } g || s.Things.Any(t => !t.Extra && !Saves.Is(t))) return s.Things;
         var mark = $"{g.Territory}{g.X}{g.Y}{g.Z}{g.Seconds}";
         if (only.Goal != g || only.Mark != mark) only = (g, mark, new QuestThing { T = g.Territory, X = g.X, Y = g.Y, Z = g.Z, Seconds = g.Seconds });
         return [.. s.Things, only.Is];
@@ -63,7 +65,7 @@ public static unsafe class Things
     /// <summary>Everything that counts, and how many of them it takes.</summary>
     public static (List<int> Which, int Need) Goal(QuestStep s)
     {
-        var all = Of(s).Select((t, i) => (t, i)).Where(x => !x.t.Extra && x.t.T > 0).Select(x => x.i).ToList();
+        var all = Of(s).Select((t, i) => (t, i)).Where(x => !x.t.Extra && !Saves.Is(x.t) && x.t.T > 0).Select(x => x.i).ToList();
         return (all, s.Find > 0 ? Math.Min(s.Find, all.Count) : all.Count);
     }
 
@@ -81,11 +83,14 @@ public static unsafe class Things
         var edit = Following.Test == null && !CombatStage.Busy ? UI.MainWindow.Editing : null;
         IEnumerable<QuestThing> all;
         if (edit != null) all = Of(edit);
-        else if (Following.Now is { } p && Following.Step is { } s) { var f = Encounters.Found(p); all = Of(s).Where((_, i) => !f.Contains(i)); }
+        else if (Following.Now is { } p && Following.Step is { } s) { var f = Encounters.Found(p); all = Of(s).Where((t, i) => !f.Contains(i) && !Saves.Is(t)).Concat(Saves.All(p.Quest)); }
         else all = [];
         if (Stand.Hand is QuestThing h) all = all.Append(h).Distinct();
         return all.Where(t => t.T == Plugin.Cs.TerritoryType && Vector2.Distance(new(t.X, t.Z), new(me.X, me.Z)) < 80).OrderBy(t => Vector2.Distance(new(t.X, t.Z), new(me.X, me.Z))).Take(Most).ToList();
     }
+
+    /// <summary>The save points about, for their light.</summary>
+    public static IEnumerable<QuestThing> Saving => want.Where(Saves.Is);
 
     public static Vector3 Spot(QuestThing t, float near) => (t.Y != 0 ? new Vector3(t.X, t.Y, t.Z) : Puppets.Floor(new Vector3(t.X, 0, t.Z), near)) + new Vector3(0, t.Lift, 0);
 
@@ -96,12 +101,14 @@ public static unsafe class Things
         if (!Plugin.Cs.IsLoggedIn || Plugin.Ot.LocalPlayer is not { } me || Plugin.Cond[ConditionFlag.BetweenAreas] || Plugin.Cond[ConditionFlag.BetweenAreas51] || Plugin.Cs.IsGPosing || CombatStage.Busy || Plugin.Cond[ConditionFlag.OccupiedInCutSceneEvent] || Plugin.Cond[ConditionFlag.WatchingCutscene])
         {
             Stop();
+            Saves.Clear();
             if (here.Count > 0) Clear();
             nextWant = default;
             want = [];
             return;
         }
         Doing(me.Position);
+        Saves.Tick(me.Position);
         if (DateTime.UtcNow > nextWant || Stand.Hand is QuestThing) { nextWant = DateTime.UtcNow.AddMilliseconds(250); want = Wanted(me.Position); }
         foreach (var v in here.ToArray())
         {
@@ -113,14 +120,17 @@ public static unsafe class Things
         next = DateTime.UtcNow.AddSeconds(0.15);
         var made = new Placed { Who = w, Mark = Shape(w) };
         here.Add(made);
-        if (w.Look != "none") Make(made);
+        if (w.Look != "none" && made.Mark != "orb") Make(made);
     }
 
-    private static string Shape(QuestThing t) => t.Look;
+    // a save sphere's the mod somebody has for one, if they have
+    private static string Shape(QuestThing t) => t.Look != "orb" ? t.Look : Saves.Mine is { Length: > 0 } own ? own : "orb";
+    /// <summary>There's no model for it on this PC, so it's drawn.</summary>
+    public static bool Drawn(QuestThing t) => t.Look == "orb" && Saves.Mine == "";
 
     private static void Make(Placed v)
     {
-        if (Parts(v.Who.Look) is not { Count: > 0 } parts) return;
+        if (Parts(v.Mark) is not { Count: > 0 } parts) return;
         if (!proved && !Trying) Try();
         foreach (var part in parts)
             try
@@ -136,19 +146,23 @@ public static unsafe class Things
 
     private static void Put(Placed v, float near)
     {
-        if (v.Made.Count == 0 || DateTime.UtcNow < v.Next) return;
+        var due = DateTime.UtcNow >= v.Next;
+        if (v.Made.Count == 0 || !due && v.Made.All(m => m.Of.Turn == default)) return;
         // it takes a moment for a model to be read in, and it's only then that it can be put in its place
-        v.Next = DateTime.UtcNow.AddSeconds(Stand.Hand == v.Who || UI.MainWindow.Editing != null ? 0 : ++v.Ages < 40 ? 0.1 : 2);
+        if (due) v.Next = DateTime.UtcNow.AddSeconds(Stand.Hand == v.Who || UI.MainWindow.Editing != null ? 0 : ++v.Ages < 40 ? 0.1 : 2);
         var t = v.Who;
         var world = Matrix4x4.CreateScale(t.Size) * Matrix4x4.CreateRotationY(t.Yaw) * Matrix4x4.CreateTranslation(Spot(t, near));
         foreach (var (at, glow, part) in v.Made)
         {
-            if (!Matrix4x4.Decompose(part.At * world, out var size, out var turn, out var pos)) continue;
+            var turns = part.Turn != default;
+            if (!due && !turns) continue;
+            var by = turns ? part.In * Matrix4x4.CreateFromAxisAngle(Vector3.Normalize(part.Turn), (float)(Environment.TickCount64 / 1000.0 * part.Turn.Length() % Math.Tau)) * part.At : part.At;
+            if (!Matrix4x4.Decompose(by * world, out var size, out var turn, out var pos)) continue;
             var o = (DrawObject*)at;
             var moved = Vector3.DistanceSquared(o->Position, pos) > 0.00001f || Vector3.DistanceSquared(o->Scale, size) > 0.00001f || MathF.Abs(Quaternion.Dot(o->Rotation, turn)) < 0.99999f;
-            if (!moved && v.Ages > 40 && !glow) continue;
+            if (!moved && !turns && v.Ages > 40 && !glow) continue;
             // an effect only starts once it's been told to run, and neither kind is drawn until the game's worked out whether it's in view
-            if (glow && (!v.Lit || ((VfxObject*)o)->VfxResourceInstance == null && v.Ages % 10 == 0)) { ((VfxObject*)o)->SomeFlags &= 0xF7; ((VfxObject*)o)->Update(0); }
+            if (due && glow && (!v.Lit || ((VfxObject*)o)->VfxResourceInstance == null && v.Ages % 10 == 0)) { ((VfxObject*)o)->SomeFlags &= 0xF7; ((VfxObject*)o)->Update(0); }
             (o->Position, o->Rotation, o->Scale) = (pos, turn, size);
             o->IsVisible = true;
             if (!glow && (((BgObject*)o)->ModelResourceHandle == null || !Ready((BgObject*)o))) continue;
@@ -160,6 +174,7 @@ public static unsafe class Things
         if (!v.Told && v.Ages > 30)
         {
             v.Told = true;
+            if (v.Mark.StartsWith("own") && v.Made.Any(m => !m.Glow && (((BgObject*)m.At)->ModelResourceHandle == null || !Ready((BgObject*)m.At)))) Saves.Broke();
             Plugin.Log.Information($"Commsphere quest: {t.Look} at {Spot(t, near):0.0}: {string.Join(", ", v.Made.Select(m => m.Glow ? $"effect {(((VfxObject*)m.At)->VfxResourceInstance != null ? "running" : "not running")}" : $"model {(((BgObject*)m.At)->ModelResourceHandle != null ? ((int)((BgObject*)m.At)->ModelResourceHandle->LoadState).ToString() : "missing")}"))}");
         }
     }
@@ -176,7 +191,7 @@ public static unsafe class Things
 
     public static void Clear() { foreach (var v in here.ToArray()) Remove(v); }
 
-    public static void Dispose() { Stop(); Clear(); if (Trying) Tried(); }
+    public static void Dispose() { Stop(); Clear(); Saves.Dispose(); if (Trying) Tried(); }
 
     // ---------- the first time ----------
 
@@ -202,15 +217,34 @@ public static unsafe class Things
     {
         if (shapes.TryGetValue(look, out var had)) return had;
         if (look == "glint" && Glint == null) { Catalogue(); return null; }
+        if (look.StartsWith("own")) return shapes[look] = Own();
         var path = PathOf(look);
         var list = new List<Part>();
         try { if (path != "") Read(path, Matrix4x4.Identity, list, 0); } catch (Exception e) { Plugin.Log.Information($"Commsphere quest: {look} ({path}): {e.Message}"); }
         return shapes[look] = list;
     }
 
+    // the save sphere model goes together the way the game puts a miniature aetheryte together, with its ring going round the middle of the sphere
+    private static List<Part> Own()
+    {
+        var list = (Parts(Saves.Mini) ?? []).Select(p => Saves.Has(Saves.Swap(p.Path)) ? p with { Path = Saves.Swap(p.Path) } : p).ToList();
+        var (ball, ring) = (list.FindIndex(p => p.Path.EndsWith("m0022b.mdl")), list.FindIndex(p => p.Path.EndsWith("m0022c.mdl")));
+        if (ring < 0) return list;
+        var r = list[ring];
+        if (r.Turn == default) r = r with { Turn = new(0, MathF.Tau / 12, 0) };
+        if (ball >= 0)
+        {
+            var off = Vector3.Transform(new(0, -0.303f, 0), list[ball].At) - Vector3.Transform(new(0, 0.122f, 0), r.In * r.At);
+            r = r with { At = r.At * Matrix4x4.CreateTranslation(off) };
+        }
+        list[ring] = r;
+        return list;
+    }
+
     private static string PathOf(string look)
     {
         if (look == "glint") return Glint ?? "";
+        if (Saves.Allowed(look)) return look[2..];
         if (look.Length < 2 || !uint.TryParse(look[1..], out var n)) return "";
         return look[0] switch
         {
@@ -224,11 +258,13 @@ public static unsafe class Things
     private static void Read(string path, Matrix4x4 at, List<Part> list, int deep)
     {
         if (deep > 3 || list.Count >= 14 || Plugin.Dm.GetFile<SgbFile>(path) is not { } f) return;
+        var ids = new List<(uint Id, int From, int To, Matrix4x4 At)>();
         foreach (var g in f.LayerGroups)
             foreach (var l in g.Layers)
                 foreach (var i in l.InstanceObjects)
                 {
-                    if (list.Count >= 14) return;
+                    if (list.Count >= 14) break;
+                    var from = list.Count;
                     var (t, r, s) = (i.Transform.Translation, i.Transform.Rotation, i.Transform.Scale);
                     var m = Matrix4x4.CreateScale(s.X, s.Y, s.Z) * Matrix4x4.CreateRotationX(r.X) * Matrix4x4.CreateRotationY(r.Y) * Matrix4x4.CreateRotationZ(r.Z) * Matrix4x4.CreateTranslation(t.X, t.Y, t.Z) * at;
                     switch (i.Object)
@@ -237,7 +273,36 @@ public static unsafe class Things
                         case LayerCommon.VFXInstanceObject v when v.AssetPath.EndsWith(".avfx") && Plugin.Dm.FileExists(v.AssetPath): list.Add(new(v.AssetPath, true, m)); break;
                         case LayerCommon.SharedGroupInstanceObject n when n.AssetPath.EndsWith(".sgb"): Read(n.AssetPath, m, list, deep + 1); break;
                     }
+                    if (list.Count > from) ids.Add((i.InstanceId, from, list.Count, m));
                 }
+        try { Turning(f.Data, path, ids, list); } catch (Exception e) { Plugin.Log.Debug($"Commsphere quest: how {path} moves: {e.Message}"); }
+    }
+
+    // What turns in it. The file says which piece, round which axis, how far and in how long.
+    private static void Turning(byte[] d, string path, List<(uint Id, int From, int To, Matrix4x4 At)> ids, List<Part> list)
+    {
+        const int scene = 12;                                   // where the scene starts, after the file's own heading
+        if (d.Length < scene + 0x48 || BitConverter.ToInt32(d, scene + 40) is not (> 0 and var off) || scene + 8 + off is var a && a + 72 > d.Length) return;
+        var n = BitConverter.ToInt32(d, a + 64);
+        if (n is < 1 or > 16) return;
+        var said = false;
+        for (var (i, p) = (0, a + 72); i < n && p + 40 <= d.Length; i++, p += 40)
+        {
+            var (axis, takes, far) = (BitConverter.ToInt32(d, p + 20), BitConverter.ToSingle(d, p + 24), BitConverter.ToSingle(d, p + 28));
+            if (BitConverter.ToInt32(d, p) != 2 || axis is < 0 or > 2 || !(takes is > 0.01f and < 100000) || !(MathF.Abs(far) is > 0.1f and < 100000))
+            {
+                Plugin.Log.Information($"Commsphere quest: {path} moves some other way ({n}): {Convert.ToHexString(d, a + 64, Math.Min(400, d.Length - a - 64))}; pieces {string.Join(", ", ids.Select(x => x.Id))}");
+                return;
+            }
+            var by = far / takes * MathF.PI / 180;
+            var turn = axis == 0 ? new Vector3(by, 0, 0) : axis == 1 ? new(0, by, 0) : new(0, 0, by);
+            foreach (var id in new[] { d[p + 16], d[p + 33] != 0 ? d[p + 32] : (byte)0, d[p + 39] != 0 ? d[p + 38] : (byte)0 }.Where(x => x != 0).Distinct())
+                foreach (var g in ids.Where(x => x.Id == id))
+                    for (var k = g.From; k < g.To; k++)
+                        if (list[k].Turn == default && Matrix4x4.Invert(g.At, out var back)) list[k] = list[k] with { Turn = turn, In = list[k].At * back, At = g.At };
+            if (!said) Plugin.Log.Information($"Commsphere quest: {path}: piece {d[p + 16]} turns {far:0.#} in {takes:0.##} round {"XYZ"[axis]}");
+            said = true;
+        }
     }
 
     /// <summary>The glint this game's own quests put on something to look at: it's whatever theirs use most that's nothing but light.</summary>
@@ -305,7 +370,7 @@ public static unsafe class Things
     private static Vector3 stood;
     private static ushort end;
     public static QuestThing? Doing_ => doing;
-    public static double Done => doing is { Seconds: > 0 } d ? Math.Clamp((DateTime.UtcNow - began).TotalSeconds / d.Seconds, 0, 1) : 0;
+    public static double Done => doing is { Seconds: > 0 } d && !Saves.Is(d) ? Math.Clamp((DateTime.UtcNow - began).TotalSeconds / d.Seconds, 0, 1) : 0;
     public static string Says { get; private set; } = "";
     private static DateTime saysTill;
 
@@ -313,10 +378,11 @@ public static unsafe class Things
     public static IEnumerable<(QuestThing Who, Vector3 At, float Far)> Near()
     {
         if (Plugin.Ot.LocalPlayer is not { } me || Following.Now == null || UI.MainWindow.Editing != null && Following.Test == null || Stand.Hand != null || CombatStage.Busy || Cast.Engaged || Plugin.Talk.IsOpen) return [];
-        return want.Where(t => t != doing).Select(t => (t, Spot(t, me.Position.Y))).Select(x => (x.t, x.Item2, Vector3.Distance(x.Item2, me.Position))).Where(x => x.Item3 < 22);
+        return want.Where(t => t != doing && t != Saves.Lit).Select(t => (t, Spot(t, me.Position.Y))).Select(x => (x.t, x.Item2, Vector3.Distance(x.Item2, me.Position))).Where(x => x.Item3 < 22);
     }
     /// <summary>There's nothing of the game's to see there, so it's drawn.</summary>
-    public static bool Bare(QuestThing t) => t.Look is "none" or "glint" || Parts(t.Look) is { } parts && parts.All(p => p.Glow) || here.FirstOrDefault(v => v.Who == t) is not { Made.Count: > 0 };
+    public static bool Bare(QuestThing t) => !Saves.Is(t) && Shines(t);
+    private static bool Shines(QuestThing t) => t.Look is "none" or "glint" || Parts(t.Look) is { } parts && parts.All(p => p.Glow) || here.FirstOrDefault(v => v.Who == t) is not { Made.Count: > 0 };
 
     private static void Tell(string s) { Says = s; saysTill = DateTime.UtcNow.AddSeconds(2.5); Sfx.Request(Sfx.Kind.Error); }
 
@@ -326,12 +392,12 @@ public static unsafe class Things
         var at = Spot(t, me.Position.Y);
         if (Plugin.Cond[ConditionFlag.Mounted] || Plugin.Cond[ConditionFlag.InFlight]) { Tell("Get off your mount first."); return; }
         if (Vector2.Distance(new(at.X, at.Z), new(me.Position.X, me.Position.Z)) > Reach + (t.Size > 1.5f ? t.Size : 0)) { Tell("You're too far away."); return; }
-        if (!t.Extra && Encounters.Holds(p)) { Tell("There are enemies about."); Encounters.Rouse(); return; }
+        if (!t.Extra && !Saves.Is(t) && Encounters.Holds(p)) { Tell("There are enemies about."); Encounters.Rouse(); return; }
         if (Plugin.Cond[ConditionFlag.InCombat] || Plugin.Cond[ConditionFlag.Occupied] || Plugin.Cond[ConditionFlag.Casting] || Plugin.Cond[ConditionFlag.Jumping]) return;
         (doing, began, stood) = (t, DateTime.UtcNow, me.Position);
         var c = (Character*)me.Address;
         if (Vector2.Distance(new(at.X, at.Z), new(me.Position.X, me.Position.Z)) > 0.4f) ((GameObj*)c)->SetRotation(MathF.Atan2(at.X - me.Position.X, at.Z - me.Position.Z));
-        var a = Acts.FirstOrDefault(a => a.Act == t.Act);
+        var a = Saves.Is(t) ? Touching : Acts.FirstOrDefault(a => a.Act == t.Act);
         end = a.End;
         act = a.Start > 0 ? a : default;
         (played, held, drew) = (false, false, c->IsWeaponDrawn);
@@ -399,10 +465,19 @@ public static unsafe class Things
     {
         if (Says != "" && DateTime.UtcNow > saysTill) Says = "";
         if (doing is not { } t) return;
-        if (Following.Now is not { } p || Following.Step is not { } s || Of(s).IndexOf(t) is not (>= 0 and var i)) { Stop(); return; }
+        if (Following.Now is not { } p || Following.Step is not { } s) { Stop(); return; }
+        var i = Of(s).IndexOf(t);
+        if (i < 0 && !Saves.Is(t)) { Stop(); return; }
         if (Vector3.Distance(me, stood) > 0.3f || Plugin.Cond[ConditionFlag.Mounted]) { Stop(); return; }
         Pose((DateTime.UtcNow - began).TotalSeconds);
         if (act.Start > 0 && !played) return;
+        if (Saves.Is(t))
+        {
+            var since = (DateTime.UtcNow - began).TotalSeconds;
+            if (since > 0.35 && Saves.Lit != t) Saves.Touch(t);
+            if (since > 1.9) Stop();
+            return;
+        }
         if ((DateTime.UtcNow - began).TotalSeconds < Math.Max(0.4, t.Seconds)) return;
         Stop();
         foreach (var line in t.Text.Split('\n')) Subtitles.Say("", Workshop.Fill(line), t.Name);

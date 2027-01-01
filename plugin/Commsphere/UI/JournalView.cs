@@ -113,6 +113,7 @@ public sealed partial class MainWindow
             Workshop.Advance(p, p.Step + 1);
         }));
         if (!p.Done && p.Step > 0 && !led) hints.Add(("B", "Step back", () => { p.Cleared.Remove(p.Step - 1); p.Step--; Cfg.Save(); if (Crew.Shares(p)) Crew.Step(p.Step + 1, p.Step); }));
+        if (Saves.Can(p)) hints.Add(("S", "Load save", () => Confirm.Ask("Go back to your save?", Saves.Says(p.Saved!, p.Quest) + " What you've done since then is undone.", "Load", () => Saves.Load(p))));
         if (p.Done) hints.Add(("R", "Play again", () => Workshop.StartOver(p)));
         if (p.Done && p.Due) hints.Add(("C", "Claim reward", () => Cues.Fire(p.Quest, p, "finished")));
         if (!together) hints.Add(("A", "Abandon", () => Confirm.Ask($"Abandon {p.Quest.Name}?", "Your progress is forgotten.", "Abandon", () => Workshop.Abandon(p))));

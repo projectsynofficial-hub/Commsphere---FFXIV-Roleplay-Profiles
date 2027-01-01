@@ -51,6 +51,9 @@ public static class HelpTopics
         ]),
         new("new", "Start", "What's new", "",
         [
+            Of("1.18",
+                R("Save points", "Quests can have them. Touch one for all your HP and MP, and save there to come back to that moment later. Load it from the quest in your Journal."),
+                R("Your breath back", "HP and MP come back slowly between battles.")),
             Of("1.17",
                 R("Groups on the way", "Put enemies in groups. Each is met before the step can end, or inside a circle on the map, or keeps turning up. Riders are stopped for them."),
                 R("Things to look at", "Put glints and objects in the world for players to click on and examine."),
@@ -229,6 +232,7 @@ public static class HelpTopics
                 R("Trail", "Press Record my route and walk it, or press + Trail and click the map. Drag a point to move it."),
                 R("On the way", "No random battles, the player's own setting, or your own groups. Pick each enemy, or have whoever lives in the zone. Ambushes and messages go at exact spots."),
                 R("Objects", "Things to click on. For a search, they're what has to be found. Leave it empty and there's a glint where you put the place."),
+                R("Save points", "On their own page of each step. Put one down before a hard battle or a choice that matters. It looks like a save sphere, any aethernet shard, or a miniature aetheryte."),
                 R("What they leave", "On every group, ambush and battle: the usual, nothing, or your own items. Workshop items come once per person from each battle."),
                 R("Talk", "A speaker, a face and up to four answers. An answer can jump to another step, end the quest, or need a dice check."),
                 R("Optional, timed", "And what happens if they run out of time or lose.")),

@@ -222,7 +222,8 @@ public class QuestDraft
             }
             if (s.People.FirstOrDefault(f => f.T == 0) is { } lost) l.Add((i, n + $"put {lost.Name} on the map."));
             if (s.Walk == "mine" && Encounters.Of(s) is var way && (way.Count == 0 || way.Any(g => !g.Local && g.Foes.Count == 0))) l.Add((i, n + "pick enemies for the way there."));
-            if (s.Things.Any(t => t.T == 0)) l.Add((i, n + "put everything to look at on the map."));
+            if (s.Things.Any(t => t.T == 0 && Saves.Is(t))) l.Add((i, n + "put its save point on the map."));
+            if (s.Things.Any(t => t.T == 0 && !Saves.Is(t))) l.Add((i, n + "put everything to look at on the map."));
             if (new[] { s.Fight?.Drops }.Concat(Encounters.Of(s).Select(g => g.Drops)).Concat(s.Spots.Select(o => o.Drops)).Any(x => x is { Mode: "mine" } && x.Items.Count + x.Wheel.Count == 0)) l.Add((i, n + "pick what the enemies leave, or set it to nothing."));
             if (s.Spots.Any(p => p.Kind == "ambush" && p.Foes.Count == 0)) l.Add((i, n + "an ambush has nobody in it."));
             if (s.Spots.Any(p => p.Kind == "message" && p.Text.Trim() == "")) l.Add((i, n + "a message has no words."));

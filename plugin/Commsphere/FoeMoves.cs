@@ -76,15 +76,27 @@ public static unsafe class FoeMoves
                 foreach (var id in ids)
                     if (list.Count <= Most && (what.EndsWith("seen doing") || Can(body, id)) && Read(id, seen.GetValueOrDefault(name)?.GetValueOrDefault(id) ?? "") is { } m && list.All(x => x.Name != m.Name)) { list.Add(m); from = what; }
             }
-            if (name != 0 && seen.TryGetValue(name, out var had)) Add(had.Keys, "what it's been seen doing");
+            void Own((uint Id, string Did)[] l, string what)
+            {
+                foreach (var (id, did) in l)
+                    if (list.Count <= Most && (did != "" || Can(body, id, true)) && Read(id, did != "" ? did : seen.GetValueOrDefault(name)?.GetValueOrDefault(id) ?? "") is { } m && list.All(x => x.Name != m.Name)) { list.Add(m); from = what; }
+            }
             var npc = o.ObjectKind == Dalamud.Game.ClientState.Objects.Enums.ObjectKind.BattleNpc;
             var lookId = body->ModelContainer.ModelCharaId;
             var hasModel = Plugin.Dm.GetExcelSheet<Lumina.Excel.Sheets.ModelChara>().TryGetRow((uint)Math.Max(0, lookId), out var model);
             var called = Plugin.Dm.GetExcelSheet<Lumina.Excel.Sheets.BNpcName>(Dalamud.Game.ClientLanguage.English).TryGetRow(name, out var row) ? row.Singular.ExtractText() : "";
             var element = ElementOf(called) is > 0 and var said ? said : elements.GetValueOrDefault(lookId);
-            if (npc && known.TryGetValue(kindId, out var own)) Add(own.Where(id => !hasModel || !Foreign(id, model.Type, model.Model)), "what's known about it");
-            if (npc && list.Count < 3 && looks.TryGetValue(lookId, out var same)) Add(same.Where(id => element == 0 || Fits(id, element)), "others that look like it");
-            if (list.Count < 3)
+            // exactly what this one does in the game, if that's written down: nothing's added to it that it doesn't
+            if (npc)
+            {
+                if (name != 0 && named.TryGetValue(name, out var its)) Own(its, "its own attacks");
+                if (list.Count == 1 && creatures.TryGetValue(kindId, out its)) Own(its, "its own creature's attacks");
+            }
+            var whole = list.Count > 1;
+            if (name != 0 && seen.TryGetValue(name, out var had)) Add(had.Keys, "what it's been seen doing");
+            if (npc && !whole && known.TryGetValue(kindId, out var own)) Add(own.Where(id => !hasModel || !Foreign(id, model.Type, model.Model)), "what's known about it");
+            if (npc && !whole && list.Count < 3 && looks.TryGetValue(lookId, out var same)) Add(same.Where(id => element == 0 || Fits(id, element)), "others that look like it");
+            if (!whole && list.Count < 3)
             {
                 if (hasModel && kin.TryGetValue((model.Type, model.Model), out var like)) 
                 {
@@ -107,6 +119,7 @@ public static unsafe class FoeMoves
         return list;
     }
 
+    private static readonly Dictionary<uint, (uint Id, string Did)[]> named = [], creatures = [];
     private static readonly Dictionary<(string, int, uint), bool> cans = [];
     private static readonly string[] Holds = ["bt_common", "bt_swd_sld", "bt_emp_emp", "bt_2sp_emp", "bt_2ax_emp", "bt_2st_emp", "bt_swd_emp", "bt_clw_clw", "bt_2bw_emp", "bt_2gn_emp", "bt_stf_sld", "bt_stf_emp", "bt_2sw_emp", "bt_bld_bld", "bt_2kt_emp", "bt_2bk_emp"];
 
@@ -114,18 +127,19 @@ public static unsafe class FoeMoves
     /// Their kind of body has a movement for it, with what they're holding. Without one there's only a number: they'd stand there while it lands. Spells
     /// are let through, since those have the casting to show.
     /// </summary>
-    private static bool Can(Character* who, uint id)
+    private static bool Can(Character* who, uint id, bool anyhow = false)
     {
         if (!Plugin.Dm.GetExcelSheet<Lumina.Excel.Sheets.ModelChara>().TryGetRow((uint)Math.Max(0, who->ModelContainer.ModelCharaId), out var m) || m.Type is not (2 or 3)) return true;
         if (!Plugin.Dm.GetExcelSheet<ActionRow>().TryGetRow(id, out var a) || a.AnimationEnd.RowId is 0 or > 60000) return false;
         if (a.ActionCategory.RowId == 2 || a.AnimationEnd.ValueNullable is not { } line || line.LoadType == 0) return true;
         var beast = $"{(m.Type == 3 ? 'm' : 'd')}{m.Model:0000}";
-        var hand = m.Type == 3 ? 0 : who->DrawData.Weapon(DrawDataContainer.WeaponSlot.MainHand).ModelId.Id / 100;
+        int hand = m.Type == 3 ? 0 : who->DrawData.Weapon(DrawDataContainer.WeaponSlot.MainHand).ModelId.Id / 100;
+        if (anyhow) hand = 0;          // it's known to do it, so whatever it's holding is right
         if (cans.TryGetValue((beast, hand, id), out var had)) return had;
         var key = line.Key.ExtractText().Replace("[SKL_ID]", beast);
         var held = hand switch { 2 => "bt_swd_sld", 3 => "bt_clw_clw", 4 => "bt_2ax_emp", 5 => "bt_2sp_emp", 6 => "bt_2bw_emp", _ => "" };
         var root = $"chara/{(m.Type == 3 ? "monster" : "demihuman")}/{beast}/animation/a";
-        var in_ = m.Type == 3 ? Holds[..1] : held != "" ? ["bt_common", held] : Holds;
+        var in_ = m.Type == 3 ? Holds[..1] : held != "" && !anyhow ? ["bt_common", held] : Holds;
         return cans[(beast, hand, id)] = in_.Any(b => Plugin.Dm.FileExists($"{root}0001/{b}/{key}.pap") || m.Base > 1 && Plugin.Dm.FileExists($"{root}{m.Base:0000}/{b}/{key}.pap"));
     }
 
@@ -178,17 +192,46 @@ public static unsafe class FoeMoves
     {
         if (loaded) return;
         loaded = true;
-        foreach (var line in File.ReadLines(Path.Combine(Plugin.Pi.AssemblyLocation.DirectoryName ?? "", "Data", "foes.txt")))
+        var bad = Learn(File.ReadLines(Path.Combine(Plugin.Pi.AssemblyLocation.DirectoryName ?? "", "Data", "foes.txt")));
+        Plugin.Log.Information($"Commsphere battle: attacks for {named.Count} enemies by name, {creatures.Count + known.Count} creatures and {kin.Count} kinds{(bad > 0 ? $". {bad} lines couldn't be read" : "")}");
+    }
+
+    /// <summary>One line that's wrong is only that line's loss. How many were.</summary>
+    public static int Learn(IEnumerable<string> lines)
+    {
+        var bad = 0;
+        foreach (var line in lines)
         {
-            // 4813:1,2,3 is a creature, m25:1,2,3 all of a kind and d1015:1,2,3 the same for the ones that wear things
-            if (line.StartsWith("fly:")) { foreach (var x in line[4..].Split(',')) flies.Add((x[0] == 'm' ? 3 : 2, int.Parse(x[1..]))); continue; }
-            if (line.StartsWith("el:")) { foreach (var x in line[3..].Split(',')) if (x.IndexOf('=') is > 0 and var eq) elements[int.Parse(x[..eq])] = byte.Parse(x[(eq + 1)..]); continue; }
             if (line.Length == 0 || line[0] == '#' || line.IndexOf(':') is not (> 0 and var at)) continue;
-            var ids = line[(at + 1)..].Split(',').Select(uint.Parse).ToArray();
-            if (char.IsDigit(line[0])) known[uint.Parse(line[..at])] = ids;
-            else if (line[0] == 'v') looks[int.Parse(line[1..at])] = ids;
-            else kin[(line[0] == 'm' ? 3 : 2, int.Parse(line[1..at]))] = ids;
+            try
+            {
+                var (head, l) = (line[..at], line[(at + 1)..].Trim().Split(','));
+                // which are for itself, and which a cure
+                (uint, string) One(string x) => (uint.Parse(x.TrimEnd('b', 'h')), x[^1] is 'b' or 'h' ? x[^1..] : "");
+                uint[] Ids() => l.Select(x => One(x).Item1).ToArray();
+                // 4813:1,2,3 is a creature, m25:1,2,3 all of a kind and d1015:1,2,3 the same for the ones that wear things
+                if (head == "fly") foreach (var x in l) flies.Add((x[0] == 'm' ? 3 : 2, int.Parse(x[1..])));
+                else if (head == "still") foreach (var x in l) { if (x[0] == 'n') rootedNames.Add(uint.Parse(x[1..])); else rooted.Add((x[0] == 'm' ? 3 : 2, int.Parse(x[1..]))); }
+                else if (head == "el") foreach (var x in l) { var eq = x.IndexOf('='); elements[int.Parse(x[..eq])] = byte.Parse(x[(eq + 1)..]); }
+                else if (char.IsDigit(head[0])) known[uint.Parse(head)] = Ids();
+                else if (head[0] == 'n') named[uint.Parse(head[1..])] = l.Select(One).ToArray();
+                else if (head[0] == 'b') creatures[uint.Parse(head[1..])] = l.Select(One).ToArray();
+                else if (head[0] == 'v') looks[int.Parse(head[1..])] = Ids();
+                else kin[(head[0] == 'm' ? 3 : 2, int.Parse(head[1..]))] = Ids();
+            }
+            catch (FormatException) { bad++; }
+            catch (OverflowException) { bad++; }
         }
+        return bad;
+    }
+
+    private static readonly HashSet<(int, int)> rooted = [];
+    private static readonly HashSet<uint> rootedNames = [];
+    /// <summary>It's built or grown where it stands: beacons, turrets, crystals and the like. Those never go anywhere.</summary>
+    public static bool Rooted(int model, uint name)
+    {
+        Load();
+        return rootedNames.Contains(name) || Plugin.Dm.GetExcelSheet<Lumina.Excel.Sheets.ModelChara>().TryGetRow((uint)Math.Max(0, model), out var m) && rooted.Contains((m.Type, m.Model));
     }
 
     // ---------- watching ----------

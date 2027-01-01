@@ -127,13 +127,84 @@ public sealed partial class MainWindow
 
     // ---------- things to look at ----------
 
-    private float Objects(QuestStep s, float x, float y, float r)
+    /// <summary>Where players get their HP and MP back and can save. Its own page, so nobody has to wonder where they are.</summary>
+    private float SavePoints(QuestStep s, float x, float y, float r)
     {
-        var search = s.Goal?.Kind == "search";
-        if (s.Things.Count == 0) using (Use(Small)) { TextWrapped(new Vector2(x, y), search ? "What they're looking for. With nothing here, there's a glint where you put the place." : "Things to click on and look at during this step.", Soft, r); y += 46 * S; }
+        using (Use(Small))
+        {
+            Text(new Vector2(x, y), "Touching one:", LightAqua); y += 20 * S;
+            foreach (var line in new[] { "Gives back all of their HP and MP", "Lets them save, so they can come back to this moment from their Journal" })
+            {
+                Marks.Draw(Marks.Mark.SphereAqua, new Vector2(x + 9 * S, y + 8 * S), 7 * S, corner: false);
+                TextWrapped(new Vector2(x + 24 * S, y), line, White, r); y += (Measure(line).X > r - x - 24 * S ? 38 : 21) * S;
+            }
+            TextWrapped(new Vector2(x, y + 4 * S), "They're there for the whole quest, whichever step you put them on.", Soft, r); y += (Measure("They're there for the whole quest, whichever step you put them on.").X > r - x ? 48 : 32) * S;
+        }
+        var all = quest?.Item.Data.Steps.SelectMany((q, i) => q.Things.Where(Saves.Is).Select(t => (t, i))).ToList() ?? [];
         for (var i = 0; i < s.Things.Count; i++)
         {
             var t = s.Things[i];
+            if (!Saves.Is(t)) continue;
+            var (a, b) = (new Vector2(x, y), new Vector2(r, y + 32 * S));
+            var (clicked, hov) = Hit($"##svg{i}", a, new Vector2(b.X - a.X - 34 * S, 32 * S));
+            if (thingSel == i) PickedRow(a, b); else if (hov) GlowBar(a, b); else RowLine(a.X, b.X, b.Y);
+            Marks.Draw(Marks.Mark.SphereAqua, new Vector2(x + 16 * S, y + 16 * S), 10 * S, corner: false);
+            using (Use(Small)) { Text(new Vector2(x + 36 * S, y + 8 * S), Fit(t.Name.Trim() != "" ? t.Name : "Save point", r - x - 190 * S), White); if (t.T == 0) TextRight(new Vector2(r - 40 * S, y + 8 * S), "Not on the map", Orange); }
+            if (Pill($"svx{i}", "x", new Vector2(r - 28 * S, y + 2 * S), out _, h: 26 * S)) { if (view.Hand == t) view.Hold(null); s.Things.RemoveAt(i); thingSel = -1; break; }
+            if (clicked) thingSel = thingSel == i ? -1 : i;
+            y += 36 * S;
+            if (thingSel != i) continue;
+            y += 4 * S;
+            var l = x + 16 * S;
+            Label(new Vector2(l, y), "What it looks like"); y += 20 * S;
+            var shard = t.Look.StartsWith("p:");
+            var kind = Seg($"svl{i}", ["Save sphere", "Aethernet shard", "Mini aetheryte"], t.Look == Saves.Mini ? 2 : shard ? 1 : 0, new Vector2(l, y), r - l); y += 38 * S;
+            if (kind == 0) t.Look = "orb"; else if (kind == 2) t.Look = Saves.Mini;
+            else
+            {
+                var list = Saves.Shards();
+                if (!shard) t.Look = list?.FirstOrDefault().Look ?? "p:";
+                else if (t.Look == "p:" && list?.Count > 0) t.Look = list[0].Look;
+                if (Pill($"svo{i}", list?.FirstOrDefault(e => e.Look == t.Look).Name ?? (list == null ? "Reading the towns" : "Pick one"), new Vector2(l, y), out _)) ImGui.OpenPopup($"svpick{i}");
+                if (ImGui.BeginPopup($"svpick{i}"))
+                {
+                    if (list == null) ImGui.TextUnformatted("Reading the towns");
+                    else if (list.Count == 0) ImGui.TextUnformatted("None could be read");
+                    else foreach (var (name, look) in list) if (ImGui.Selectable($"{name}##{look}", look == t.Look)) t.Look = look;
+                    ImGui.EndPopup();
+                }
+                y += 40 * S;
+            }
+            if (kind == 0)
+            {
+                var mine = Saves.Mine != "";
+                var says = mine ? "Using your own model. People without one see Commsphere's." : Saves.Waiting ? "Your model needs Penumbra to be running." : "To use a save sphere model of your own, put its .pmp in the folder. Nothing in the game is swapped for it.";
+                using (Use(Small)) { TextWrapped(new Vector2(l, y), says, Soft, r); y += (Measure(says).X > r - l ? 46 : 26) * S; }
+                if (Pill($"svf{i}", "Open folder", new Vector2(l, y), out _)) try { Directory.CreateDirectory(Saves.Folder); Dalamud.Utility.Util.OpenLink(Saves.Folder); } catch { /* no explorer */ }
+                y += 44 * S;
+            }
+            Label(new Vector2(l, y), "Size"); y += 20 * S;
+            ImGui.SetCursorScreenPos(new Vector2(l, y)); ImGui.SetNextItemWidth(r - l);
+            var z = t.Size; if (ImGui.SliderFloat($"##svs{i}", ref z, 0.1f, 6f, "%.2fx", ImGuiSliderFlags.Logarithmic)) t.Size = MathF.Round(z, 2); y += 40 * S;
+            y = Whereabouts($"svw{i}", t, l, y, r);
+            Label(new Vector2(l, y), "Name over it"); y += 20 * S;
+            t.Name = Field($"svn{i}", t.Name, 60, new Vector2(l, y), r - l, "Save point"); y += 44 * S;
+        }
+        if (s.Things.Count < 12 && Pill("svadd", "+ Save point", new Vector2(x, y), out _)) { var t = new QuestThing { Act = "save", Look = "orb", Extra = true, Seconds = 0 }; s.Things.Add(t); thingSel = s.Things.Count - 1; view.Hold(t); }
+        y += 44 * S;
+        foreach (var (t, i) in all.Where(o => o.i != questStep))
+            using (Use(Small)) { Text(new Vector2(x, y), Fit($"{(t.Name.Trim() != "" ? t.Name : "Save point")}, put on step {i + 1}{(t.T > 0 ? ", " + RpMap.ZoneName(t.T) : "")}", r - x), Soft); y += 22 * S; }
+        return y;
+    }
+
+    private float Objects(QuestStep s, float x, float y, float r)
+    {
+        var search = s.Goal?.Kind == "search";
+        if (s.Things.All(Saves.Is)) using (Use(Small)) { TextWrapped(new Vector2(x, y), search ? "What they're looking for. With nothing here, there's a glint where you put the place." : "Things to click on and look at during this step.", Soft, r); y += 46 * S; }
+        for (var i = 0; i < s.Things.Count; i++)
+        {
+            var t = s.Things[i];
+            if (Saves.Is(t)) continue;
             var (a, b) = (new Vector2(x, y), new Vector2(r, y + 32 * S));
             var (clicked, hov) = Hit($"##thg{i}", a, new Vector2(b.X - a.X - 34 * S, 32 * S));
             if (thingSel == i) PickedRow(a, b); else if (hov) GlowBar(a, b); else RowLine(a.X, b.X, b.Y);
@@ -180,7 +251,7 @@ public sealed partial class MainWindow
         }
         if (s.Things.Count < 12 && Pill("thadd", "+ Object", new Vector2(x, y), out _)) { var t = new QuestThing(); s.Things.Add(t); thingSel = s.Things.Count - 1; view.Hold(t); }
         y += 42 * S;
-        var counts = s.Things.Count(t => !t.Extra);
+        var counts = s.Things.Count(t => !t.Extra && !Saves.Is(t));
         if (search && counts > 1)
         {
             using (Use(Small)) Text(new Vector2(x, y + 6 * S), "They need to find", Soft);

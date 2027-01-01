@@ -126,14 +126,14 @@ public sealed class QuestMap
             DL.AddTriangleFilled(c + new Vector2(MathF.Sin(f.Yaw), MathF.Cos(f.Yaw)) * 22 * S, c + new Vector2(MathF.Sin(f.Yaw + 0.6f), MathF.Cos(f.Yaw + 0.6f)) * 13 * S, c + new Vector2(MathF.Sin(f.Yaw - 0.6f), MathF.Cos(f.Yaw - 0.6f)) * 13 * S, U(col));
             DL.AddCircleFilled(c, 14 * S, U(0.02f, 0.12f, 0.31f, 1), 24);
             DL.AddCircle(c, 14 * S, U(col), 24, 2.2f * S);
-            Marks.Draw(f is QuestThing ? Marks.Mark.Key : f.Person ? Marks.Mark.Mask : Marks.Mark.Claw, c, 9 * S, corner: false);
+            Marks.Draw(f is QuestThing sv ? Saves.Is(sv) ? Marks.Mark.SphereAqua : Marks.Mark.Key : f.Person ? Marks.Mark.Mask : Marks.Mark.Claw, c, 9 * S, corner: false);
             using (Use(Small)) TextCentered(c + new Vector2(0, 17 * S), f.Name, White);
         }
         if (Hand is { } held && !(ImGui.GetMousePos() is var mp && (mp.X < a.X || mp.Y < a.Y || mp.X > b.X || mp.Y > b.Y)))
         {
             var c = ImGui.GetMousePos();
             DL.AddCircle(c, 14 * S, U(Gold with { W = Pulse }), 24, 2.2f * S);
-            Marks.Draw(held is QuestThing ? Marks.Mark.Key : held.Person ? Marks.Mark.Mask : Marks.Mark.Claw, c, 9 * S, corner: false);
+            Marks.Draw(held is QuestThing sh_ ? Saves.Is(sh_) ? Marks.Mark.SphereAqua : Marks.Mark.Key : held.Person ? Marks.Mark.Mask : Marks.Mark.Claw, c, 9 * S, corner: false);
             using (Use(Small)) TextCentered(c + new Vector2(0, 17 * S), held.Name, Gold);
         }
         if (RpMap.Where() is { } me && me.Territory == zone)
@@ -286,7 +286,7 @@ public sealed class QuestMap
             if (Pill("qundo", "Undo", new Vector2(x, y), out var e2)) TakeOut(s.Trail, s.Trail.Count - 1);
             if (Pill("qclear", "Clear trail", new Vector2(e2 + 8 * S, y), out _)) Confirm.Ask("Clear the trail?", "Spots and the place stay.", "Clear", () => s.Trail.Clear());
         }
-        var says = Circle != null ? "Click the middle of the circle. Right-click to leave it." : Hand is QuestThing ? "Click where it goes. Right-click to leave it." : Hand is { } hd ? $"Click where {hd.Name} stands. Right-click to leave it." : tool switch { Tool.Point => "Click along the way. Drag a point to move it, right-click to take it out.", Tool.Place => "Click where it is.", Tool.Ambush => "Click where they jump out.", Tool.Message => "Click where they see it.", _ => rec ? "Walk the way you want them to go." : "" };
+        var says = Circle != null ? "Click the middle of the circle. Right-click to leave it." : Hand is QuestThing th ? (Saves.Is(th) ? "Click where the save point goes." : "Click where it goes.") + " Right-click to leave it." : Hand is { } hd ? $"Click where {hd.Name} stands. Right-click to leave it." : tool switch { Tool.Point => "Click along the way. Drag a point to move it, right-click to take it out.", Tool.Place => "Click where it is.", Tool.Ambush => "Click where they jump out.", Tool.Message => "Click where they see it.", _ => rec ? "Walk the way you want them to go." : "" };
         if (says != "") using (Use(Small)) { var sz = Measure(says); var p = new Vector2(a.X + 12 * S, y - 28 * S); DL.AddRectFilled(p - new Vector2(6, 3) * S, p + sz + new Vector2(6, 4) * S, U(0.01f, 0.05f, 0.16f, 0.85f)); Text(p, says, White); }
     }
 

@@ -86,7 +86,7 @@ const groupOf = (v: unknown) => {
 const thingOf = (v: unknown) => {
   const o = obj(v), size = Number(o.size);
   return {
-    name: txt(o.name, 60), look: /^(glint|none|[fye]\d{1,8})$/.test(String(o.look)) ? String(o.look) : "glint", verb: txt(o.verb, 24), act: ["search", "touch", "look", "open", "pick", "none"].includes(String(o.act)) ? String(o.act) : "search",
+    name: txt(o.name, 60), look: /^(glint|none|orb|[fye]\d{1,8}|p:bg(common)?\/[a-z0-9_\/]{1,120}\.sgb)$/.test(String(o.look)) ? String(o.look) : "glint", verb: txt(o.verb, 24), act: ["search", "touch", "look", "open", "pick", "none", "save"].includes(String(o.act)) ? String(o.act) : "search",
     seconds: int(o.seconds, 0, 60, 3), text: txt(o.text, 600), extra: flag(o.extra), size: Number.isFinite(size) && size > 0 ? Math.round(Math.max(0.1, Math.min(10, size)) * 100) / 100 : 1,
     t: int(o.t, 0, 100000), x: fine(o.x), y: fine(o.y), z: fine(o.z), yaw: fine(o.yaw), lift: Math.max(-10, Math.min(50, fine(o.lift))),
   };
