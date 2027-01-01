@@ -132,6 +132,35 @@ public static class Saves
         Sfx.PlayBuiltIn("save");
     }
 
+    // what connecting to an aetheryte sounds like. It isn't part of the movement: the game starts it along with the attuning bar
+    private const string Connects = "sound/vfx/etc/se_vfx_etc_etelight_start.scd";
+    private static unsafe FFXIVClientStructs.FFXIV.Client.Sound.SoundData* hum;
+    private static Vector3 humAt;
+    /// <summary>Your hand's gone up to it.</summary>
+    internal static unsafe void Connect(Vector3 from)
+    {
+        Disconnect();
+        if (!Plugin.Config.Sounds || Plugin.Config.SoundVolume <= 0) return;
+        try
+        {
+            var all = FFXIVClientStructs.FFXIV.Client.Sound.SoundManager.Instance();
+            if (all == null || !Plugin.Dm.FileExists(Connects)) { Plugin.Log.Information("Commsphere save point: the connecting sound isn't there"); return; }
+            hum = all->PlaySound(Connects, 1, 0, from.X, from.Y, from.Z, 1, 0, 0, true, FFXIVClientStructs.FFXIV.Client.Sound.SoundVolumeCategory.BypassVolumeRules, false, -1, false, false, true, false);
+            humAt = from;
+            Plugin.Log.Information($"Commsphere save point: connecting, {(hum == null ? "but the game didn't play it" : "with its sound")}");
+        }
+        catch (Exception e) { hum = null; Plugin.Log.Warning(e, "Commsphere save point: the connecting sound"); }
+    }
+    /// <summary>And it's come away again. The game keeps these to use over, so it's only stopped if it's still the same one.</summary>
+    internal static unsafe void Disconnect()
+    {
+        var s = hum;
+        hum = null;
+        if (s == null) return;
+        try { if (s->IsActive && s->PosX == humAt.X && s->PosY == humAt.Y && s->PosZ == humAt.Z && s->SoundNumber == 0) s->Stop(300); }
+        catch (Exception e) { Plugin.Log.Debug("Commsphere save point: " + e.Message); }
+    }
+
     private static (string Path, int Number)? Seek()
     {
         var found = new List<(string Path, int Number, string Of)>();
@@ -291,7 +320,7 @@ public static class Saves
         }
     }
 
-    internal static void Dispose() { Clear(); sphere.Off(); ours.Off(); }
+    internal static void Dispose() { Clear(); Disconnect(); sphere.Off(); ours.Off(); }
 
     /// <summary>The aethernet shards there are in the game, by where they stand. Every city not named here has the first.</summary>
     public static readonly (string Name, string Look)[] Shards = [("Eorzean", Shard("001_04a")), ("Kugane", Shard("005_01g")), ("Crystarium", Shard("007_02a")), ("Tuliyollal", Shard("014_02a")), ("Solution Nine", Shard("013_02a"))];

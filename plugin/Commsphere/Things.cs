@@ -434,6 +434,7 @@ public static unsafe class Things
     {
         if (doing == null) return;
         doing = null;
+        Saves.Disconnect();
         if (Plugin.Ot.LocalPlayer is { Address: not 0 } me)
         {
             var c = (Character*)me.Address;
@@ -475,6 +476,7 @@ public static unsafe class Things
                 c->ModeParam = 0;
             }
             s->PlayTimeline(act.Start);
+            if (doing is { } on && Saves.Is(on)) Saves.Connect(Spot(on, me.Position.Y) + new Vector3(0, 1, 0));
             return;
         }
         if (act.Loop == 0 || !held || c->Timeline.BaseOverride == act.Loop) return;
