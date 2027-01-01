@@ -174,7 +174,8 @@ public class QuestProgress
     public int MetAt { get; set; } = -1;                // which step these two are about
     public List<int> Met { get; set; } = new();         // the groups on the way that've been beaten
     public List<int> Found { get; set; } = new();       // and what's been looked at
-    public QuestSave? Saved { get; set; }               // where they last saved, to go back to
+    public List<QuestSave> Saves { get; set; } = new();  // where they've saved, to go back to
+    public double Played { get; set; }                  // seconds spent on it
     public long Arrived { get; set; }                  // when this step began, for the ones with a time limit
     public bool Test { get; set; }   // being tried out from the Quest Maker
     public WsItem? Quest { get; set; }   // the quest as it was when last seen, so it still reads if the scroll leaves your bag

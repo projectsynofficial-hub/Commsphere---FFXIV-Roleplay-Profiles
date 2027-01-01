@@ -126,46 +126,4 @@ public static class SaveSphere
         var (h, f) = (Col(0.74f, 0.90f, 1f, ah), Col(0.80f, 0.95f, 1f, af));
         dl.AddRectFilledMultiColor(new Vector2(x - w / 2, head.Y), new Vector2(x + w / 2, foot.Y), h, h, f, f);
     }
-
-    // ---------- what it asks ----------
-
-    private static int pick;
-    public static void Ask()
-    {
-        if (!Saves.Asking || Following.Now is not { Quest: { } q } p) { pick = 0; return; }
-        S = Dalamud.Interface.Utility.ImGuiHelpers.GlobalScale * Plugin.Config.UiScale;
-        var vp = ImGui.GetMainViewport();
-        var size = new Vector2(330, 178) * S;
-        var pos = vp.Pos + new Vector2(vp.Size.X / 2 - size.X / 2, vp.Size.Y * 0.56f);
-        ImGui.SetNextWindowPos(pos);
-        ImGui.SetNextWindowSize(size);
-        ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, Vector2.Zero);
-        if (ImGui.Begin("##savepoint", ImGuiWindowFlags.NoDecoration | ImGuiWindowFlags.NoBackground | ImGuiWindowFlags.NoSavedSettings | ImGuiWindowFlags.NoMove | ImGuiWindowFlags.NoNav | ImGuiWindowFlags.NoFocusOnAppearing)) Box(ImGui.GetWindowDrawList(), pos, size, p, q);
-        ImGui.End();
-        ImGui.PopStyleVar();
-    }
-
-    public static void Box(ImDrawListPtr dl, Vector2 pos, Vector2 size, QuestProgress p, WsItem q)
-    {
-        Panel(pos, pos + size);
-        var x = pos.X + 22 * S;
-        using (Use(Menu)) Text(new Vector2(x, pos.Y + 14 * S), "Save point", Gold);
-        using (Use(Small))
-        {
-            Text(new Vector2(x, pos.Y + 42 * S), Fit($"{Workshop.Fill(q.Name)}, stage {p.Step + 1} of {q.Data.Steps.Count}", size.X - 44 * S), White);
-            Text(new Vector2(x, pos.Y + 62 * S), p.Saved is { } was ? $"Your last save was at stage {was.Step + 1}." : "You haven't saved in this quest yet.", Soft);
-        }
-        string[] says = ["Save", "Cancel"];
-        for (var i = 0; i < 2; i++)
-        {
-            var (a, b) = (new Vector2(x, pos.Y + (90 + i * 36) * S), new Vector2(pos.X + size.X - 22 * S, pos.Y + (122 + i * 36) * S));
-            ImGui.SetCursorScreenPos(a);
-            var hit = ImGui.InvisibleButton($"##save{i}", b - a);
-            if (ImGui.IsItemHovered() && pick != i) { pick = i; Sfx.Request(Sfx.Kind.Move); }
-            if (pick == i) PickedRow(a, b); else RowLine(a.X, b.X, b.Y);
-            using (Use(Menu)) Text(new Vector2(a.X + 14 * S, a.Y + 5 * S), says[i], pick == i ? White : LightAqua);
-            if (!hit) continue;
-            if (i == 0) Saves.Save(); else { Sfx.Request(Sfx.Kind.Back); Saves.Close(); }
-        }
-    }
 }

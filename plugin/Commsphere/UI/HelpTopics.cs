@@ -52,7 +52,7 @@ public static class HelpTopics
         new("new", "Start", "What's new", "",
         [
             Of("1.18",
-                R("Save points", "Quests can have them. Touch one for all your HP and MP, and save there to come back to that moment later. Load it from the quest in your Journal."),
+                R("Save points", "Quests can have them. Touch one for all your HP and MP, and save there as many times as you like. Load any of them from the quest in your Journal."),
                 R("Your breath back", "HP and MP come back slowly between battles.")),
             Of("1.17",
                 R("Groups on the way", "Put enemies in groups. Each is met before the step can end, or inside a circle on the map, or keeps turning up. Riders are stopped for them."),

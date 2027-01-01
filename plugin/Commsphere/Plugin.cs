@@ -107,6 +107,7 @@ public sealed class Plugin : IDalamudPlugin
         Pi.UiBuilder.Draw += UI.SphereOverlay.Draw;
         Pi.UiBuilder.Draw += UI.NativeMenuIcon.Draw;
         Pi.UiBuilder.Draw += UI.QuestOverlay.Draw;
+        Pi.UiBuilder.Draw += UI.SaveMenu.Draw;
         Pi.UiBuilder.Draw += UI.BattleHud.Draw;
         Pi.UiBuilder.Draw += UI.GameCursor.Apply;
         Pi.UiBuilder.OpenMainUi += OpenMain;
@@ -444,6 +445,7 @@ public sealed class Plugin : IDalamudPlugin
         QuestLink.Dispose();
         Typing.Dispose();
         Pi.UiBuilder.Draw -= UI.QuestOverlay.Draw;
+        Pi.UiBuilder.Draw -= UI.SaveMenu.Draw;
         Pi.UiBuilder.Draw -= UI.BattleHud.Draw;
         Framework.Update -= Main.TakeKeys;
         Framework.Update -= Doc.TakeKeys;

@@ -157,38 +157,20 @@ public sealed partial class MainWindow
             y += 4 * S;
             var l = x + 16 * S;
             Label(new Vector2(l, y), "What it looks like"); y += 20 * S;
-            var shard = t.Look.StartsWith("p:");
-            var kind = Seg($"svl{i}", ["Save sphere", "Aethernet shard", "Mini aetheryte"], t.Look == Saves.Mini ? 2 : shard ? 1 : 0, new Vector2(l, y), r - l); y += 38 * S;
-            if (kind == 0) t.Look = "orb"; else if (kind == 2) t.Look = Saves.Mini;
+            var shard = t.Look != Saves.Ours && t.Look.StartsWith("p:");
+            var kind = Seg($"svl{i}", ["Save sphere", "Commsphere", "Aethernet shard", "Mini aetheryte"], t.Look == Saves.Mini ? 3 : shard ? 2 : t.Look == Saves.Ours ? 1 : 0, new Vector2(l, y), r - l); y += 42 * S;
+            if (kind == 0) t.Look = "orb"; else if (kind == 1) t.Look = Saves.Ours; else if (kind == 3) t.Look = Saves.Mini;
             else
             {
-                var list = Saves.Shards();
-                if (!shard) t.Look = list?.FirstOrDefault().Look ?? "p:";
-                else if (t.Look == "p:" && list?.Count > 0) t.Look = list[0].Look;
-                if (Pill($"svo{i}", Fit(list?.FirstOrDefault(e => e.Look == t.Look).Name ?? (list == null ? "Reading the towns" : "Pick one"), r - l - 24 * S), new Vector2(l, y), out _)) ImGui.OpenPopup($"svpick{i}");
-                if (ImGui.BeginPopup($"svpick{i}"))
-                {
-                    if (list == null) ImGui.TextUnformatted("Reading the towns");
-                    else if (list.Count == 0) ImGui.TextUnformatted("None could be read");
-                    else foreach (var (name, look) in list) if (ImGui.Selectable($"{name}##{look}", look == t.Look)) t.Look = look;
-                    ImGui.EndPopup();
-                }
-                y += 40 * S;
-            }
-            if (kind == 0)
-            {
-                var mine = Saves.Mine != "";
-                var says = mine ? "Using your own model. People without one see Commsphere's." : Saves.Waiting ? "Your model needs Penumbra to be running." : "To use a save sphere model of your own, put its .pmp in the folder. Nothing in the game is swapped for it.";
-                using (Use(Small)) { TextWrapped(new Vector2(l, y), says, Soft, r); y += (Measure(says).X > r - l ? 46 : 26) * S; }
-                if (Pill($"svf{i}", "Open folder", new Vector2(l, y), out _)) try { Directory.CreateDirectory(Saves.Folder); Dalamud.Utility.Util.OpenLink(Saves.Folder); } catch { /* no explorer */ }
-                y += 44 * S;
+                var which = Seg($"svc{i}", [.. Saves.Shards.Select(x => x.Name)], Math.Max(0, Array.FindIndex(Saves.Shards, x => x.Look == t.Look)), new Vector2(l, y), r - l); y += 42 * S;
+                t.Look = Saves.Shards[which].Look;
             }
             Label(new Vector2(l, y), "Size"); y += 20 * S;
             ImGui.SetCursorScreenPos(new Vector2(l, y)); ImGui.SetNextItemWidth(r - l);
             var z = t.Size; if (ImGui.SliderFloat($"##svs{i}", ref z, 0.1f, 6f, "%.2fx", ImGuiSliderFlags.Logarithmic)) t.Size = MathF.Round(z, 2); y += 40 * S;
             y = Whereabouts($"svw{i}", t, l, y, r);
             Label(new Vector2(l, y), "Name over it"); y += 20 * S;
-            t.Name = Field($"svn{i}", t.Name, 60, new Vector2(l, y), r - l, "Save point"); y += 44 * S;
+            t.Name = Field($"svn{i}", t.Name, 60, new Vector2(l, y), r - l, "Nothing"); y += 44 * S;
         }
         if (s.Things.Count < 12 && Pill("svadd", "+ Save point", new Vector2(x, y), out _)) { var t = new QuestThing { Act = "save", Look = "orb", Extra = true, Seconds = 0 }; s.Things.Add(t); thingSel = s.Things.Count - 1; view.Hold(t); }
         y += 44 * S;

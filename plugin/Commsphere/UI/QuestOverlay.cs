@@ -50,7 +50,6 @@ public static class QuestOverlay
         if (Following.Left is { } left)
             Words(dl, Blitz.Title, $"{(int)left}:{(int)(left * 60 % 60):00}", mid, top, left <= 1 ? Orange : White);
         Look();
-        SaveSphere.Ask();
         if (Things.Done > 0)
         {
             var (a, b) = (new Vector2(mid - 110 * S, vp.Pos.Y + vp.Size.Y * 0.70f), new Vector2(mid + 110 * S, vp.Pos.Y + vp.Size.Y * 0.70f + 10 * S));
@@ -111,9 +110,9 @@ public static class QuestOverlay
             var dl = ImGui.GetBackgroundDrawList();
             if (Things.Bare(t)) Glint(dl, p, r * 0.5f);
             if (far > 12 && !hov) continue;
-            var name = t.Name.Trim() != "" ? Workshop.Fill(t.Name) : t.Verb.Trim() != "" ? t.Verb : Saves.Is(t) ? "Save point" : "Examine";
-            Words(dl, Menu, name, p.X, p.Y - r - 24 * S, (hov ? Gold : LightAqua) with { W = Math.Clamp((13 - far) / 3, hov ? 1 : 0, 1) });
-            if (hov && t.Name.Trim() != "") Words(dl, Small, Saves.Is(t) ? "Touch" : t.Verb.Trim() != "" ? t.Verb : "Examine", p.X, p.Y + r * 0.7f, White);
+            var name = t.Name.Trim() != "" ? Workshop.Fill(t.Name) : Saves.Is(t) ? "" : t.Verb.Trim() != "" ? t.Verb : "Examine";
+            if (name != "") Words(dl, Menu, name, p.X, p.Y - r - 24 * S, (hov ? Gold : LightAqua) with { W = Math.Clamp((13 - far) / 3, hov ? 1 : 0, 1) });
+            if (hov && !Saves.Is(t) && t.Name.Trim() != "") Words(dl, Small, t.Verb.Trim() != "" ? t.Verb : "Examine", p.X, p.Y + r * 0.7f, White);
         }
     }
 

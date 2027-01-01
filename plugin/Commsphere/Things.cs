@@ -124,9 +124,9 @@ public static unsafe class Things
     }
 
     // a save sphere's the mod somebody has for one, if they have
-    private static string Shape(QuestThing t) => t.Look != "orb" ? t.Look : Saves.Mine is { Length: > 0 } own ? own : "orb";
+    private static string Shape(QuestThing t) => Saves.Shape(t.Look);
     /// <summary>There's no model for it on this PC, so it's drawn.</summary>
-    public static bool Drawn(QuestThing t) => t.Look == "orb" && Saves.Mine == "";
+    public static bool Drawn(QuestThing t) => Shape(t) == "orb";
 
     private static void Make(Placed v)
     {
@@ -174,7 +174,7 @@ public static unsafe class Things
         if (!v.Told && v.Ages > 30)
         {
             v.Told = true;
-            if (v.Mark.StartsWith("own") && v.Made.Any(m => !m.Glow && (((BgObject*)m.At)->ModelResourceHandle == null || !Ready((BgObject*)m.At)))) Saves.Broke();
+            if (Saves.Which(v.Mark) is { } model && v.Made.Any(m => !m.Glow && (((BgObject*)m.At)->ModelResourceHandle == null || !Ready((BgObject*)m.At)))) model.Broke();
             Plugin.Log.Information($"Commsphere quest: {t.Look} at {Spot(t, near):0.0}: {string.Join(", ", v.Made.Select(m => m.Glow ? $"effect {(((VfxObject*)m.At)->VfxResourceInstance != null ? "running" : "not running")}" : $"model {(((BgObject*)m.At)->ModelResourceHandle != null ? ((int)((BgObject*)m.At)->ModelResourceHandle->LoadState).ToString() : "missing")}"))}");
         }
     }
@@ -217,7 +217,7 @@ public static unsafe class Things
     {
         if (shapes.TryGetValue(look, out var had)) return had;
         if (look == "glint" && Glint == null) { Catalogue(); return null; }
-        if (look.StartsWith("own")) return shapes[look] = Own();
+        if (Saves.Which(look) is { } model) return shapes[look] = Own(model);
         var path = PathOf(look);
         var list = new List<Part>();
         try { if (path.EndsWith(".mdl")) list.Add(new(path, false, Matrix4x4.Identity)); else if (path != "") Read(path, Matrix4x4.Identity, list, 0); } catch (Exception e) { Plugin.Log.Information($"Commsphere quest: {look} ({path}): {e.Message}"); }
@@ -225,9 +225,9 @@ public static unsafe class Things
     }
 
     // the save sphere model goes together the way the game puts a miniature aetheryte together, with its ring going round the middle of the sphere
-    private static List<Part> Own()
+    private static List<Part> Own(Saves.Model model)
     {
-        var list = (Parts(Saves.Mini) ?? []).Select(p => Saves.Has(Saves.Swap(p.Path)) ? p with { Path = Saves.Swap(p.Path) } : p).ToList();
+        var list = (Parts(Saves.Mini) ?? []).Select(p => p with { Path = model.Of(p.Path) }).ToList();
         var (ball, ring) = (list.FindIndex(p => p.Path.EndsWith("m0022b.mdl")), list.FindIndex(p => p.Path.EndsWith("m0022c.mdl")));
         if (ring < 0) return list;
         var r = list[ring];
