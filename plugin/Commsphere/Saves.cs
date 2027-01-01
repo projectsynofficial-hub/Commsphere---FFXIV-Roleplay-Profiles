@@ -194,8 +194,8 @@ public static class Saves
     private static volatile List<(string Name, string Look)>? shards;
     private static bool reading;
     /// <summary>
-    /// Every aethernet shard the game has, read out of the towns they stand in. A town has one great aetheryte and several shards,
-    /// and that's how they're told apart. Null until it's done.
+    /// Every aethernet shard the game has. A town's map marks where each of them is and what it's made of. Ones that don't say what
+    /// they're made of are whatever stands at the most of that town's marks. Null until it's done.
     /// </summary>
     public static List<(string Name, string Look)>? Shards()
     {
@@ -203,33 +203,48 @@ public static class Saves
         reading = true;
         Task.Run(() =>
         {
-            var found = new List<(string Name, string Look)>();
+            var found = new Dictionary<(string Look, bool Great), List<string>>();
             try
             {
-                var towns = Plugin.Dm.GetExcelSheet<Aetheryte>().Where(a => a.AethernetName.RowId > 0 && a.Territory.RowId > 1).GroupBy(a => a.Territory.RowId);
-                foreach (var town in towns)
+                var sheet = Plugin.Dm.GetExcelSheet<Aetheryte>();
+                foreach (var town in sheet.Where(a => a.AethernetName.RowId > 0 && a.Territory.RowId > 1).GroupBy(a => a.Territory.RowId))
                 {
                     if (town.First().Territory.ValueNullable is not { } t || t.Bg.ExtractText() is not { Length: > 0 } bg || bg.LastIndexOf('/') is not (> 0 and var cut)) continue;
-                    var seen = new Dictionary<string, int>();
+                    var name = t.PlaceName.Value.Name.ExtractText().Split(" - ")[0];
+                    var things = new List<(uint Id, string Path, Vector3 At)>();
+                    var marks = new List<(bool Great, uint Of, Vector3 At)>();
                     foreach (var part in new[] { "bg", "planmap", "planevent", "planner", "planlive" })
                         try
                         {
                             if (Plugin.Dm.GetFile<LgbFile>($"bg/{bg[..cut]}/{part}.lgb") is not { } f) continue;
                             foreach (var l in f.Layers) foreach (var i in l.InstanceObjects)
-                                if (i.Object is LayerCommon.SharedGroupInstanceObject g && g.AssetPath is { Length: > 0 } p && p.Contains("aet", StringComparison.OrdinalIgnoreCase) && p.EndsWith(".sgb")) seen[p] = seen.GetValueOrDefault(p) + 1;
+                            {
+                                var at = new Vector3(i.Transform.Translation.X, i.Transform.Translation.Y, i.Transform.Translation.Z);
+                                if (i.Object is LayerCommon.AetheryteInstanceObject a) marks.Add((sheet.GetRowOrDefault(a.ParentData.BaseId)?.IsAetheryte == true, a.BoundInstanceID, at));
+                                else if ((i.Object is LayerCommon.SharedGroupInstanceObject g ? g.AssetPath : i.Object is LayerCommon.BGInstanceObject b ? b.AssetPath : null)?.ToLowerInvariant() is { Length: > 0 } path && Allowed("p:" + path)) things.Add((i.InstanceId, path, at));
+                            }
                         }
-                        catch (Exception e) { Plugin.Log.Debug($"Commsphere quest: {bg}/{part}: {e.Message}"); }
-                    foreach (var (p, n) in seen.OrderByDescending(x => x.Value))
-                        if (Allowed("p:" + p) && found.All(x => x.Look != "p:" + p)) found.Add(((n > 1 ? "Aethernet shard" : "Aetheryte") + ", " + t.PlaceName.Value.Name.ExtractText(), "p:" + p));
+                        catch (Exception e) { Plugin.Log.Information($"Commsphere quest: {bg}/{part}: {e.Message}"); }
+                    void Add(string path, bool great) { if (!found.TryGetValue(("p:" + path, great), out var l)) found[("p:" + path, great)] = l = []; if (!l.Contains(name)) l.Add(name); }
+                    foreach (var kind in marks.GroupBy(m => m.Great))
+                    {
+                        var bound = kind.Select(m => things.FirstOrDefault(x => x.Id == m.Of && m.Of != 0).Path).Where(x => x != null).Distinct().ToList();
+                        var near = kind.SelectMany(m => things.Where(x => Vector3.Distance(x.At, m.At) < 3).Select(x => x.Path).Distinct()).GroupBy(x => x).OrderByDescending(x => x.Count() + (x.Key.Contains("aet") ? 0.5 : 0)).Select(x => (Path: x.Key, N: x.Count())).ToList();
+                        if (bound.Count > 0) foreach (var x in bound) Add(x!, kind.Key);
+                        else if (near.Count > 0 && (near[0].N > 1 || near[0].Path.Contains("aet"))) Add(near[0].Path, kind.Key);
+                        Plugin.Log.Information($"Commsphere quest: {name}: {kind.Count()} {(kind.Key ? "aetheryte" : "shards")}, made of {string.Join(", ", bound)}; near them {string.Join(", ", near.Take(4).Select(x => $"{x.Path} x{x.N}"))}");
+                    }
+                    if (marks.Count == 0) Plugin.Log.Information($"Commsphere quest: {name}: no marks, {things.Count} things");
+                    foreach (var x in things.Where(x => x.Path.Contains("aet")).GroupBy(x => x.Path))
+                        if (found.Keys.All(k => k.Look != "p:" + x.Key)) Add(x.Key, x.Count() == 1);
                 }
-                Plugin.Log.Information($"Commsphere quest: {found.Count} aethernet shards and aetherytes: {string.Join(", ", found.Select(f => f.Look[2..]))}");
             }
             catch (Exception e) { Plugin.Log.Warning(e, "Commsphere quest: the list of aethernet shards"); }
-            shards = [.. found.OrderBy(f => f.Name.StartsWith("Aethernet") ? 0 : 1).ThenBy(f => f.Name)];
+            shards = [.. found.OrderBy(f => f.Key.Great).ThenBy(f => f.Value[0]).Select(f => ($"{(f.Key.Great ? "Aetheryte" : "Aethernet shard")}, {string.Join(", ", f.Value)}", f.Key.Look)).DistinctBy(f => f.Look)];
         });
         return null;
     }
 
     /// <summary>A piece of the game's scenery by its own name, which has to look like one.</summary>
-    public static bool Allowed(string look) => System.Text.RegularExpressions.Regex.IsMatch(look, @"^p:bg(common)?/[a-z0-9_/]{1,120}\.sgb$");
+    public static bool Allowed(string look) => System.Text.RegularExpressions.Regex.IsMatch(look, @"^p:bg(common)?/[a-z0-9_/]{1,120}\.(sgb|mdl)$");
 }

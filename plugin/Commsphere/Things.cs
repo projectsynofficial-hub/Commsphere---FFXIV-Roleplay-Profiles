@@ -220,7 +220,7 @@ public static unsafe class Things
         if (look.StartsWith("own")) return shapes[look] = Own();
         var path = PathOf(look);
         var list = new List<Part>();
-        try { if (path != "") Read(path, Matrix4x4.Identity, list, 0); } catch (Exception e) { Plugin.Log.Information($"Commsphere quest: {look} ({path}): {e.Message}"); }
+        try { if (path.EndsWith(".mdl")) list.Add(new(path, false, Matrix4x4.Identity)); else if (path != "") Read(path, Matrix4x4.Identity, list, 0); } catch (Exception e) { Plugin.Log.Information($"Commsphere quest: {look} ({path}): {e.Message}"); }
         return shapes[look] = list;
     }
 
@@ -282,27 +282,20 @@ public static unsafe class Things
     private static void Turning(byte[] d, string path, List<(uint Id, int From, int To, Matrix4x4 At)> ids, List<Part> list)
     {
         const int scene = 12;                                   // where the scene starts, after the file's own heading
-        if (d.Length < scene + 0x48 || BitConverter.ToInt32(d, scene + 40) is not (> 0 and var off) || scene + 8 + off is var a && a + 72 > d.Length) return;
-        var n = BitConverter.ToInt32(d, a + 64);
-        if (n is < 1 or > 16) return;
-        var said = false;
-        for (var (i, p) = (0, a + 72); i < n && p + 40 <= d.Length; i++, p += 40)
+        if (d.Length < scene + 0x48 || BitConverter.ToInt32(d, scene + 40) is not (> 0 and var off) || scene + 8 + off is var a && a + 104 > d.Length) return;
+        var said = new List<string>();
+        for (var p = a + 64; p + 24 <= d.Length; p += 40)
         {
-            var (axis, takes, far) = (BitConverter.ToInt32(d, p + 20), BitConverter.ToSingle(d, p + 24), BitConverter.ToSingle(d, p + 28));
-            if (BitConverter.ToInt32(d, p) != 2 || axis is < 0 or > 2 || !(takes is > 0.01f and < 100000) || !(MathF.Abs(far) is > 0.1f and < 100000))
-            {
-                Plugin.Log.Information($"Commsphere quest: {path} moves some other way ({n}): {Convert.ToHexString(d, a + 64, Math.Min(400, d.Length - a - 64))}; pieces {string.Join(", ", ids.Select(x => x.Id))}");
-                return;
-            }
+            var (id, axis, far, takes) = (d[p], BitConverter.ToInt32(d, p + 4), BitConverter.ToSingle(d, p + 8), BitConverter.ToSingle(d, p + 12));
+            if (axis is < 0 or > 2 || !(takes is > 0.01f and < 100000) || !(MathF.Abs(far) is > 0.1f and < 100000)) break;
             var by = far / takes * MathF.PI / 180;
             var turn = axis == 0 ? new Vector3(by, 0, 0) : axis == 1 ? new(0, by, 0) : new(0, 0, by);
-            foreach (var id in new[] { d[p + 16], d[p + 33] != 0 ? d[p + 32] : (byte)0, d[p + 39] != 0 ? d[p + 38] : (byte)0 }.Where(x => x != 0).Distinct())
-                foreach (var g in ids.Where(x => x.Id == id))
-                    for (var k = g.From; k < g.To; k++)
-                        if (list[k].Turn == default && Matrix4x4.Invert(g.At, out var back)) list[k] = list[k] with { Turn = turn, In = list[k].At * back, At = g.At };
-            if (!said) Plugin.Log.Information($"Commsphere quest: {path}: piece {d[p + 16]} turns {far:0.#} in {takes:0.##} round {"XYZ"[axis]}");
-            said = true;
+            foreach (var g in ids.Where(x => x.Id == id || d[p + 17] == 1 && x.Id == d[p + 16] || d[p + 23] == 1 && x.Id == d[p + 22]))
+                for (var k = g.From; k < g.To; k++)
+                    if (list[k].Turn == default && Matrix4x4.Invert(g.At, out var back)) list[k] = list[k] with { Turn = turn, In = list[k].At * back, At = g.At };
+            said.Add($"piece {id} {far:0.#} in {takes:0.##} round {"XYZ"[axis]}");
         }
+        if (said.Count > 0) Plugin.Log.Information($"Commsphere quest: {path} turns: {string.Join(", ", said)}");
     }
 
     /// <summary>The glint this game's own quests put on something to look at: it's whatever theirs use most that's nothing but light.</summary>

@@ -165,7 +165,7 @@ public sealed partial class MainWindow
                 var list = Saves.Shards();
                 if (!shard) t.Look = list?.FirstOrDefault().Look ?? "p:";
                 else if (t.Look == "p:" && list?.Count > 0) t.Look = list[0].Look;
-                if (Pill($"svo{i}", list?.FirstOrDefault(e => e.Look == t.Look).Name ?? (list == null ? "Reading the towns" : "Pick one"), new Vector2(l, y), out _)) ImGui.OpenPopup($"svpick{i}");
+                if (Pill($"svo{i}", Fit(list?.FirstOrDefault(e => e.Look == t.Look).Name ?? (list == null ? "Reading the towns" : "Pick one"), r - l - 24 * S), new Vector2(l, y), out _)) ImGui.OpenPopup($"svpick{i}");
                 if (ImGui.BeginPopup($"svpick{i}"))
                 {
                     if (list == null) ImGui.TextUnformatted("Reading the towns");
