@@ -334,7 +334,7 @@ public static class Following
     {
         StopTest();
         var q = quest.Clone();
-        if (q.Id == "") q.Id = "test";
+        if (q.Id == "") { q.Id = "test"; Cfg.QuestSaves.Remove(Workshop.QuestKey(Workshop.CharacterId, q.Id)); }
         Cues.Restart(q);
         Vitals.Rest();
         Test = new QuestProgress { CharacterId = Workshop.CharacterId, ItemId = q.Id, Quest = q, Step = Math.Clamp(from, 0, Math.Max(0, q.Data.Steps.Count - 1)), Test = true, Started = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() };

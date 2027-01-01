@@ -373,6 +373,37 @@ public static unsafe class Things
         if (Plugin.Ot.LocalPlayer is not { } me || Following.Now == null || UI.MainWindow.Editing != null && Following.Test == null || Stand.Hand != null || CombatStage.Busy || Cast.Engaged || Plugin.Talk.IsOpen) return [];
         return want.Where(t => t != doing && t != Saves.Lit).Select(t => (t, Spot(t, me.Position.Y))).Select(x => (x.t, x.Item2, Vector3.Distance(x.Item2, me.Position))).Where(x => x.Item3 < 22);
     }
+    private static readonly Dictionary<string, (Vector3 Low, Vector3 High)> sizes = [];
+    /// <summary>The whole of a save point, corner to corner, in the world.</summary>
+    public static Vector3[] Corners(QuestThing t, float near)
+    {
+        var shape = Shape(t);
+        if (!sizes.TryGetValue(shape, out var s))
+        {
+            s = (new(-0.47f, 0, -0.47f), new(0.47f, 1.2f, 0.47f));          // the sphere, on its base and with its ring
+            try
+            {
+                if (Saves.Which(shape) == null && shape != "orb" && Parts(shape) is { } parts)
+                {
+                    var (low, high) = (new Vector3(float.MaxValue), new Vector3(float.MinValue));
+                    foreach (var p in parts.Where(p => !p.Glow))
+                        if (Plugin.Dm.GetFile<MdlFile>(p.Path) is { } m)
+                            for (var i = 0; i < 8; i++)
+                            {
+                                var (a, b) = (m.BoundingBoxes.Min, m.BoundingBoxes.Max);
+                                var v = Vector3.Transform(new((i & 1) == 0 ? a[0] : b[0], (i & 2) == 0 ? a[1] : b[1], (i & 4) == 0 ? a[2] : b[2]), p.In * p.At);
+                                (low, high) = (Vector3.Min(low, v), Vector3.Max(high, v));
+                            }
+                    if (high.Y > low.Y && Vector3.Distance(low, high) < 60) s = (low, high);
+                }
+            }
+            catch (Exception e) { Plugin.Log.Debug("Commsphere quest: how big that is: " + e.Message); }
+            sizes[shape] = s;
+        }
+        var world = Matrix4x4.CreateScale(t.Size) * Matrix4x4.CreateRotationY(t.Yaw) * Matrix4x4.CreateTranslation(Spot(t, near));
+        return Enumerable.Range(0, 8).Select(i => Vector3.Transform(new((i & 1) == 0 ? s.Low.X : s.High.X, (i & 2) == 0 ? s.Low.Y : s.High.Y, (i & 4) == 0 ? s.Low.Z : s.High.Z), world)).ToArray();
+    }
+
     /// <summary>There's nothing of the game's to see there, so it's drawn.</summary>
     public static bool Bare(QuestThing t) => !Saves.Is(t) && Shines(t);
     private static bool Shines(QuestThing t) => t.Look is "none" or "glint" || Parts(t.Look) is { } parts && parts.All(p => p.Glow) || here.FirstOrDefault(v => v.Who == t) is not { Made.Count: > 0 };
@@ -384,7 +415,7 @@ public static unsafe class Things
         if (Plugin.Ot.LocalPlayer is not { } me || doing != null || Following.Now is not { } p) return;
         var at = Spot(t, me.Position.Y);
         if (Plugin.Cond[ConditionFlag.Mounted] || Plugin.Cond[ConditionFlag.InFlight]) { Tell("Get off your mount first."); return; }
-        if (Vector2.Distance(new(at.X, at.Z), new(me.Position.X, me.Position.Z)) > Reach + (t.Size > 1.5f ? t.Size : 0)) { Tell("You're too far away."); return; }
+        if (Vector2.Distance(new(at.X, at.Z), new(me.Position.X, me.Position.Z)) > Reach + (Saves.Is(t) ? Math.Min(4, Vector3.Distance(Corners(t, me.Position.Y)[0], Corners(t, me.Position.Y)[1]) / 2) : t.Size > 1.5f ? t.Size : 0)) { Tell("You're too far away."); return; }
         if (!t.Extra && !Saves.Is(t) && Encounters.Holds(p)) { Tell("There are enemies about."); Encounters.Rouse(); return; }
         if (Plugin.Cond[ConditionFlag.InCombat] || Plugin.Cond[ConditionFlag.Occupied] || Plugin.Cond[ConditionFlag.Casting] || Plugin.Cond[ConditionFlag.Jumping]) return;
         (doing, began, stood) = (t, DateTime.UtcNow, me.Position);

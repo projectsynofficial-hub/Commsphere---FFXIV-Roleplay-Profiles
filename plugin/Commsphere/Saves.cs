@@ -71,9 +71,9 @@ public static class Saves
     public static void Save(QuestProgress p, int over)
     {
         var s = Of(p);
-        if (over >= 0 && over < p.Saves.Count) p.Saves[over] = s;
-        else { if (p.Saves.Count >= Most) p.Saves.RemoveAt(0); p.Saves.Add(s); }
-        if (!p.Test) Plugin.Config.Save();
+        if (over >= 0 && over < p.Files().Count) p.Files()[over] = s;
+        else { if (p.Files().Count >= Most) p.Files().RemoveAt(0); p.Files().Add(s); }
+        Plugin.Config.Save();
     }
 
     public static QuestSave Of(QuestProgress p)
@@ -87,11 +87,11 @@ public static class Saves
     }
 
     /// <summary>Back to how it was. With others the group's place in it is everybody's, so that's only for a quest you're on by yourself.</summary>
-    public static bool Can(QuestProgress p) => p is { Done: false, Saves.Count: > 0, Quest: not null } && !Crew.Shares(p);
+    public static bool Can(QuestProgress p) => p is { Done: false, Quest: not null } && p.Files().Count > 0 && !Crew.Shares(p);
     public static void Load(QuestProgress p, int which)
     {
-        if (!Can(p) || which < 0 || which >= p.Saves.Count || p.Saves[which].Step >= p.Quest!.Data.Steps.Count) return;
-        Back(p, p.Saves[which]);
+        if (!Can(p) || which < 0 || which >= p.Files().Count || p.Files()[which].Step >= p.Quest!.Data.Steps.Count) return;
+        Back(p, p.Files()[which]);
         Vitals.Rest();
         Cast.Clear();
         if (!p.Test) Plugin.Config.Save();
@@ -106,9 +106,9 @@ public static class Saves
 
     // ---------- what it sounds like ----------
 
-    private static string? heard;
+    private static (string Path, int Number)? heard;
     private static bool sought;
-    /// <summary>The game's own sound for going by aetheryte, from wherever its Teleport keeps it. Yours instead, if the battle music folder has one called save.</summary>
+    /// <summary>The game's own sound for going by aetheryte, the one its Teleport makes. Yours instead, if the battle music folder has one called save.</summary>
     private static unsafe void Chime(Vector3 from)
     {
         if (!Plugin.Config.Sounds || Plugin.Config.SoundVolume <= 0) return;
@@ -117,9 +117,9 @@ public static class Saves
         {
             if (!sought) { sought = true; heard = Seek(); }
             var all = FFXIVClientStructs.FFXIV.Client.Sound.SoundManager.Instance();
-            if (heard != null && all != null)
+            if (heard is { } h && all != null)
             {
-                all->PlaySound(heard, 1, 0, from.X, from.Y, from.Z, 1, 0, 0, true, FFXIVClientStructs.FFXIV.Client.Sound.SoundVolumeCategory.BypassVolumeRules, false, -1, false, false, true, false);
+                all->PlaySound(h.Path, 1, 0, from.X, from.Y, from.Z, 1, 0, (uint)h.Number, true, FFXIVClientStructs.FFXIV.Client.Sound.SoundVolumeCategory.BypassVolumeRules, false, -1, false, false, true, false);
                 return;
             }
         }
@@ -127,30 +127,47 @@ public static class Saves
         Sfx.PlayBuiltIn("save");
     }
 
-    private static string? Seek()
+    private static (string Path, int Number)? Seek()
     {
-        var found = new List<string>();
+        var found = new List<(string Path, int Number, string Of)>();
         var index = Plugin.Ot.LocalPlayer?.ObjectIndex ?? 0;
-        void Add(IEnumerable<string> more) { foreach (var m in more.Select(x => x.ToLowerInvariant())) if (!found.Contains(m) && Plugin.Dm.FileExists(m)) found.Add(m); }
-        void From(ushort timeline)
+        void Add(string path, int number, string of) { path = path.ToLowerInvariant(); if (found.All(f => f.Path != path || f.Number != number) && Plugin.Dm.FileExists(path)) found.Add((path, number, of)); }
+        void Effect(string effect) { if (Plugin.Dm.FileExists(effect) && Plugin.Dm.GetFile(effect)?.Data is { } b) foreach (var (p, n) in Heard(b)) Add(p, n, effect); }
+        void From(uint timeline)
         {
-            if (timeline == 0 || AnimationFile.For(timeline, index) is not { } x) return;
-            Add(x.Sounds.Select(s => s.Path));
-            // and the ones its effects make
-            foreach (var (effect, _) in x.Shows)
-                if (Plugin.Dm.GetFile(effect)?.Data is { } b) Add(System.Text.RegularExpressions.Regex.Matches(System.Text.Encoding.Latin1.GetString(b), @"sound/[A-Za-z0-9_/]{3,120}\.scd").Select(m => m.Value));
+            if (timeline == 0 || AnimationFile.For((ushort)timeline, index) is not { } x) return;
+            // what its effects sound like comes before its own rustle
+            foreach (var (effect, _) in x.Shows) Effect(effect);
+            for (var i = 0; i < x.Sounds.Length; i++) Add(x.Sounds[i].Path, i < x.Numbers.Length ? x.Numbers[i] : 0, $"timeline {timeline}");
         }
         foreach (var id in new uint[] { 5, 6 })                 // Teleport, Return
             if (Plugin.Dm.GetExcelSheet<Lumina.Excel.Sheets.Action>().TryGetRow(id, out var a))
             {
-                From((ushort)a.AnimationEnd.RowId);
-                From((ushort)(a.AnimationStart.ValueNullable?.Name.RowId ?? 0));
-                if (a.VFX.ValueNullable?.VFX.ValueNullable?.Location.ExtractText() is { Length: > 0 } v && Plugin.Dm.GetFile($"vfx/common/eff/{v}.avfx")?.Data is { } b)
-                    Add(System.Text.RegularExpressions.Regex.Matches(System.Text.Encoding.Latin1.GetString(b), @"sound/[A-Za-z0-9_/]{3,120}\.scd").Select(m => m.Value));
+                From(a.AnimationEnd.RowId);
+                From(a.AnimationStart.ValueNullable?.Name.RowId ?? 0);
+                if (a.VFX.ValueNullable?.VFX.ValueNullable?.Location.ExtractText() is { Length: > 0 } v) Effect($"vfx/common/eff/{v}.avfx");
             }
-        foreach (var id in new ushort[] { 172, 173, 174 }) From(id);
-        Plugin.Log.Information($"Commsphere save point: sounds the game has for it: {string.Join(", ", found)}");
-        return found.FirstOrDefault(f => f.Contains("tele") || f.Contains("warp") || f.Contains("aeth")) ?? found.FirstOrDefault();
+        foreach (var id in new uint[] { 172, 173, 174 }) From(id);
+        Plugin.Log.Information($"Commsphere save point: sounds the game has for it: {string.Join(", ", found.Select(f => $"{f.Path} {f.Number} ({f.Of})"))}");
+        return found.Count == 0 ? null : (found[0].Path, found[0].Number);
+    }
+
+    // the sounds an effect makes: each of its emitters can name a file and which sound in it
+    private static List<(string, int)> Heard(byte[] b)
+    {
+        var got = new List<(string, int)>();
+        string? name = null;
+        int? number = null;
+        void Done() { if (name != null) got.Add((name, number ?? 0)); (name, number) = (null, null); }
+        for (var i = 0; i + 8 < b.Length; i++)
+        {
+            if (b[i + 1] != 'N' || b[i + 2] != 'd' || b[i + 3] != 'S') continue;
+            var size = BitConverter.ToInt32(b, i + 4);
+            if (b[i] == 'm' && size is > 5 and < 260 && i + 8 + size <= b.Length) { if (name != null) Done(); name = System.Text.Encoding.ASCII.GetString(b, i + 8, size).TrimEnd('\0'); if (!name.EndsWith(".scd")) name = null; }
+            else if (b[i] == 'o' && size == 4 && i + 12 <= b.Length) { if (number != null) Done(); number = BitConverter.ToInt32(b, i + 8); }
+        }
+        Done();
+        return got;
     }
 
     // ---------- what they look like ----------

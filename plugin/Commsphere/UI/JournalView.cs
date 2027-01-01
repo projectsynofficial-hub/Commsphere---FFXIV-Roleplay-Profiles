@@ -80,7 +80,8 @@ public sealed partial class MainWindow
                 Text(new Vector2(nx, a.Y + 22 * S), sub, q.Done ? Green : Soft);
                 if (!q.Done && Following.Is(q)) TextRight(new Vector2(b.X - 8 * S, a.Y + 4 * S), q.Test ? "Testing" : Crew.Shares(q) ? "Together" : "Following", Gold);
             }
-            if (clicked && !sel) { journalSel = q.ItemId; Sfx.Request(Sfx.Kind.Move); }
+            if (clicked && sel) AskPlay(q.Quest!, null, q);
+            else if (clicked) { journalSel = q.ItemId; Sfx.Request(Sfx.Kind.Move); }
             var qq = q;
             RightClickMenu(a, b, it.Name, () =>
             [
@@ -113,7 +114,7 @@ public sealed partial class MainWindow
             Workshop.Advance(p, p.Step + 1);
         }));
         if (!p.Done && p.Step > 0 && !led) hints.Add(("B", "Step back", () => { p.Cleared.Remove(p.Step - 1); p.Step--; Cfg.Save(); if (Crew.Shares(p)) Crew.Step(p.Step + 1, p.Step); }));
-        if (Saves.Can(p)) hints.Add(("S", "Load save", () => SaveMenu.Load(p)));
+        if (Saves.Can(p)) hints.Add(("S", "Load save", () => PickSave(p.Quest!, null, p)));
         if (p.Done) hints.Add(("R", "Play again", () => Workshop.StartOver(p)));
         if (p.Done && p.Due) hints.Add(("C", "Claim reward", () => Cues.Fire(p.Quest, p, "finished")));
         if (!together) hints.Add(("A", "Abandon", () => Confirm.Ask($"Abandon {p.Quest.Name}?", "Your progress is forgotten.", "Abandon", () => Workshop.Abandon(p))));

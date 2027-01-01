@@ -9,6 +9,8 @@ public sealed record AnimationTimes(float[] Hits, float Peak, float Free, float 
 {
     /// <summary>The sounds it plays and when each starts, for one that doesn't say when it lands.</summary>
     public (string Path, float At)[] Sounds { get; init; } = [];
+    /// <summary>Which sound in each of those files it is: one file can hold a lot of them.</summary>
+    public int[] Numbers { get; init; } = [];
     /// <summary>The effects it shows and when each starts.</summary>
     public (string Path, float At)[] Shows { get; init; } = [];
     /// <summary>Whatever it sends out along a path of its own.</summary>
@@ -138,6 +140,7 @@ public static class AnimationFile
         int at = 12, length = 0, free = 0, peak = 0, lands = 0;
         var marks = new SortedSet<int>();
         var sounds = new List<(string, float)>();
+        var numbers = new List<int>();
         var shows = new List<(string, float)>();
         for (var i = 0; i < count && at + 12 <= b.Length; i++)
         {
@@ -154,7 +157,7 @@ public static class AnimationFile
                 case "C012" or "C063" when size >= 24:
                     peak = Math.Max(peak, start);
                     if (kind == "C012" && Text(at + 8 + I(at + 20)) is { Length: > 4 } seen) shows.Add((seen, start / fps));
-                    if (kind == "C063" && Text(at + 8 + I(at + 20)) is { Length: > 4 } heard) sounds.Add((heard, start / fps));
+                    if (kind == "C063" && Text(at + 8 + I(at + 20)) is { Length: > 4 } heard) { sounds.Add((heard, start / fps)); numbers.Add(size >= 28 ? I(at + 24) : 0); }
                     if (OnTarget.IsMatch(Text(at + 8 + I(at + 20)))) marks.Add(start);
                     break;
             }
@@ -167,7 +170,7 @@ public static class AnimationFile
         var loose = hits.Count == 0 && lands >= 4;
         if (loose) hits.Add(lands);
         if (length == 0) length = Math.Max(free, peak + 30);
-        return new AnimationTimes(hits.Take(12).Select(h => h / fps).ToArray(), peak / fps, free / fps, length / fps) { Sounds = [.. sounds], Shows = [.. shows], Loose = loose };
+        return new AnimationTimes(hits.Take(12).Select(h => h / fps).ToArray(), peak / fps, free / fps, length / fps) { Sounds = [.. sounds], Numbers = [.. numbers], Shows = [.. shows], Loose = loose };
 
         int I(int o) => BinaryPrimitives.ReadInt32LittleEndian(b.AsSpan(o));
         short S(int o) => BinaryPrimitives.ReadInt16LittleEndian(b.AsSpan(o));

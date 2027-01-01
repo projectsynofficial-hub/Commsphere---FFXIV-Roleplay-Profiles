@@ -35,7 +35,7 @@ public static class HelpTopics
                 R("1. Link", "Select your bar on {do*show:home*Home}. A short code on your Lodestone page shows the character is yours. Each character is linked once."),
                 R("2. Write", "It gets its own profile, in {do*show:cards*Profiles}. Fill in as much as you like and change it whenever."),
                 R("3. More than one?", "A character can have several profiles and switch between them, and your characters can share one. People see the one in use."),
-                R("4. Go In Character", "The IC / OOC badge on your bar, the light on the toolbar, or /sphere on.")),
+                R("4. Go In Character", "The IC / OOC badge on your bar, the light on the icon's wheel, or /sphere on.")),
             T("Next: {do*home*Home}, {do*meet*Meeting people}, {do*fight*Battles}."),
         ]),
         new("home", "Start", "Home", "home",
@@ -53,6 +53,7 @@ public static class HelpTopics
         [
             Of("1.18",
                 R("Save points", "Quests can have them. Touch one for all your HP and MP, and save there as many times as you like. Load any of them from the quest in your Journal."),
+                R("One icon", "The toolbar's just the icon now. Click it for a wheel with your status, profiles, NPCs and the IC / OOC light."),
                 R("Your breath back", "HP and MP come back slowly between battles.")),
             Of("1.17",
                 R("Groups on the way", "Put enemies in groups. Each is met before the step can end, or inside a circle on the map, or keeps turning up. Riders are stopped for them."),
@@ -428,7 +429,7 @@ public static class HelpTopics
                 R("Reports", "Hide a profile, post or team, or suspend an account."),
                 R("Team", "Who the moderators are. The server's owner adds and removes them."),
                 R("Tools", "Give or take battle items and your own creations, set HP, MP and ailments, and change battle stats."),
-                R("Battle test menu", "From Tools, or tick its button onto the toolbar.")),
+                R("Battle test menu", "From Tools, or Mods on the icon's wheel.")),
         ], Mods: true),
     ];
 }

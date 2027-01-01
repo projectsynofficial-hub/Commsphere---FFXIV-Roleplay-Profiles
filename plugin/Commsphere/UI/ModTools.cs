@@ -101,7 +101,7 @@ public sealed partial class MainWindow
         if (Options.Plate("Open it", new Vector2(lx + 14 * S, by + 92 * S), 120 * S)) Plugin.OpenFight();
         ImGui.SetCursorScreenPos(new Vector2(lx + 150 * S, by + 97 * S));
         var bar = Cfg.ModBattle;
-        if (ImGui.Checkbox("Battle button on the toolbar", ref bar)) { Cfg.ModBattle = bar; Cfg.Save(); }
+        if (ImGui.Checkbox("Mods on the icon's wheel", ref bar)) { Cfg.ModBattle = bar; Cfg.Save(); }
 
         Panel(pMin, pMax);
         if (toolWho == "")

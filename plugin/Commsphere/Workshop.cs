@@ -558,7 +558,7 @@ public static class Workshop
         if (p.Quest != null) Cues.Restart(p.Quest);
         p.Step = 0;
         p.Done = false;
-        (p.Saves, p.Played) = ([], 0);
+        p.Played = 0;
         p.Cleared.Clear();
         Plugin.Config.Save();
         if (p.Quest != null) { Cues.Fire(p.Quest, p, "started"); Arrive(p); }
@@ -652,6 +652,7 @@ public static class Workshop
         if (Crew.Shares(p)) Crew.Leave();
         if (Plugin.Config.FollowQuest == QuestKey(p.CharacterId, p.ItemId)) Following.Follow(null);
         Plugin.Config.Quests.Remove(QuestKey(p.CharacterId, p.ItemId));
+        Plugin.Config.QuestSaves.Remove(QuestKey(p.CharacterId, p.ItemId));
         Plugin.Config.Save();
     }
 

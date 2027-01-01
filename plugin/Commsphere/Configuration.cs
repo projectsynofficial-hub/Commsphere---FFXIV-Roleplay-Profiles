@@ -158,6 +158,8 @@ public class Configuration : IPluginConfiguration
             Save();
     }
 
+    public Dictionary<string, List<QuestSave>> QuestSaves { get; set; } = new();   // by character and quest
+
     public void Save() => Plugin.Pi.SavePluginConfig(this);
 }
 
@@ -174,7 +176,16 @@ public class QuestProgress
     public int MetAt { get; set; } = -1;                // which step these two are about
     public List<int> Met { get; set; } = new();         // the groups on the way that've been beaten
     public List<int> Found { get; set; } = new();       // and what's been looked at
-    public List<QuestSave> Saves { get; set; } = new();  // where they've saved, to go back to
+    public List<QuestSave> Saves { get; set; } = new();  // where they used to be kept
+    /// <summary>Where they've saved in it, to go back to. Kept apart from this, so starting again doesn't lose them.</summary>
+    public List<QuestSave> Files()
+    {
+        var all = Plugin.Config.QuestSaves;
+        var key = $"{CharacterId}:{ItemId}";
+        if (!all.TryGetValue(key, out var l)) all[key] = l = [];
+        if (Saves.Count > 0) { l.InsertRange(0, Saves); Saves = []; }
+        return l;
+    }
     public double Played { get; set; }                  // seconds spent on it
     public long Arrived { get; set; }                  // when this step began, for the ones with a time limit
     public bool Test { get; set; }   // being tried out from the Quest Maker
