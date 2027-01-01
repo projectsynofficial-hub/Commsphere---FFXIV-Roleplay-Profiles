@@ -41,6 +41,7 @@ public static class Saves
     /// <summary>Every frame.</summary>
     internal static void Tick(Vector3 me)
     {
+        HandGlow.Tick();
         var now = DateTime.UtcNow;
         if (Following.Now is { Done: false } on && (now - counted).TotalSeconds is > 0 and < 1 and var gone) on.Played += gone;
         counted = now;
@@ -140,6 +141,7 @@ public static class Saves
     internal static unsafe void Connect(Vector3 from)
     {
         Disconnect();
+        if (HandGlow.Start() && HandGlow.Sings) return;
         if (!Plugin.Config.Sounds || Plugin.Config.SoundVolume <= 0) return;
         try
         {
@@ -154,6 +156,7 @@ public static class Saves
     /// <summary>And it's come away again. The game keeps these to use over, so it's only stopped if it's still the same one.</summary>
     internal static unsafe void Disconnect()
     {
+        HandGlow.Stop();
         var s = hum;
         hum = null;
         if (s == null) return;
@@ -191,7 +194,7 @@ public static class Saves
     }
 
     // the sounds an effect makes: each of its emitters can name a file and which sound in it
-    private static List<(string, int)> Heard(byte[] b)
+    internal static List<(string, int)> Heard(byte[] b)
     {
         var got = new List<(string, int)>();
         string? name = null;
@@ -320,7 +323,7 @@ public static class Saves
         }
     }
 
-    internal static void Dispose() { Clear(); Disconnect(); sphere.Off(); ours.Off(); }
+    internal static void Dispose() { Clear(); Disconnect(); HandGlow.Dispose(); sphere.Off(); ours.Off(); }
 
     /// <summary>The aethernet shards there are in the game, by where they stand. Every city not named here has the first.</summary>
     public static readonly (string Name, string Look)[] Shards = [("Eorzean", Shard("001_04a")), ("Kugane", Shard("005_01g")), ("Crystarium", Shard("007_02a")), ("Tuliyollal", Shard("014_02a")), ("Solution Nine", Shard("013_02a"))];

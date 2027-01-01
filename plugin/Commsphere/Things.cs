@@ -83,7 +83,7 @@ public static unsafe class Things
     {
         var edit = Following.Test == null && !CombatStage.Busy ? UI.MainWindow.Editing : null;
         IEnumerable<QuestThing> all;
-        if (edit != null) all = Of(edit);
+        if (edit != null) all = Of(edit).Where(t => !Saves.Is(t)).Concat(Saves.All(UI.MainWindow.EditingQuest));
         else if (Following.Now is { } p && Following.Step is { } s) { var f = Encounters.Found(p); all = Of(s).Where((t, i) => !f.Contains(i) && !Saves.Is(t)).Concat(Saves.All(p.Quest)); }
         else all = [];
         if (Stand.Hand is QuestThing h) all = all.Append(h).Distinct();

@@ -43,6 +43,8 @@ public sealed partial class MainWindow
     /// <summary>The step that's open in the Quest Maker, so everybody in it can stand where they've been put.</summary>
     internal static QuestStep? Editing => Plugin.Main is { quest: { } q } w && (w.IsOpen && w.Page == Page.Quests && w.questTab == 0 || Stand.Hand != null) ? q.Item.Data.Steps.ElementAtOrDefault(w.questStep) : null;
 
+    internal static WsItem? EditingQuest => Editing != null ? Plugin.Main?.quest?.Item : null;
+
     private void OpenDraft(QuestDraft d)
     {
         Page = Page.Quests;
@@ -311,7 +313,10 @@ public sealed partial class MainWindow
     {
         var steps = q.Item.Data.Steps;
         if (i >= steps.Count) return;
+        // save points are the whole quest's, so they don't go with the step they happen to be kept in
+        var keep = steps[i].Things.Where(Saves.Is).ToList();
         steps.RemoveAt(i);
+        foreach (var t in keep) steps.OrderBy(o => Math.Abs(steps.IndexOf(o) - i)).FirstOrDefault(o => o.Things.Count < 12)?.Things.Add(t);
         ShiftSteps(q.Item.Data, i, -1);
         questStep = Math.Min(questStep > i ? questStep - 1 : questStep, steps.Count - 1);
         questPane = 0;

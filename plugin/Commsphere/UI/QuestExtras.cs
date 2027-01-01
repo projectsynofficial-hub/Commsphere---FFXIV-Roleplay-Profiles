@@ -8,6 +8,7 @@ namespace Commsphere.UI;
 public sealed partial class MainWindow
 {
     private int groupSel = -1, thingSel = -1;
+    private QuestThing? saveSel;
     private string dropFind = "", thingFind = "";
     private int thingFrom;
     private (string Key, List<Things.Entry> Rows) thingRows = ("\0", []);
@@ -138,22 +139,21 @@ public sealed partial class MainWindow
                 Marks.Draw(Marks.Mark.SphereAqua, new Vector2(x + 9 * S, y + 8 * S), 7 * S, corner: false);
                 TextWrapped(new Vector2(x + 24 * S, y), line, White, r); y += (Measure(line).X > r - x - 24 * S ? 38 : 21) * S;
             }
-            TextWrapped(new Vector2(x, y + 4 * S), "They're there for the whole quest, whichever step you put them on.", Soft, r); y += (Measure("They're there for the whole quest, whichever step you put them on.").X > r - x ? 48 : 32) * S;
+            TextWrapped(new Vector2(x, y + 4 * S), "They're there for the whole quest, on every step.", Soft, r); y += (Measure("They're there for the whole quest, on every step.").X > r - x ? 48 : 32) * S;
         }
-        var all = quest?.Item.Data.Steps.SelectMany((q, i) => q.Things.Where(Saves.Is).Select(t => (t, i))).ToList() ?? [];
-        for (var i = 0; i < s.Things.Count; i++)
+        var all = Saves.All(quest?.Item).ToList();
+        for (var i = 0; i < all.Count; i++)
         {
-            var t = s.Things[i];
-            if (!Saves.Is(t)) continue;
+            var t = all[i];
             var (a, b) = (new Vector2(x, y), new Vector2(r, y + 32 * S));
             var (clicked, hov) = Hit($"##svg{i}", a, new Vector2(b.X - a.X - 34 * S, 32 * S));
-            if (thingSel == i) PickedRow(a, b); else if (hov) GlowBar(a, b); else RowLine(a.X, b.X, b.Y);
+            if (saveSel == t) PickedRow(a, b); else if (hov) GlowBar(a, b); else RowLine(a.X, b.X, b.Y);
             Marks.Draw(Marks.Mark.SphereAqua, new Vector2(x + 16 * S, y + 16 * S), 10 * S, corner: false);
             using (Use(Small)) { Text(new Vector2(x + 36 * S, y + 8 * S), Fit(t.Name.Trim() != "" ? t.Name : "Save point", r - x - 190 * S), White); if (t.T == 0) TextRight(new Vector2(r - 40 * S, y + 8 * S), "Not on the map", Orange); }
-            if (Pill($"svx{i}", "x", new Vector2(r - 28 * S, y + 2 * S), out _, h: 26 * S)) { if (view.Hand == t) view.Hold(null); s.Things.RemoveAt(i); thingSel = -1; break; }
-            if (clicked) thingSel = thingSel == i ? -1 : i;
+            if (Pill($"svx{i}", "x", new Vector2(r - 28 * S, y + 2 * S), out _, h: 26 * S)) { if (view.Hand == t) view.Hold(null); foreach (var q in quest!.Item.Data.Steps) q.Things.Remove(t); (saveSel, thingSel) = (null, -1); break; }
+            if (clicked) saveSel = saveSel == t ? null : t;
             y += 36 * S;
-            if (thingSel != i) continue;
+            if (saveSel != t) continue;
             y += 4 * S;
             var l = x + 16 * S;
             Label(new Vector2(l, y), "What it looks like"); y += 20 * S;
@@ -172,10 +172,8 @@ public sealed partial class MainWindow
             Label(new Vector2(l, y), "Name over it"); y += 20 * S;
             t.Name = Field($"svn{i}", t.Name, 60, new Vector2(l, y), r - l, "Nothing"); y += 44 * S;
         }
-        if (s.Things.Count < 12 && Pill("svadd", "+ Save point", new Vector2(x, y), out _)) { var t = new QuestThing { Act = "save", Look = "orb", Extra = true, Seconds = 0 }; s.Things.Add(t); thingSel = s.Things.Count - 1; view.Hold(t); }
+        if (s.Things.Count < 12 && Pill("svadd", "+ Save point", new Vector2(x, y), out _)) { var t = new QuestThing { Act = "save", Look = "orb", Extra = true, Seconds = 0 }; s.Things.Add(t); saveSel = t; view.Hold(t); }
         y += 44 * S;
-        foreach (var (t, i) in all.Where(o => o.i != questStep))
-            using (Use(Small)) { Text(new Vector2(x, y), Fit($"{(t.Name.Trim() != "" ? t.Name : "Save point")}, put on step {i + 1}{(t.T > 0 ? ", " + RpMap.ZoneName(t.T) : "")}", r - x), Soft); y += 22 * S; }
         return y;
     }
 

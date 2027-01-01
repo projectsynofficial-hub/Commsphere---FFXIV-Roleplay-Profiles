@@ -62,6 +62,7 @@ public sealed class QuestMap
     {
         var steps = q.Item.Data.Steps;
         var s = steps[step];
+        on = q.Item;
         Panel(a, b, new Vector4(0, 0, 0, 0.92f));
         if (zone == 0)
             zone = new[] { s.Goal?.Territory ?? 0, s.Trail.LastOrDefault()?.T ?? 0, s.Spots.FirstOrDefault()?.T ?? 0 }
@@ -149,7 +150,8 @@ public sealed class QuestMap
         if (sheet is { } sheet2) Mouse(s, sheet2, a, b, mid, To);
     }
 
-    private IEnumerable<(QuestFoe Who, bool Foe)> Placed(QuestStep s) => s.People.Select(f => (f, false)).Concat(s.Things.Select(f => ((QuestFoe)f, false))).Concat((s.Goal?.Kind == "battle" ? s.Fight?.Foes ?? [] : []).Select(f => (f, true))).Where(x => x.Item1.T == zone);
+    private WsItem? on;                                     // its save points are on the map whichever step is open
+    private IEnumerable<(QuestFoe Who, bool Foe)> Placed(QuestStep s) => s.People.Select(f => (f, false)).Concat(s.Things.Where(t => !Saves.Is(t)).Concat(Saves.All(on)).Select(f => ((QuestFoe)f, false))).Concat((s.Goal?.Kind == "battle" ? s.Fight?.Foes ?? [] : []).Select(f => (f, true))).Where(x => x.Item1.T == zone);
 
     private void Fit(Sheet sh, QuestStep s, Vector2 size)
     {

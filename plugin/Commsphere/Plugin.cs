@@ -31,6 +31,7 @@ public sealed class Plugin : IDalamudPlugin
     [PluginService] public static IPartyList Party { get; private set; } = null!;
     [PluginService] public static IKeyState Keys { get; private set; } = null!;
     [PluginService] public static IAddonLifecycle Life { get; private set; } = null!;
+    [PluginService] public static ISigScanner Sigs { get; private set; } = null!;
     [PluginService] public static IGameInteropProvider Hooks { get; private set; } = null!;
 
     public static Configuration Config { get; private set; } = null!;
