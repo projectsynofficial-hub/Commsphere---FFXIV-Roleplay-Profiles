@@ -35,6 +35,9 @@ public class CrewState
     public List<CrewPerson> People { get; set; } = [];
     public List<CrewPerson> Guests { get; set; } = [];
     public long Since { get; set; }              // how long this stage has been going
+    public int Rested { get; set; }              // how often one of you has touched a save point, and saved at one, and who did last
+    public int Saved { get; set; }
+    public long RestBy { get; set; }
 }
 
 /// <summary>Somebody wants you along.</summary>
@@ -93,7 +96,7 @@ public static class Crew
     private static bool applying;
 
     /// <summary>What's kept for one group. Requests hold on to it, so one that's still on its way when you've left goes where it was meant to.</summary>
-    private sealed class Link(string id) { public readonly string Id = id; public int Turn; public int Sending; public bool ByParty; }
+    private sealed class Link(string id) { public readonly string Id = id; public int Turn; public int Sending; public bool ByParty; public int Rested = -1, Saved = -1; }
     private static Link? link;
     private static readonly HashSet<string> refused = [];         // groups you've left: they don't take you straight back
     private static string told = "";                              // who you last said was with you
@@ -293,6 +296,33 @@ public static class Crew
         }, e => { l.Sending--; nextSync = DateTime.MinValue; if (link == l) l.Turn = -1; Plugin.Log.Debug("Commsphere quest group: " + e.Message); });
     }
 
+    /// <summary>You've touched a save point, or saved at one: that's for all of you.</summary>
+    public static void Rest(bool save)
+    {
+        if (!On || link is not { } l || Me is not (> 0 and var me)) return;
+        Go(() => Plugin.Api.CrewDo(l.Id, "rest", new { characterId = me, save }), s => { if (link == l) Now = s; });
+    }
+
+    /// <summary>One of the others has. It waits for a battle to be over, and a save for you to have caught up with them.</summary>
+    private static void Rested()
+    {
+        if (link is not { } l || Now is not { } s || Mine is not { Done: false, Quest: not null } p) return;
+        if (l.Rested < 0) { (l.Rested, l.Saved) = (s.Rested, s.Saved); return; }
+        if (s.Rested == l.Rested && s.Saved == l.Saved || CombatStage.Busy || Duel.Now != Duel.Stage.None) return;
+        var who = s.People.FirstOrDefault(x => x.Id == s.RestBy);
+        var mine = who == null || who.You;
+        if (s.Rested != l.Rested)
+        {
+            l.Rested = s.Rested;
+            if (!mine) { Vitals.Rest(); Subtitles.Say("", $"{who!.Display} touched a save point. HP and MP restored.", ""); }
+        }
+        if (s.Saved == l.Saved || l.Turn != s.Turn || l.Sending > 0) return;
+        l.Saved = s.Saved;
+        if (mine) return;
+        Saves.Save(p, -1, false);
+        Say($"{who!.Display} saved for everyone. It's with your saves for {p.Quest.Name}.");
+    }
+
     /// <summary>The leader's walked up to someone. Everyone near enough hears it.</summary>
     public static void Talk()
     {
@@ -409,6 +439,7 @@ public static class Crew
         var t = DateTime.UtcNow;
         if (Mine is { Done: true } && link is { Sending: 0 }) { Leave(true); return; }
         Apply();
+        Rested();
         if (waiting == 0 && t >= nextSync && (link != null || Asked != ""))
         {
             nextSync = t.AddSeconds(Asked != "" && link == null ? 3 : CombatStage.Busy ? 12 : Lead ? 5 : 3.5);

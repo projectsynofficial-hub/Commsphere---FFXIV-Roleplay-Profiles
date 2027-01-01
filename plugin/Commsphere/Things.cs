@@ -33,7 +33,8 @@ public static unsafe class Things
     [
         ("search", "Search the ground", 181, 182, 183), ("touch", "Reach out", 172, 173, 174), ("look", "Look it over", 175, 176, 177), ("open", "Open a chest", 209, 0, 0), ("pick", "Pick it up", 5735, 0, 0), ("none", "Stand still", 0, 0, 0),
     ];
-    private static readonly (string Act, string Name, ushort Start, ushort Loop, ushort End) Touching = ("save", "", 172, 173, 174);
+    // how the game has you attune to an aetheryte: its own movement, with the light in your hand and the sound that goes with it
+    private static readonly (string Act, string Name, ushort Start, ushort Loop, ushort End) Touching = ("save", "", 169, 170, 171);
 
     /// <param name="Turn">Which way it turns, and how far in a second. It turns after In and before At.</param>
     private sealed record Part(string Path, bool Glow, Matrix4x4 At, uint Id = 0) { public Vector3 Turn; public Matrix4x4 In = Matrix4x4.Identity; }
@@ -499,7 +500,8 @@ public static unsafe class Things
         {
             var since = (DateTime.UtcNow - began).TotalSeconds;
             if (since > 0.35 && Saves.Lit != t) Saves.Touch(t);
-            if (since > 1.9) Stop();
+            // your hand stays on it until you're done saving, and lets go as the light comes up
+            if (Saves.Lit == t ? Saves.Age < 90 : since > 1) Stop();
             return;
         }
         if ((DateTime.UtcNow - began).TotalSeconds < Math.Max(0.4, t.Seconds)) return;

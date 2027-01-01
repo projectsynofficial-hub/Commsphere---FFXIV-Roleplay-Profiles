@@ -52,7 +52,7 @@ public static class HelpTopics
         new("new", "Start", "What's new", "",
         [
             Of("1.18",
-                R("Save points", "Quests can have them. Touch one for all your HP and MP, and save there as many times as you like. Load any of them from the quest in your Journal."),
+                R("Save points", "Quests can have them. Touch one for all your HP and MP, and save there as many times as you like. Load any of them from the quest in your Journal. It counts for everyone you're on the quest with."),
                 R("One icon", "The toolbar's just the icon now. Click it for a wheel with your status, profiles, NPCs and the IC / OOC light."),
                 R("Your breath back", "HP and MP come back slowly between battles.")),
             Of("1.17",

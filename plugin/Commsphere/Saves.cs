@@ -45,11 +45,11 @@ public static class Saves
         if (Following.Now is { Done: false } on && (now - counted).TotalSeconds is > 0 and < 1 and var gone) on.Played += gone;
         counted = now;
         if (Lit is not { } t) return;
-        if (!gave && (now - touched).TotalSeconds > 0.35) { gave = true; Vitals.Rest(); }
+        if (!gave && (now - touched).TotalSeconds > 0.35) { gave = true; Vitals.Rest(); Crew.Rest(false); }
         if (!asked && (now - touched).TotalSeconds > 0.7)
         {
             asked = true;
-            if (Following.Now is { Done: false, Quest: not null } p && !Crew.Shares(p)) UI.SaveMenu.Ask(p); else Light();
+            if (Following.Now is { Done: false, Quest: not null } p) UI.SaveMenu.Ask(p); else Light();
         }
         var spot = Things.Spot(t, me.Y);
         if (UI.SaveMenu.Open && !lit && Vector2.Distance(new(spot.X, spot.Z), new(me.X, me.Z)) > 7) { UI.SaveMenu.Shut(); Light(); }
@@ -68,12 +68,14 @@ public static class Saves
     internal static void Clear() { Lit = null; UI.SaveMenu.Shut(); }
 
     /// <summary>Here, as it is now, as a new file or over one of the others.</summary>
-    public static void Save(QuestProgress p, int over)
+    /// <param name="tell">So that everybody you're on it with saves as well.</param>
+    public static void Save(QuestProgress p, int over, bool tell = true)
     {
         var s = Of(p);
         if (over >= 0 && over < p.Files().Count) p.Files()[over] = s;
         else { if (p.Files().Count >= Most) p.Files().RemoveAt(0); p.Files().Add(s); }
         Plugin.Config.Save();
+        if (tell && Crew.Shares(p)) Crew.Rest(true);
     }
 
     public static QuestSave Of(QuestProgress p)
@@ -86,13 +88,15 @@ public static class Saves
         };
     }
 
-    /// <summary>Back to how it was. With others the group's place in it is everybody's, so that's only for a quest you're on by yourself.</summary>
-    public static bool Can(QuestProgress p) => p is { Done: false, Quest: not null } && p.Files().Count > 0 && !Crew.Shares(p);
+    /// <summary>Back to how it was. With others, whoever's leading takes everyone back.</summary>
+    public static bool Can(QuestProgress p) => p is { Done: false, Quest: not null } && p.Files().Count > 0 && (!Crew.Shares(p) || Crew.Lead);
     public static void Load(QuestProgress p, int which)
     {
         if (!Can(p) || which < 0 || which >= p.Files().Count || p.Files()[which].Step >= p.Quest!.Data.Steps.Count) return;
+        var from = p.Step;
         Back(p, p.Files()[which]);
         Vitals.Rest();
+        if (Crew.Shares(p)) { Crew.Step(from, p.Step); Crew.Rest(false); }
         Cast.Clear();
         if (!p.Test) Plugin.Config.Save();
         Following.Moved();
@@ -107,8 +111,8 @@ public static class Saves
     // ---------- what it sounds like ----------
 
     private static (string Path, int Number)? heard;
-    private static bool sought;
-    /// <summary>The game's own sound for going by aetheryte, the one its Teleport makes. Yours instead, if the battle music folder has one called save.</summary>
+    private static bool sought, letsGo;
+    /// <summary>Attuning has a sound of its own, which comes with the movement. This is for when it hasn't one for letting go, or you've put your own in the battle music folder, called save.</summary>
     private static unsafe void Chime(Vector3 from)
     {
         if (!Plugin.Config.Sounds || Plugin.Config.SoundVolume <= 0) return;
@@ -116,6 +120,7 @@ public static class Saves
         try
         {
             if (!sought) { sought = true; heard = Seek(); }
+            if (letsGo) return;
             var all = FFXIVClientStructs.FFXIV.Client.Sound.SoundManager.Instance();
             if (heard is { } h && all != null)
             {
@@ -130,26 +135,30 @@ public static class Saves
     private static (string Path, int Number)? Seek()
     {
         var found = new List<(string Path, int Number, string Of)>();
-        var index = Plugin.Ot.LocalPlayer?.ObjectIndex ?? 0;
         void Add(string path, int number, string of) { path = path.ToLowerInvariant(); if (found.All(f => f.Path != path || f.Number != number) && Plugin.Dm.FileExists(path)) found.Add((path, number, of)); }
-        void Effect(string effect) { if (Plugin.Dm.FileExists(effect) && Plugin.Dm.GetFile(effect)?.Data is { } b) foreach (var (p, n) in Heard(b)) Add(p, n, effect); }
-        void From(uint timeline)
+        void From(AnimationTimes? x, string of)
         {
-            if (timeline == 0 || AnimationFile.For((ushort)timeline, index) is not { } x) return;
-            // what its effects sound like comes before its own rustle
-            foreach (var (effect, _) in x.Shows) Effect(effect);
-            for (var i = 0; i < x.Sounds.Length; i++) Add(x.Sounds[i].Path, i < x.Numbers.Length ? x.Numbers[i] : 0, $"timeline {timeline}");
+            if (x == null) return;
+            foreach (var (effect, _) in x.Shows) if (Plugin.Dm.FileExists(effect) && Plugin.Dm.GetFile(effect)?.Data is { } b) foreach (var (p, n) in Heard(b)) Add(p, n, $"{of}, {effect}");
+            for (var i = 0; i < x.Sounds.Length; i++) Add(x.Sounds[i].Path, i < x.Numbers.Length ? x.Numbers[i] : 0, of);
         }
-        foreach (var id in new uint[] { 5, 6 })                 // Teleport, Return
-            if (Plugin.Dm.GetExcelSheet<Lumina.Excel.Sheets.Action>().TryGetRow(id, out var a))
-            {
-                From(a.AnimationEnd.RowId);
-                From(a.AnimationStart.ValueNullable?.Name.RowId ?? 0);
-                if (a.VFX.ValueNullable?.VFX.ValueNullable?.Location.ExtractText() is { Length: > 0 } v) Effect($"vfx/common/eff/{v}.avfx");
-            }
-        foreach (var id in new uint[] { 172, 173, 174 }) From(id);
-        Plugin.Log.Information($"Commsphere save point: sounds the game has for it: {string.Join(", ", found.Select(f => $"{f.Path} {f.Number} ({f.Of})"))}");
-        return found.Count == 0 ? null : (found[0].Path, found[0].Number);
+        // its timeline, and the one that's kept with the movement itself
+        void Of(uint timeline)
+        {
+            if (!Plugin.Dm.GetExcelSheet<Lumina.Excel.Sheets.ActionTimeline>().TryGetRow(timeline, out var row)) return;
+            var key = row.Key.ExtractText();
+            From(AnimationFile.For((ushort)timeline, Plugin.Ot.LocalPlayer?.ObjectIndex ?? 0), key);
+            var pap = $"chara/human/c0101/animation/a0001/bt_common/{key}.pap";
+            if (Plugin.Dm.FileExists(pap) && Plugin.Dm.GetFile(pap)?.Data is { } b) From(AnimationFile.Embedded(b), key + " movement");
+        }
+        Of(171);
+        letsGo = found.Count > 0;
+        Of(169);
+        Of(170);
+        Plugin.Log.Information($"Commsphere save point: attuning sounds like {(found.Count == 0 ? "nothing" : string.Join(", ", found.Select(f => $"{f.Path} {f.Number} ({f.Of})")))}{(letsGo ? "" : ", with nothing for letting go")}");
+        var n = found.Count;
+        foreach (var id in new uint[] { 5, 6 }) if (Plugin.Dm.GetExcelSheet<Lumina.Excel.Sheets.Action>().TryGetRow(id, out var a)) Of(a.AnimationEnd.RowId);     // Teleport, Return
+        return found.Count > n ? (found[n].Path, found[n].Number) : found.Count > 0 ? (found[0].Path, found[0].Number) : null;
     }
 
     // the sounds an effect makes: each of its emitters can name a file and which sound in it

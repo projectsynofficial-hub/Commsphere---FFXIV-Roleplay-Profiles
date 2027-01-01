@@ -314,7 +314,7 @@ if (pick.Item != null) hints.Add(("P", "Play it", () => AskPlay(pick.Draft?.Item
         }
         else l.Add(new(real ? "Start the quest" : "Try it out", () => { if (up != null) StartQuest(up); else if (p != null) { Workshop.StartOver(p); Following.Follow(p); } else Following.TryOut(it, 0); }));
         var files = it.Id != "" ? new QuestProgress { CharacterId = Workshop.CharacterId, ItemId = it.Id }.Files().Count : 0;
-        l.Add(new("Load a save", () => PickSave(it, up, p), Off: files == 0 || p != null && Crew.Shares(p)));
+        l.Add(new("Load a save", () => PickSave(it, up, p), Off: files == 0 || p != null && Crew.Shares(p) && !Crew.Lead));
         l.Add(new("Cancel", () => { }, Gap: true));
         Plugin.Menu.Open(it.Name == "" ? "(no title)" : it.Name, l, ImGui.GetMousePos());
     }

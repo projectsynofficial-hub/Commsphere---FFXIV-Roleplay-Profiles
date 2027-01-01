@@ -355,6 +355,7 @@ public sealed class Plugin : IDalamudPlugin
 
     private void OnUpdate(IFramework framework)
     {
+        UI.SaveMenu.Keys();
         if (DateTime.UtcNow < nextTick)
             return;
         nextTick = DateTime.UtcNow.AddSeconds(1);

@@ -23,10 +23,24 @@ public static class SaveMenu
     /// <param name="picked">What to do with the one that's chosen.</param>
     public static void Load(QuestProgress p, Action<int> picked) { (who, loading, at, pick, top, then) = (p, true, At.Files, 0, 0, picked); Opened(); }
     private static Action<int>? then;
-    private static void Opened() { since = DateTime.UtcNow; focus = true; }
+    private static void Opened() { since = DateTime.UtcNow; focus = true; escHit = false; }
     private static bool focus;
     public static void Shut() { if (at == At.Shut) return; at = At.Shut; who = null; }
     private static void Leave() { var was = loading; Shut(); if (!was) Saves.Close(); }
+
+    private static DateTime escSeen;
+    private static bool escHit;
+    /// <summary>Before the game looks at its keys each frame: Escape backs out of this, and the game doesn't hear it.</summary>
+    internal static void Keys()
+    {
+        const Dalamud.Game.ClientState.Keys.VirtualKey esc = Dalamud.Game.ClientState.Keys.VirtualKey.ESCAPE;
+        if (!Plugin.Keys[esc] || !Open && (DateTime.UtcNow - escSeen).TotalSeconds > 0.2) return;
+        // holding it isn't pressing it again, and the press that shut this isn't the game's either
+        if ((DateTime.UtcNow - escSeen).TotalSeconds > 0.2) escHit = true;
+        escSeen = DateTime.UtcNow;
+        Plugin.Keys[esc] = false;
+    }
+    private static bool Escape() { var was = escHit || ImGui.IsKeyPressed(ImGuiKey.Escape, false); escHit = false; return was; }
 
     private static uint C(float r, float g, float b, float a = 1) => ImGui.GetColorU32(new Vector4(r, g, b, a));
     private static Vector2 P(float x, float y) => o + new Vector2(x, y) * u;
@@ -61,7 +75,6 @@ public static class SaveMenu
         ImGui.PushStyleVar(ImGuiStyleVar.WindowMinSize, Vector2.One);
         if (ImGui.Begin(small ? "##commspheresave" : "##commspheresaves", ImGuiWindowFlags.NoDecoration | ImGuiWindowFlags.NoBackground | ImGuiWindowFlags.NoSavedSettings | ImGuiWindowFlags.NoMove | ImGuiWindowFlags.NoNav))
         {
-            if (!small) ImGui.SetNextFrameWantCaptureKeyboard(true);      // so Escape only closes this
             Page(ImGui.GetWindowDrawList(), pos, size, p, q);
             GameCursor.Mark();
         }
@@ -74,8 +87,9 @@ public static class SaveMenu
     {
         dl = list;
         var age = (float)(DateTime.UtcNow - since).TotalSeconds;
-        var back = age > 0.15f && (ImGui.IsKeyPressed(ImGuiKey.Escape) || ImGui.IsMouseClicked(ImGuiMouseButton.Right));
-        if (at == At.Ask) { o = pos; Small2(age > 0.15f && ImGui.IsWindowHovered() && ImGui.IsMouseClicked(ImGuiMouseButton.Right)); return; }
+        var esc = Escape();
+        var back = age > 0.15f && (esc || ImGui.IsMouseClicked(ImGuiMouseButton.Right));
+        if (at == At.Ask) { o = pos; Small2(age > 0.15f && (esc || ImGui.IsWindowHovered() && ImGui.IsMouseClicked(ImGuiMouseButton.Right))); return; }
         u = Math.Min(size.Y / 1080, size.X / 1920);
         o = pos + (size - new Vector2(1920, 1080) * u) / 2;
         Back(pos, size);

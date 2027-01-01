@@ -16,7 +16,7 @@ const GONE_MS = 30 * 60_000;     // and anybody else in this long
 const ASK_MS = 60_000;
 const PLAN_MS = 3 * 24 * HOUR;   // how long one that's been planned waits for the people it's asked
 
-type Crew = { id: string; item_id: string; lead: number; code: string; step: number; turn: number; spots: string; talk: number; done: number; created: number; updated: number; begun: number };
+type Crew = { id: string; item_id: string; lead: number; code: string; step: number; turn: number; spots: string; talk: number; done: number; created: number; updated: number; begun: number; rested: number; saved: number; rest_by: number };
 type Person = { character_id: number; state: string; near: string; joined: number; seen: number; pl: number; team: number; name: string; world: string; first: string | null; last: string | null };
 
 const newCode = () => { const a = "ABCDEFGHJKMNPQRSTUVWXYZ23456789", r = crypto.getRandomValues(new Uint8Array(6)); return "G-" + [...r].map((x) => a[x % a.length]).join(""); };
@@ -55,7 +55,7 @@ async function state(env: Env, id: string, me: number): Promise<Obj> {
   const t = now(), shown = (p: Person) => `${p.first ?? ""} ${p.last ?? ""}`.trim() || p.name;
   const q = await env.DB.prepare("SELECT i.name, coalesce(q.adult, 0) AS adult FROM items i LEFT JOIN quests q ON q.item_id = i.id WHERE i.id = ?").bind(c.item_id).first<Obj>();
   return {
-    id, item: c.item_id, name: q?.name ?? "", adult: q?.adult === 1, code: c.code, step: c.step, turn: c.turn, talk: c.talk, done: c.done === 1, spots: JSON.parse(c.spots), since: c.begun ? t - c.begun : 0,
+    id, item: c.item_id, name: q?.name ?? "", adult: q?.adult === 1, code: c.code, step: c.step, turn: c.turn, talk: c.talk, done: c.done === 1, spots: JSON.parse(c.spots), since: c.begun ? t - c.begun : 0, rested: c.rested, saved: c.saved, restBy: c.rest_by,
     // everyone who's been asked and isn't here: whether they're coming
     guests: list.filter((p) => ['invite', 'yes', 'no'].includes(p.state)).map((p) => ({ id: p.character_id, name: p.name, world: p.world, display: shown(p), says: p.state, partyLead: p.pl === 1, team: p.team })),
     people: list.filter((p) => p.state === "in" || (p.state === "ask" && c.lead === me && t - p.seen < ASK_MS)).map((p) => ({
@@ -167,7 +167,7 @@ export async function crewRoutes(req: Request, env: Env, m: string, path: string
     return json(await state(env, c.id, mine));
   }
 
-  const at = path.match(/^\/crews\/(C-[A-Za-z0-9]+)\/(join|sync|step|spot|talk|lead|admit|drop|leave|invite|answer|mark)$/);
+  const at = path.match(/^\/crews\/(C-[A-Za-z0-9]+)\/(join|sync|step|spot|rest|talk|lead|admit|drop|leave|invite|answer|mark)$/);
   if (!at) return null;
   const [, id, what] = at;
   if (what === "leave") { await leave(env, id, mine); return json({ ok: true }); }
@@ -220,6 +220,13 @@ export async function crewRoutes(req: Request, env: Env, m: string, path: string
     const n = int(b.n, 0, 31);
     const r = await env.DB.prepare("UPDATE crews SET spots = json_insert(spots, '$[#]', ?), updated = ? WHERE id = ? AND turn = ? AND NOT EXISTS (SELECT 1 FROM json_each(spots) WHERE value = ?)").bind(n, now(), id, int(b.turn, 0, 1e9), n).run();
     return json({ first: r.meta.changes > 0 });
+  }
+
+  // somebody's touched a save point: it's for everyone, and so is saving at it
+  if (what === "rest") {
+    const save = b.save === true ? 1 : 0;
+    await env.DB.prepare("UPDATE crews SET rested = rested + ?, saved = saved + ?, rest_by = ?, updated = ? WHERE id = ?").bind(1 - save, save, mine, now(), id).run();
+    return json(await state(env, id, mine));
   }
 
   // the leader's talking to someone: everyone near hears it

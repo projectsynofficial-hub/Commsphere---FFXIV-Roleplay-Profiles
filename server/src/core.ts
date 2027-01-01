@@ -242,6 +242,10 @@ const LATE_COLUMNS = [
   // quest groups: when this stage began, who leads a party, and whose party the rest are in
   "ALTER TABLE crews ADD COLUMN begun INTEGER NOT NULL DEFAULT 0",
   "ALTER TABLE crew_people ADD COLUMN pl INTEGER NOT NULL DEFAULT 0",
+  // and how often somebody's used a save point for all of them, and who did last
+  "ALTER TABLE crews ADD COLUMN rested INTEGER NOT NULL DEFAULT 0",
+  "ALTER TABLE crews ADD COLUMN saved INTEGER NOT NULL DEFAULT 0",
+  "ALTER TABLE crews ADD COLUMN rest_by INTEGER NOT NULL DEFAULT 0",
   "ALTER TABLE crew_people ADD COLUMN team INTEGER NOT NULL DEFAULT 0",
   // so the directory and Tonight stay quick with a lot of people in them
   "CREATE INDEX IF NOT EXISTS characters_lfrp ON characters(seen) WHERE lfrp = 1",
@@ -252,7 +256,7 @@ const LATE_COLUMNS = [
 const LATE_TABLES = [
   "CREATE TABLE IF NOT EXISTS parked ( character_id INTEGER PRIMARY KEY, id TEXT NOT NULL, world TEXT NOT NULL, territory INTEGER NOT NULL, ward INTEGER NOT NULL DEFAULT 0, instance INTEGER NOT NULL DEFAULT 0, mount INTEGER NOT NULL, gear TEXT NOT NULL DEFAULT '[]', size REAL NOT NULL DEFAULT 1, x REAL NOT NULL, y REAL NOT NULL, z REAL NOT NULL, yaw REAL NOT NULL, created INTEGER NOT NULL )",
   "CREATE INDEX IF NOT EXISTS parked_place ON parked(territory, world)",
-  "CREATE TABLE IF NOT EXISTS crews ( id TEXT PRIMARY KEY, item_id TEXT NOT NULL, lead INTEGER NOT NULL, code TEXT NOT NULL, step INTEGER NOT NULL DEFAULT 0, turn INTEGER NOT NULL DEFAULT 1, spots TEXT NOT NULL DEFAULT '[]', talk INTEGER NOT NULL DEFAULT 0, done INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL, updated INTEGER NOT NULL, begun INTEGER NOT NULL DEFAULT 0 )",
+  "CREATE TABLE IF NOT EXISTS crews ( id TEXT PRIMARY KEY, item_id TEXT NOT NULL, lead INTEGER NOT NULL, code TEXT NOT NULL, step INTEGER NOT NULL DEFAULT 0, turn INTEGER NOT NULL DEFAULT 1, spots TEXT NOT NULL DEFAULT '[]', talk INTEGER NOT NULL DEFAULT 0, done INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL, updated INTEGER NOT NULL, begun INTEGER NOT NULL DEFAULT 0, rested INTEGER NOT NULL DEFAULT 0, saved INTEGER NOT NULL DEFAULT 0, rest_by INTEGER NOT NULL DEFAULT 0 )",
   "CREATE INDEX IF NOT EXISTS crews_code ON crews(code)",
   "CREATE INDEX IF NOT EXISTS crews_lead ON crews(lead)",
   "CREATE TABLE IF NOT EXISTS crew_people ( crew_id TEXT NOT NULL, character_id INTEGER NOT NULL, state TEXT NOT NULL, near TEXT NOT NULL DEFAULT '[]', joined INTEGER NOT NULL, seen INTEGER NOT NULL, pl INTEGER NOT NULL DEFAULT 0, team INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (crew_id, character_id) )",
