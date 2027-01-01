@@ -117,22 +117,31 @@ public static class QuestOverlay
         }
     }
 
-    private static Vector2 pressed;
-    /// <summary>A save point's clicked anywhere on it. Nothing's put over it, so the camera still turns when you drag from there.</summary>
-    private static unsafe void Whole(QuestThing t, Vector3 at, float far)
+    /// <summary>A save point's clicked anywhere on it: the place to click is as big as it is on screen.</summary>
+    private static void Whole(QuestThing t, Vector3 at, float far)
     {
         var (a, b) = (new Vector2(float.MaxValue), new Vector2(float.MinValue));
         foreach (var c in Things.Corners(t, at.Y)) { if (!Plugin.Gui.WorldToScreen(c, out var s, out _)) return; (a, b) = (Vector2.Min(a, s), Vector2.Max(b, s)); }
-        var io = ImGui.GetIO();
-        var over = far < 16 && !io.WantCaptureMouse && !SaveMenu.Open && ImGui.IsMouseHoveringRect(a, b, false);
-        if (over)
+        var vp = ImGui.GetMainViewport();
+        var (x, y) = (Vector2.Max(a, vp.Pos), Vector2.Min(b, vp.Pos + vp.Size));
+        var hov = false;
+        if (far < 16 && !SaveMenu.Open && y.X - x.X > 4 && y.Y - x.Y > 4)
         {
-            var stage = FFXIVClientStructs.FFXIV.Component.GUI.AtkStage.Instance();
-            if (stage != null) stage->AtkCursor.SetCursorType(FFXIVClientStructs.FFXIV.Component.GUI.AtkCursor.CursorType.Clickable, true);
+            ImGui.SetNextWindowPos(x);
+            ImGui.SetNextWindowSize(y - x);
+            ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, Vector2.Zero);
+            ImGui.PushStyleVar(ImGuiStyleVar.WindowMinSize, Vector2.One);
+            if (ImGui.Begin($"##savespot{System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(t)}", ImGuiWindowFlags.NoDecoration | ImGuiWindowFlags.NoBackground | ImGuiWindowFlags.NoSavedSettings | ImGuiWindowFlags.NoMove | ImGuiWindowFlags.NoNav | ImGuiWindowFlags.NoFocusOnAppearing | ImGuiWindowFlags.NoBringToFrontOnFocus))
+            {
+                var hit = ImGui.InvisibleButton("##it", y - x, ImGuiButtonFlags.MouseButtonLeft | ImGuiButtonFlags.MouseButtonRight);
+                hov = ImGui.IsItemHovered();
+                if (hov) ImGui.SetMouseCursor(ImGuiMouseCursor.Hand);
+                if (hit) Things.Click(t);
+            }
+            ImGui.End();
+            ImGui.PopStyleVar(2);
         }
-        if (ImGui.IsMouseClicked(ImGuiMouseButton.Left) || ImGui.IsMouseClicked(ImGuiMouseButton.Right)) pressed = io.MousePos;
-        if (over && (ImGui.IsMouseReleased(ImGuiMouseButton.Left) || ImGui.IsMouseReleased(ImGuiMouseButton.Right)) && Vector2.Distance(pressed, io.MousePos) < 6) Things.Click(t);
-        if (t.Name.Trim() != "" && far < 13) Words(ImGui.GetBackgroundDrawList(), Menu, Workshop.Fill(t.Name), (a.X + b.X) / 2, a.Y - 28 * S, (over ? Gold : LightAqua) with { W = Math.Clamp((13 - far) / 3, over ? 1 : 0, 1) });
+        if (t.Name.Trim() != "" && far < 13) Words(ImGui.GetBackgroundDrawList(), Menu, Workshop.Fill(t.Name), (a.X + b.X) / 2, a.Y - 28 * S, (hov ? Gold : LightAqua) with { W = Math.Clamp((13 - far) / 3, hov ? 1 : 0, 1) });
     }
 
     /// <summary>A twinkle, where the game has nothing of its own to show.</summary>

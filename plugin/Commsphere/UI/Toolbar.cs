@@ -9,7 +9,8 @@ namespace Commsphere.UI;
 /// <summary>The Commsphere icon that stays on screen. A click opens a wheel of spheres round it: the window, your status, your profile, NPCs, and the IC / OOC light.</summary>
 public sealed class Toolbar : Window
 {
-    private static bool open, mods, dragged;
+    private static bool open, mods, dragged, held;
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
     private static DateTime since;
     private static readonly float[] glow = new float[8];
 
@@ -74,7 +75,10 @@ public sealed class Toolbar : Window
         }
         if (clicked && !dragged) { if (open) Shut(); else Open(false); took = true; }
         if (!active && dragged) { dragged = false; cfg.Save(); }
-        if (open && !took && !active && (ImGui.IsMouseClicked(ImGuiMouseButton.Left) && !ImGui.IsAnyItemHovered() || ImGui.IsMouseClicked(ImGuiMouseButton.Right))) Shut();
+        // a click anywhere else shuts it. One on the game isn't passed on to here, so the button itself is asked
+        var down = (GetAsyncKeyState(1) & 0x8000) != 0 || (GetAsyncKeyState(2) & 0x8000) != 0;
+        if (open && !took && !active && down && !held && !ImGui.IsAnyItemHovered()) Shut();
+        held = down;
     }
 
     private static void Open(bool second) { (open, mods, since) = (true, second, DateTime.UtcNow); Array.Clear(glow); Sfx.Request(Sfx.Kind.Open); }
