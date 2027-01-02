@@ -162,7 +162,7 @@ public sealed class PartsWindow : Window
         if (note != "") ImGui.TextColored(Orange, note);
         else if (sending) ImGui.TextColored(Aqua, "Sending your mods. This can take a few minutes, and you can carry on playing.");
         Gap(4);
-        if (!ImGui.BeginChild("##parts", new Vector2(0, 0))) { ImGui.EndChild(); return; }
+        if (!Blitz.BeginChild("##parts", new Vector2(0, 0))) { Blitz.EndChild(); return; }
         if (mine.Count == 0) ImGui.TextColored(Soft, loading ? "Looking..." : "Nobody's asked you to be in a quest yet.");
         foreach (var r in mine.ToList())
         {
@@ -182,7 +182,7 @@ public sealed class PartsWindow : Window
             Gap(4); ImGui.Separator(); Gap(4);
             ImGui.PopID();
         }
-        ImGui.EndChild();
+        Blitz.EndChild();
     }
 
     private void Begin(QuestRole r)

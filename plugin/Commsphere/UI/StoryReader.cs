@@ -106,15 +106,15 @@ public sealed partial class MainWindow
         var cut = !known || storySize.Height > tall + 40 * S;
         var h = cut ? tall : storySize.Height;
         ImGui.SetCursorScreenPos(new Vector2(x0, y));
-        if (ImGui.BeginChild("##storystart", new Vector2(x1 - x0, h), false, ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse))
+        if (Blitz.BeginChild("##storystart", new Vector2(x1 - x0, h), false, ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse))
         {
-            ImGui.SetWindowFontScale(scale);   // reading text a size up
+            Blitz.TextScale(scale);   // reading text a size up
             var first = DL.VtxBuffer.Size;
             ImGui.PushTextWrapPos(x1 - x0);
             CardPanel.Story(card);
             ImGui.PopTextWrapPos();
             storySize = (card.Id, scale, x1 - x0, ImGui.GetCursorScreenPos().Y - y);   // the page needs its height before drawing it: next frame has it
-            ImGui.SetWindowFontScale(Blitz.Fs);
+            Blitz.TextScale(Blitz.Fs);
             if (cut && known)
             {
                 FadeText(first, y + h - 120 * S, y + h - 34 * S);
@@ -123,7 +123,7 @@ public sealed partial class MainWindow
                 if (open) ToggleStory(card);
             }
         }
-        ImGui.EndChild();
+        Blitz.EndChild();
         return y + h;
     }
 
@@ -135,9 +135,9 @@ public sealed partial class MainWindow
         var y0 = Math.Clamp(readFrom, top, bottom - 60 * S) + (top - Math.Clamp(readFrom, top, bottom - 60 * S)) * e;
         ImGui.SetCursorScreenPos(new Vector2(x0 - 6 * S, y0));
         Options.PushFieldStyle();
-        if (ImGui.BeginChild("##storysheet", new Vector2(x1 - x0 + 12 * S, bottom - y0), false, ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse))
+        if (Blitz.BeginChild("##storysheet", new Vector2(x1 - x0 + 12 * S, bottom - y0), false, ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse))
         {
-            ImGui.SetWindowFontScale(Blitz.Fs);
+            Blitz.TextScale(Blitz.Fs);
             var (a, b) = (new Vector2(x0, y0), new Vector2(x1, bottom));
             DL.AddRectFilled(a, b, U(0.01f, 0.05f, 0.15f, 0.55f + 0.29f * e));
             DL.AddRect(a, b, U(BarEdge with { W = 0.45f }), 0, ImDrawFlags.None, 1.2f * S);
@@ -157,15 +157,15 @@ public sealed partial class MainWindow
             if (th > 40 * S)
             {
                 ImGui.SetCursorScreenPos(new Vector2(cx - w / 2, ty));
-                if (ImGui.BeginChild("##storytext", new Vector2(w, th)))
+                if (Blitz.BeginChild("##storytext", new Vector2(w, th)))
                 {
-                    ImGui.SetWindowFontScale(Blitz.Fs * Cfg.ReadingScale);
+                    Blitz.TextScale(Blitz.Fs * Cfg.ReadingScale);
                     var first = DL.VtxBuffer.Size;
                     ImGui.PushTextWrapPos(w - 22 * S);
                     CardPanel.Story(card);
                     ImGui.PopTextWrapPos();
                     ImGui.Dummy(new Vector2(1, 16 * S));
-                    ImGui.SetWindowFontScale(Blitz.Fs);
+                    Blitz.TextScale(Blitz.Fs);
                     (at, end) = (ImGui.GetScrollY(), ImGui.GetScrollMaxY());
                     if (ImGui.GetIO().MouseWheel != 0) readScroll = null;
                     if (readScroll is { } to)
@@ -178,7 +178,7 @@ public sealed partial class MainWindow
                     if (at < end - 2) FadeText(first, ty + th - 70 * S, ty + th - 4 * S);
                     if (at > 2) FadeText(first, ty + 34 * S, ty);
                 }
-                ImGui.EndChild();
+                Blitz.EndChild();
             }
             if (at < end - 2)
             {
@@ -187,7 +187,7 @@ public sealed partial class MainWindow
                 if (more) readScroll = Math.Min(end, (readScroll ?? at) + th * 0.85f);
             }
         }
-        ImGui.EndChild();
+        Blitz.EndChild();
         Options.PopFieldStyle();
     }
 }

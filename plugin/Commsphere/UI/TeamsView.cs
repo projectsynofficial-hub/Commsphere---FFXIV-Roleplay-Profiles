@@ -127,9 +127,9 @@ public sealed partial class MainWindow
         RowLine(lx, lx + lw, top + 50 * S);
         ImGui.SetCursorScreenPos(new Vector2(lx - 40 * S, top + 56 * S));
         Options.PushFieldStyle();
-        if (ImGui.BeginChild("##teamlist", new Vector2(lw + 40 * S, listH)))
+        if (Blitz.BeginChild("##teamlist", new Vector2(lw + 40 * S, listH)))
         {
-            ImGui.SetWindowFontScale(Blitz.Fs);
+            Blitz.TextScale(Blitz.Fs);
             var y = ImGui.GetCursorScreenPos().Y;
             foreach (var (t, nested) in Grouped())
             {
@@ -154,7 +154,7 @@ public sealed partial class MainWindow
             ImGui.SetCursorScreenPos(new Vector2(lx, y));
             ImGui.Dummy(new Vector2(1, 1));
         }
-        ImGui.EndChild();
+        Blitz.EndChild();
 
         var by = top + 56 * S + listH + 14 * S;
         ImGui.SetCursorScreenPos(new Vector2(lx + 10 * S, by));
@@ -264,9 +264,9 @@ public sealed partial class MainWindow
 
         ImGui.SetCursorScreenPos(new Vector2(pMin.X + 10 * S, pMin.Y + 74 * S));
         Options.PushFieldStyle();
-        if (ImGui.BeginChild("##teamedit", new Vector2(pMax.X - pMin.X - 20 * S, pMax.Y - pMin.Y - 84 * S)))
+        if (Blitz.BeginChild("##teamedit", new Vector2(pMax.X - pMin.X - 20 * S, pMax.Y - pMin.Y - 84 * S)))
         {
-            ImGui.SetWindowFontScale(Blitz.Fs);
+            Blitz.TextScale(Blitz.Fs);
             var o = Options.Fit(pMin, pMax, ImGui.GetCursorScreenPos().Y + 4 * S);
             // what sort it is; a Blitzball team is a page of its own that can sit under an FC
             string[] none = ["Pick one"];
@@ -338,7 +338,7 @@ public sealed partial class MainWindow
             d.About = about;
             ImGui.Dummy(new Vector2(1, 10 * S));
         }
-        ImGui.EndChild();
+        Blitz.EndChild();
         Options.PopFieldStyle();
 
         Hints(pMin, max,

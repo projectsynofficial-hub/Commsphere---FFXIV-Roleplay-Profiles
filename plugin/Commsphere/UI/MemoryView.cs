@@ -56,9 +56,9 @@ public sealed partial class MainWindow
         Story.MemoriesSeen();
 
         ImGui.SetCursorScreenPos(new Vector2(lx - 40 * S, top));
-        if (ImGui.BeginChild("##memlist", new Vector2(lw + 52 * S, pMax.Y - top)))
+        if (Blitz.BeginChild("##memlist", new Vector2(lw + 52 * S, pMax.Y - top)))
         {
-            ImGui.SetWindowFontScale(Blitz.Fs);
+            Blitz.TextScale(Blitz.Fs);
             var y = ImGui.GetCursorScreenPos().Y;
             var month = "";
             foreach (var m in list)
@@ -90,7 +90,7 @@ public sealed partial class MainWindow
             ImGui.SetCursorScreenPos(new Vector2(lx, y));
             ImGui.Dummy(new Vector2(1, 1));
         }
-        ImGui.EndChild();
+        Blitz.EndChild();
 
         var page = list.First(m => m.Id == memorySel);
         MemoryDetail(pMin, pMax, page);
@@ -118,9 +118,9 @@ public sealed partial class MainWindow
 
         ImGui.SetCursorScreenPos(new Vector2(x, pMin.Y + 88 * S));
         Options.PushFieldStyle();
-        if (ImGui.BeginChild("##memdetail", new Vector2(right - x + 10 * S, pMax.Y - pMin.Y - 100 * S)))
+        if (Blitz.BeginChild("##memdetail", new Vector2(right - x + 10 * S, pMax.Y - pMin.Y - 100 * S)))
         {
-            ImGui.SetWindowFontScale(Blitz.Fs);
+            Blitz.TextScale(Blitz.Fs);
             var y = ImGui.GetCursorScreenPos().Y;
             var x1 = right - 6 * S;
 
@@ -192,7 +192,7 @@ public sealed partial class MainWindow
             ImGui.SetCursorScreenPos(new Vector2(x, y + 44 * S));
             ImGui.Dummy(new Vector2(1, 1));
         }
-        ImGui.EndChild();
+        Blitz.EndChild();
         Options.PopFieldStyle();
     }
 

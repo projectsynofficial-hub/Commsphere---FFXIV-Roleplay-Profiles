@@ -287,9 +287,9 @@ public static class PetView
             ImGui.SetNextItemWidth(-1);
             ImGui.InputTextWithHint("##picksearch", "Search by name", ref pickSearch, 40);
             ImGui.Checkbox(kind == "mount" ? "Only mounts I have" : "Only minions I have", ref ownedOnly);
-            if (ImGui.BeginChild("##picklist", new Vector2(-1, -1)))
+            if (Blitz.BeginChild("##picklist", new Vector2(-1, -1)))
             {
-                ImGui.SetWindowFontScale(Blitz.Fs);
+                Blitz.TextScale(Blitz.Fs);
                 var q = pickSearch.Trim();
                 foreach (var c in list.Where(c => (q == "" || c.Name.Contains(q, StringComparison.OrdinalIgnoreCase)) && (!ownedOnly || Owned(kind, c.Id))).Take(400))
                 {
@@ -311,7 +311,7 @@ public static class PetView
                     ImGui.SetCursorScreenPos(rp + new Vector2(0, 32 * S));
                 }
             }
-            ImGui.EndChild();
+            Blitz.EndChild();
             ImGui.EndPopup();
         }
         return changed;

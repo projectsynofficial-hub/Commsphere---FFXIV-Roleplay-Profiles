@@ -141,9 +141,9 @@ public sealed partial class MainWindow
         var listW = 230 * S;
         var listH = pMax.Y - listTop - 20 * S;
         ImGui.SetCursorScreenPos(new Vector2(x, listTop));
-        if (ImGui.BeginChild("##shots", new Vector2(listW, listH)))
+        if (Blitz.BeginChild("##shots", new Vector2(listW, listH)))
         {
-            ImGui.SetWindowFontScale(Blitz.Fs);
+            Blitz.TextScale(Blitz.Fs);
             if (picFiles.Count == 0)
             {
                 ImGui.PushTextWrapPos(listW - 8 * S);
@@ -164,7 +164,7 @@ public sealed partial class MainWindow
                     ImGui.SetTooltip($"{f.Name}\n{f.LastWriteTime:MMM d, h:mm tt}");
             }
         }
-        ImGui.EndChild();
+        Blitz.EndChild();
         Options.PopFieldStyle();
 
         var rx = x + listW + 20 * S;

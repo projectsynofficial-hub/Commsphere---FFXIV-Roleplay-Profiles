@@ -286,9 +286,9 @@ public sealed partial class MainWindow
         RowLine(lx, lx + lw, top + 50 * S);
         ImGui.SetCursorScreenPos(new Vector2(lx - 40 * S, top + 56 * S));
         Options.PushFieldStyle();
-        if (ImGui.BeginChild("##boardlist", new Vector2(lw + 40 * S + ImGui.GetStyle().ScrollbarSize + 4 * S, listH)))
+        if (Blitz.BeginChild("##boardlist", new Vector2(lw + 40 * S + ImGui.GetStyle().ScrollbarSize + 4 * S, listH)))
         {
-            ImGui.SetWindowFontScale(Blitz.Fs);
+            Blitz.TextScale(Blitz.Fs);
             var y = ImGui.GetCursorScreenPos().Y;
             var shown = 0;
             foreach (var p in board)
@@ -380,7 +380,7 @@ public sealed partial class MainWindow
             ImGui.SetCursorScreenPos(new Vector2(lx, y));
             ImGui.Dummy(new Vector2(1, 1));
         }
-        ImGui.EndChild();
+        Blitz.EndChild();
         Options.PopFieldStyle();
 
         var by = top + 56 * S + listH + 14 * S;
@@ -496,9 +496,9 @@ public sealed partial class MainWindow
         ImGui.SetCursorScreenPos(new Vector2(x, pMin.Y + 92 * S));
         var w = pMax.X - x - 30 * S;
         Options.PushFieldStyle();
-        if (ImGui.BeginChild("##applicants", new Vector2(w, pMax.Y - pMin.Y - 110 * S)))
+        if (Blitz.BeginChild("##applicants", new Vector2(w, pMax.Y - pMin.Y - 110 * S)))
         {
-            ImGui.SetWindowFontScale(Blitz.Fs);
+            Blitz.TextScale(Blitz.Fs);
             if (applicants.Count == 0)
                 ImGui.TextColored(Soft, Ses.Busy ? "Loading..." : "Nobody yet. Bump the post to bring it back to the top.");
             foreach (var a in applicants)
@@ -551,7 +551,7 @@ public sealed partial class MainWindow
                 RowLine(x, x + w - 10 * S, ImGui.GetCursorScreenPos().Y - 5 * S);
             }
         }
-        ImGui.EndChild();
+        Blitz.EndChild();
         Options.PopFieldStyle();
         Hints(pMin, max, ("B", "Back to the post", () => applicantsFor = null), ("F", "Refresh", () => LoadApplicants(p.Id)));
     }
@@ -634,14 +634,14 @@ public sealed partial class MainWindow
         if (p.Body != "")
         {
             ImGui.SetCursorScreenPos(new Vector2(x, y));
-            if (ImGui.BeginChild("##postbody", new Vector2(w, Math.Max(60 * S, pMax.Y - y - 20 * S))))
+            if (Blitz.BeginChild("##postbody", new Vector2(w, Math.Max(60 * S, pMax.Y - y - 20 * S))))
             {
-                ImGui.SetWindowFontScale(Blitz.Fs);
+                Blitz.TextScale(Blitz.Fs);
                 ImGui.PushTextWrapPos(w - 10 * S);
                 UText(White, p.Body);
                 ImGui.PopTextWrapPos();
             }
-            ImGui.EndChild();
+            Blitz.EndChild();
         }
 
         PostReportPopup(p);
@@ -782,14 +782,14 @@ public sealed partial class MainWindow
         y += 8 * S;
 
         ImGui.SetCursorScreenPos(new Vector2(x, y));
-        if (ImGui.BeginChild("##pfbody", new Vector2(w, Math.Max(60 * S, pMax.Y - y - 40 * S))))
+        if (Blitz.BeginChild("##pfbody", new Vector2(w, Math.Max(60 * S, pMax.Y - y - 40 * S))))
         {
-            ImGui.SetWindowFontScale(Blitz.Fs);
+            Blitz.TextScale(Blitz.Fs);
             ImGui.PushTextWrapPos(w - 10 * S);
             UText(White, p.Description);
             ImGui.PopTextWrapPos();
         }
-        ImGui.EndChild();
+        Blitz.EndChild();
         using (Use(Small))
             TextWrapped(new Vector2(x, pMax.Y - 44 * S), "Tags are a best guess from the listing's text. Join through the game's Party Finder.", Soft, pMax.X - 30 * S);
 
@@ -900,8 +900,8 @@ public sealed partial class MainWindow
         // the form scrolls: every field explains itself underneath
         ImGui.SetCursorScreenPos(new Vector2(pMin.X + 4 * S, pMin.Y + 72 * S));
         Options.PushFieldStyle();
-        ImGui.BeginChild("##postform", new Vector2(pMax.X - pMin.X - 8 * S, pMax.Y - pMin.Y - 78 * S));
-        ImGui.SetWindowFontScale(Blitz.Fs);
+        Blitz.BeginChild("##postform", new Vector2(pMax.X - pMin.X - 8 * S, pMax.Y - pMin.Y - 78 * S));
+        Blitz.TextScale(Blitz.Fs);
         var o = Options.Fit(pMin, pMax, ImGui.GetCursorScreenPos().Y + 8 * S, 460);
         o.Choice("Kind", ref editKind, KindPick, "Recruiting: you're looking for people (draft players, FC members).\nLooking for: you want a team, FC or group.\nAdvert: a venue, shop or service.\nEvent: something happening at a set time.");
         o.Choice("Section", ref editSection, SectionPick, "Blitzball teams sit under Free Company: pick \"FC > Blitzball team\" to draft players or find a team.");
@@ -938,7 +938,7 @@ public sealed partial class MainWindow
         ImGui.InputTextMultiline("##postbodyedit", ref body, 2000, new Vector2(pMax.X - pMin.X - 90 * S, 180 * S));
         d.Body = body;
         ImGui.Dummy(new Vector2(1, 20 * S));
-        ImGui.EndChild();
+        Blitz.EndChild();
         Options.PopFieldStyle();
 
         d.Kind = BoardLabels.Kinds[Math.Clamp(editKind, 0, BoardLabels.Kinds.Length - 1)];

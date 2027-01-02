@@ -107,7 +107,7 @@ public sealed class TargetStrip : Window
             return;
         var scale = Math.Clamp(Plugin.Config.TargetCardScale, 0.6f, 2f);
         S = ImGuiHelpers.GlobalScale * scale;
-        ImGui.SetWindowFontScale(scale);
+        Blitz.TextScale(scale);
         var key = Configuration.Key(name, world);
         var hidden = MainWindow.IsMatureHidden(key, p.Card);
         var pos = ImGui.GetCursorScreenPos();
@@ -121,7 +121,7 @@ public sealed class TargetStrip : Window
         }
         ImGui.SetCursorScreenPos(pos);
         ImGui.Dummy(size);
-        ImGui.SetWindowFontScale(1);
+        Blitz.TextScale(1);
     }
 
     /// <summary>The X in the corner and the grip in the other, there while you're pointing at the card. True if the mouse is busy with one of them.</summary>

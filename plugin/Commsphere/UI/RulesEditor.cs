@@ -306,10 +306,10 @@ public sealed partial class MainWindow
         if (!ImGui.BeginPopup($"pick{id}")) return;
         ImGui.SetNextItemWidth(220 * S);
         ImGui.InputTextWithHint("##filter", "Type to find", ref pickFilter, 30);
-        if (ImGui.BeginChild("##list", new Vector2(220 * S, 260 * S)))
+        if (Blitz.BeginChild("##list", new Vector2(220 * S, 260 * S)))
             foreach (var x in all.Where(x => x.Name.Contains(pickFilter, StringComparison.OrdinalIgnoreCase)))
                 if (ImGui.Selectable($"{x.Name}##{x.Id}", x.Id == v)) { value = x.Id; ImGui.CloseCurrentPopup(); }
-        ImGui.EndChild();
+        Blitz.EndChild();
         ImGui.EndPopup();
     }
 

@@ -88,7 +88,7 @@ public sealed class DocumentWindow : Window
         var pad = 28 * S;
         using (Use(Menu))
         {
-            ImGui.SetWindowFontScale(Plugin.Config.UiScale);
+            Blitz.TextScale(Plugin.Config.UiScale);
             Text(new Vector2(min.X + pad, min.Y + 16 * S), Fit(doc.Name, max.X - min.X - pad * 2 - 30 * S), doc.Data.Style == "sphere" ? Gold : ink, false);
         }
         var cx = new Vector2(max.X - 36 * S, min.Y + 14 * S);
@@ -109,12 +109,12 @@ public sealed class DocumentWindow : Window
         ImGui.SetCursorScreenPos(areaMin);
         ImGui.PushStyleColor(ImGuiCol.ChildBg, new Vector4(0, 0, 0, 0));
         ImGui.PushStyleColor(ImGuiCol.ScrollbarBg, new Vector4(0, 0, 0, 0));
-        if (ImGui.BeginChild("##docpage", areaMax - areaMin))
+        if (Blitz.BeginChild("##docpage", areaMax - areaMin))
         {
-            ImGui.SetWindowFontScale(Plugin.Config.UiScale);
+            Blitz.TextScale(Plugin.Config.UiScale);
             using (Use(Body))
             {
-                ImGui.SetWindowFontScale(Plugin.Config.UiScale * Plugin.Config.ReadingScale / 1.25f);
+                Blitz.TextScale(Plugin.Config.UiScale * Plugin.Config.ReadingScale / 1.25f);
                 ImGui.PushTextWrapPos(ImGui.GetContentRegionAvail().X);
                 var d = doc;
                 Markup(Cues.Links(Cues.Shape(pages[page], doc)), ink, name =>
@@ -126,7 +126,7 @@ public sealed class DocumentWindow : Window
                 ImGui.PopTextWrapPos();
             }
         }
-        ImGui.EndChild();
+        Blitz.EndChild();
         ImGui.PopStyleColor(2);
 
         // page turner
@@ -134,7 +134,7 @@ public sealed class DocumentWindow : Window
         var mid = (min.X + max.X) / 2;
         using (Use(Small))
         {
-            ImGui.SetWindowFontScale(Plugin.Config.UiScale);
+            Blitz.TextScale(Plugin.Config.UiScale);
             var label = pages.Count > 1 ? $"Page {page + 1} / {pages.Count}" : doc.Maker != "" ? $"by {doc.Maker}" : "";
             var ls = Measure(label);
             Text(new Vector2(mid - ls.X / 2, by + 6 * S), label, ink with { W = 0.85f }, false);
@@ -333,9 +333,9 @@ public sealed class DialogueWindow : Window
         float endY;
         using (Use(Body))
         {
-            ImGui.SetWindowFontScale(Plugin.Config.ReadingScale / 1.25f * 1.05f);
+            Blitz.TextScale(Plugin.Config.ReadingScale / 1.25f * 1.05f);
             endY = TextWrapped(new Vector2(tx, ty), text[..Math.Min(full, (int)shown)], White, max.X - 34 * S);
-            ImGui.SetWindowFontScale(1f);
+            Blitz.TextScale(1f);
         }
 
         // answers, or a little "more" mark

@@ -598,7 +598,7 @@ public sealed partial class MainWindow
         Options.PushFieldStyle();
         if (ImGui.BeginPopup("aurapop"))
         {
-            ImGui.SetWindowFontScale(Blitz.Fs);
+            Blitz.TextScale(Blitz.Fs);
             Options.VioletTitle("Conditions");
             ImGui.TextColored(Aqua, "Lasts");
             ImGui.SameLine();

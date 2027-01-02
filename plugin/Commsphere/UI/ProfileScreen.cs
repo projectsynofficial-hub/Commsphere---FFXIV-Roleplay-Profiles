@@ -692,9 +692,9 @@ public sealed partial class MainWindow
         var room = bottom - top;
         var pitch = Math.Clamp(room / Math.Max(4, down), 44 * S, 66 * S);
         ImGui.SetCursorScreenPos(new Vector2(x0, top));
-        if (ImGui.BeginChild("##ffxstats", new Vector2(x1 - x0 + 10 * S, Math.Max(60 * S, room))))
+        if (Blitz.BeginChild("##ffxstats", new Vector2(x1 - x0 + 10 * S, Math.Max(60 * S, room))))
         {
-            ImGui.SetWindowFontScale(Blitz.Fs);
+            Blitz.TextScale(Blitz.Fs);
             var o = ImGui.GetCursorScreenPos();
             var side = (x1 - x0) * 0.02f;
             var between = (x1 - x0) * 0.05f;
@@ -716,7 +716,7 @@ public sealed partial class MainWindow
             ImGui.SetCursorScreenPos(new Vector2(o.X, o.Y + 12 * S + down * pitch));
             ImGui.Dummy(new Vector2(1, 1));
         }
-        ImGui.EndChild();
+        Blitz.EndChild();
     }
 
     /// <summary>One stat as the game draws it: a purple bar that fades out at both ends, the name in the middle, the number in a round dark badge near the right.</summary>
@@ -873,9 +873,9 @@ public sealed partial class MainWindow
 
         ImGui.SetCursorScreenPos(childMin);
         Options.PushFieldStyle();
-        if (ImGui.BeginChild("##profstats", childMax - childMin))
+        if (Blitz.BeginChild("##profstats", childMax - childMin))
         {
-            ImGui.SetWindowFontScale(Blitz.Fs);
+            Blitz.TextScale(Blitz.Fs);
             var sx0 = childMin.X + 6 * S;
             var sx1 = childMin.X + ImGui.GetContentRegionAvail().X - 8 * S;
             var cy = ImGui.GetCursorScreenPos().Y + 6 * S;
@@ -1080,7 +1080,7 @@ public sealed partial class MainWindow
             ImGui.SetCursorScreenPos(new Vector2(sx0, cy));
             ImGui.Dummy(new Vector2(1, 1));
         }
-        ImGui.EndChild();
+        Blitz.EndChild();
         Options.PopFieldStyle();
     }
 
@@ -1130,9 +1130,9 @@ public sealed partial class MainWindow
         var rest = Workshop.Slots.Where(sl => sl.Key != "weapon" && sl.Key != "body").ToArray();
         ImGui.SetCursorScreenPos(new Vector2(lx0, listTop));
         Options.PushFieldStyle();
-        if (ImGui.BeginChild("##eqlist", new Vector2(colW + 6 * S, MathF.Max(60 * S, bottom - listTop))))
+        if (Blitz.BeginChild("##eqlist", new Vector2(colW + 6 * S, MathF.Max(60 * S, bottom - listTop))))
         {
-            ImGui.SetWindowFontScale(Blitz.Fs);
+            Blitz.TextScale(Blitz.Fs);
             var o = ImGui.GetCursorScreenPos();
             var rh = 30 * S;
             for (var i = 0; i < rest.Length; i++)
@@ -1143,7 +1143,7 @@ public sealed partial class MainWindow
             ImGui.SetCursorScreenPos(new Vector2(o.X, o.Y + rest.Length * (rh + 6 * S)));
             ImGui.Dummy(new Vector2(1, 1));
         }
-        ImGui.EndChild();
+        Blitz.EndChild();
         Options.PopFieldStyle();
 
         // right: what the picked piece does
@@ -1350,9 +1350,9 @@ public sealed partial class MainWindow
         ImGui.SetCursorScreenPos(new Vector2(x0 - 6 * S, y));
         float at = 0, most = 0;
         var mid2 = (x0 + x1) / 2;
-        if (ImGui.BeginChild("##theirinv", new Vector2(x1 - x0 + 12 * S, MathF.Max(60 * S, bottom - y)), false, ImGuiWindowFlags.NoScrollbar))
+        if (Blitz.BeginChild("##theirinv", new Vector2(x1 - x0 + 12 * S, MathF.Max(60 * S, bottom - y)), false, ImGuiWindowFlags.NoScrollbar))
         {
-            ImGui.SetWindowFontScale(Blitz.Fs);
+            Blitz.TextScale(Blitz.Fs);
             var o = ImGui.GetCursorScreenPos();
             var cw = (x1 - x0) / 2 - 22 * S;
             var rh = 48 * S;
@@ -1379,7 +1379,7 @@ public sealed partial class MainWindow
             ImGui.Dummy(new Vector2(1, 1));
             (at, most) = (ImGui.GetScrollY(), ImGui.GetScrollMaxY());
         }
-        ImGui.EndChild();
+        Blitz.EndChild();
         // the bar between the columns, black with the part you're at in silver
         DL.AddRectFilled(new Vector2(mid2 - 3 * S, y), new Vector2(mid2 + 3 * S, bottom), U(0.01f, 0.02f, 0.08f, 0.9f));
         var tall = bottom - y;
@@ -1683,9 +1683,9 @@ public sealed partial class MainWindow
         if (childMax.Y - childMin.Y < 60 * S) return;
         ImGui.SetCursorScreenPos(childMin);
         Options.PushFieldStyle();
-        if (ImGui.BeginChild("##petbody", childMax - childMin))
+        if (Blitz.BeginChild("##petbody", childMax - childMin))
         {
-            ImGui.SetWindowFontScale(Blitz.Fs);
+            Blitz.TextScale(Blitz.Fs);
             var sx0 = childMin.X + 6 * S;
             var sx1 = childMin.X + ImGui.GetContentRegionAvail().X - 8 * S;
             var cy = ImGui.GetCursorScreenPos().Y + 6 * S;
@@ -1714,9 +1714,9 @@ public sealed partial class MainWindow
                     using (Use(Menu)) Text(new Vector2(sx0 + gs + 14 * S, cy), gl.Title, Gold);
                     ImGui.SetCursorScreenPos(new Vector2(sx0 + gs + 14 * S, cy + 28 * S));
                     WrapAt(sx1);
-                    ImGui.SetWindowFontScale(Blitz.Fs * Cfg.ReadingScale);
+                    Blitz.TextScale(Blitz.Fs * Cfg.ReadingScale);
                     UText(White, gl.Text);
-                    ImGui.SetWindowFontScale(Blitz.Fs);
+                    Blitz.TextScale(Blitz.Fs);
                     ImGui.PopTextWrapPos();
                     cy = Math.Max(cy + gs + 14 * S, ImGui.GetItemRectMax().Y + 14 * S);
                 }
@@ -1727,16 +1727,16 @@ public sealed partial class MainWindow
                 cy = SubHeading(sx0, sx1, cy, "About");
                 ImGui.SetCursorScreenPos(new Vector2(sx0 + 4 * S, cy));
                 WrapAt(sx1);
-                ImGui.SetWindowFontScale(Blitz.Fs * Cfg.ReadingScale);
+                Blitz.TextScale(Blitz.Fs * Cfg.ReadingScale);
                 Markup(pet.Data.About, White);
-                ImGui.SetWindowFontScale(Blitz.Fs);
+                Blitz.TextScale(Blitz.Fs);
                 ImGui.PopTextWrapPos();
                 cy = ImGui.GetCursorScreenPos().Y + 10 * S;
             }
             ImGui.SetCursorScreenPos(new Vector2(sx0, cy));
             ImGui.Dummy(new Vector2(1, 1));
         }
-        ImGui.EndChild();
+        Blitz.EndChild();
         Options.PopFieldStyle();
     }
 

@@ -153,7 +153,7 @@ public sealed class SceneWindow : Window
 
         ImGui.Dummy(new Vector2(1, 6 * S));
         var listH = ImGui.GetContentRegionAvail().Y - 74 * S;
-        if (ImGui.BeginChild("##rolls", new Vector2(w, Math.Max(60 * S, listH))))
+        if (Blitz.BeginChild("##rolls", new Vector2(w, Math.Max(60 * S, listH))))
         {
             // chat rolls, plus any from people still on 1.0.0, newest first
             var rolls = Scenes.ChatRolls
@@ -172,7 +172,7 @@ public sealed class SceneWindow : Window
             }
             if (rolls.Count == 0) ImGui.TextColored(Soft, "No rolls yet.");
         }
-        ImGui.EndChild();
+        Blitz.EndChild();
 
         var log = cfg.SceneLog;
         if (ImGui.Checkbox("Keep a log of this scene (on this PC only)", ref log)) { cfg.SceneLog = log; cfg.Save(); }

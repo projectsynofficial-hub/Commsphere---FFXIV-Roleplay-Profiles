@@ -135,9 +135,9 @@ public sealed class EditView
         var areaMin = new Vector2(x0 - 10 * S, top + 36 * S);
         var areaMax = new Vector2(x1 + 10 * S, max.Y - 70 * S);
         ImGui.SetCursorScreenPos(areaMin);
-        if (ImGui.BeginChild("##editArea", areaMax - areaMin))
+        if (Blitz.BeginChild("##editArea", areaMax - areaMin))
         {
-            ImGui.SetWindowFontScale(Blitz.Fs);
+            Blitz.TextScale(Blitz.Fs);
             var o0 = ImGui.GetCursorScreenPos() + new Vector2(10 * S, 6 * S);
             var w = areaMax.X - areaMin.X - 36 * S;
             float endY;
@@ -160,7 +160,7 @@ public sealed class EditView
             ImGui.SetCursorScreenPos(new Vector2(o0.X, endY));
             ImGui.Dummy(new Vector2(1, 24 * S));
         }
-        ImGui.EndChild();
+        Blitz.EndChild();
         Options.PopFieldStyle();
 
         if (!keep)
@@ -177,12 +177,12 @@ public sealed class EditView
         DL.AddRectFilled(a, b, U(0.02f, 0.08f, 0.2f, 0.55f), 6 * S);
         DL.AddRect(a, b, U(0.55f, 0.9f, 1f, 0.35f), 6 * S, ImDrawFlags.None, 1.2f * S);
         DL.AddRectFilled(a, new Vector2(b.X, a.Y + 30 * S), U(0.30f, 0.18f, 0.75f, 0.55f), 6 * S);
-        using (Use(Menu))
+        using (Use(Small))
         {
-            ImGui.SetWindowFontScale(Blitz.Fs * 0.85f);
+            Blitz.TextScale(Blitz.Fs);
             Text(a + new Vector2(14 * S, 5 * S), title, Gold);
             var tw = Measure(title).X;
-            ImGui.SetWindowFontScale(Blitz.Fs);
+            Blitz.TextScale(Blitz.Fs);
             if (sub != "")
                 using (Use(Small)) Text(a + new Vector2(26 * S + tw, 8 * S), sub, new Vector4(0.85f, 0.88f, 1f, 0.75f));
         }
@@ -798,9 +798,9 @@ public sealed class EditView
             var list = ThemeSong.Tracks();
             if (list.Count == 0)
                 ImGui.TextWrapped("Orchestrion didn't send its song list. Try again in a moment.");
-            if (ImGui.BeginChild("##themelist", new Vector2(0, 0)))
+            if (Blitz.BeginChild("##themelist", new Vector2(0, 0)))
             {
-                ImGui.SetWindowFontScale(Blitz.Fs);
+                Blitz.TextScale(Blitz.Fs);
                 var q = themeSearch.Trim();
                 foreach (var t in list)
                 {
@@ -815,7 +815,7 @@ public sealed class EditView
                     if (t.Where != "" && ImGui.IsItemHovered()) ImGui.SetTooltip(t.Where);
                 }
             }
-            ImGui.EndChild();
+            Blitz.EndChild();
             ImGui.EndPopup();
         }
         ImGui.SetCursorScreenPos(new Vector2(start.X, start.Y + 4 * S));
@@ -932,9 +932,9 @@ public sealed class EditView
         DL.AddRectFilled(pMin, pMax, U(Backgrounds.Tints[Math.Clamp(a.Background, 0, Backgrounds.Tints.Length - 1)]));
         DL.AddRect(pMin, pMax, U(0.45f, 0.9f, 1f, 0.45f));
         ImGui.SetCursorScreenPos(pMin + new Vector2(10 * S));
-        if (ImGui.BeginChild("##preview", pMax - pMin - new Vector2(20 * S)))
+        if (Blitz.BeginChild("##preview", pMax - pMin - new Vector2(20 * S)))
         {
-            ImGui.SetWindowFontScale(Blitz.Fs);
+            Blitz.TextScale(Blitz.Fs);
             ImGui.PushTextWrapPos(ImGui.GetContentRegionAvail().X);
             if (a.Template == 2) foreach (var f in a.Frames) CardPanel.Frame(f);
             else if (a.Template == 3)
@@ -950,7 +950,7 @@ public sealed class EditView
             else Markup(a.Text, White);
             ImGui.PopTextWrapPos();
         }
-        ImGui.EndChild();
+        Blitz.EndChild();
         o.Y = pMax.Y + 16 * S;
         if (Options.Help == "")
             Options.Help = "Type on the left, see it on the right. Tags work like Total RP 3.";

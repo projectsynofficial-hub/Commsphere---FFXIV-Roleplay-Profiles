@@ -59,7 +59,7 @@ public sealed partial class MainWindow
         Options.PushFieldStyle();
         if (ImGui.BeginPopup("##quickpop"))
         {
-            ImGui.SetWindowFontScale(Blitz.Fs);
+            Blitz.TextScale(Blitz.Fs);
             Options.VioletTitle(q.Title);
             var save = false;
             for (var i = 0; i < q.Fields.Count; i++)
@@ -79,9 +79,9 @@ public sealed partial class MainWindow
             {
                 ImGui.Dummy(new Vector2(q.W, 2 * S));
                 var scroll = q.Picks.Count > shown;
-                if (!scroll || ImGui.BeginChild("##qlist", new Vector2(q.W, shown * rowH)))
+                if (!scroll || Blitz.BeginChild("##qlist", new Vector2(q.W, shown * rowH)))
                 {
-                    ImGui.SetWindowFontScale(Blitz.Fs);
+                    Blitz.TextScale(Blitz.Fs);
                     var o = ImGui.GetCursorScreenPos();
                     for (var i = 0; i < q.Picks.Count; i++)
                     {
@@ -97,7 +97,7 @@ public sealed partial class MainWindow
                     ImGui.SetCursorScreenPos(o + new Vector2(0, q.Picks.Count * rowH));
                     ImGui.Dummy(new Vector2(1, 1));
                 }
-                if (scroll) ImGui.EndChild();
+                if (scroll) Blitz.EndChild();
             }
             ImGui.EndPopup();
         }

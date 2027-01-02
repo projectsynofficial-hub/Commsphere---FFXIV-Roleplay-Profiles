@@ -251,14 +251,14 @@ public sealed partial class MainWindow
         Pane(a, b, title);
         ImGui.SetCursorScreenPos(a + new Vector2(16, 40) * S);
         Options.PushFieldStyle();
-        if (ImGui.BeginChild(id, b - a - new Vector2(24, 50) * S))
+        if (Blitz.BeginChild(id, b - a - new Vector2(24, 50) * S))
         {
-            ImGui.SetWindowFontScale(Blitz.Fs);
+            Blitz.TextScale(Blitz.Fs);
             ImGui.PushTextWrapPos(b.X - a.X - 44 * S);
             UText(White, text);
             ImGui.PopTextWrapPos();
         }
-        ImGui.EndChild();
+        Blitz.EndChild();
         Options.PopFieldStyle();
     }
 
@@ -383,9 +383,9 @@ public sealed partial class MainWindow
 
         ImGui.SetCursorScreenPos(new Vector2(x0 + 6 * S, y + 36 * S));
         Options.PushFieldStyle();
-        if (ImGui.BeginChild("##gmembers", new Vector2(lw - 12 * S, bottom - y - 44 * S)))
+        if (Blitz.BeginChild("##gmembers", new Vector2(lw - 12 * S, bottom - y - 44 * S)))
         {
-            ImGui.SetWindowFontScale(Blitz.Fs);
+            Blitz.TextScale(Blitz.Fs);
             var ry = ImGui.GetCursorScreenPos().Y;
             var h = 32 * S;
             // people waiting for an answer come first, for whoever runs it
@@ -422,7 +422,7 @@ public sealed partial class MainWindow
             ImGui.SetCursorScreenPos(new Vector2(x0 + 12 * S, ry));
             ImGui.Dummy(new Vector2(1, 1));
         }
-        ImGui.EndChild();
+        Blitz.EndChild();
         Options.PopFieldStyle();
 
         var pick = list.FirstOrDefault(m => m.Id == memberPick);
@@ -523,9 +523,9 @@ public sealed partial class MainWindow
             using (Use(Menu)) Text(new Vector2(x, gy), "At a Glance", Gold);
             ImGui.SetCursorScreenPos(new Vector2(x, gy + 30 * S));
             Options.PushFieldStyle();
-            if (ImGui.BeginChild("##gmglance", new Vector2(b.X - x - 16 * S, Math.Max(40 * S, b.Y - gy - 44 * S))))
+            if (Blitz.BeginChild("##gmglance", new Vector2(b.X - x - 16 * S, Math.Max(40 * S, b.Y - gy - 44 * S))))
             {
-                ImGui.SetWindowFontScale(Blitz.Fs);
+                Blitz.TextScale(Blitz.Fs);
                 ImGui.PushTextWrapPos(b.X - x - 40 * S);
                 foreach (var g in card.Misc.Glances.Where(g => g.On && (g.Title != "" || g.Text != "")))
                 {
@@ -535,7 +535,7 @@ public sealed partial class MainWindow
                 }
                 ImGui.PopTextWrapPos();
             }
-            ImGui.EndChild();
+            Blitz.EndChild();
             Options.PopFieldStyle();
         }
         else if (prof is { Found: true } && card == null)
@@ -554,9 +554,9 @@ public sealed partial class MainWindow
         }
         ImGui.SetCursorScreenPos(new Vector2(x0 + 14 * S, y + 12 * S));
         Options.PushFieldStyle();
-        if (ImGui.BeginChild("##gposts", new Vector2(x1 - x0 - 28 * S, bottom - y - 24 * S)))
+        if (Blitz.BeginChild("##gposts", new Vector2(x1 - x0 - 28 * S, bottom - y - 24 * S)))
         {
-            ImGui.SetWindowFontScale(Blitz.Fs);
+            Blitz.TextScale(Blitz.Fs);
             var ry = ImGui.GetCursorScreenPos().Y;
             foreach (var p in t.Posts)
             {
@@ -573,7 +573,7 @@ public sealed partial class MainWindow
             ImGui.SetCursorScreenPos(new Vector2(x0 + 18 * S, ry));
             ImGui.Dummy(new Vector2(1, 1));
         }
-        ImGui.EndChild();
+        Blitz.EndChild();
         Options.PopFieldStyle();
     }
 
@@ -743,9 +743,9 @@ public sealed partial class MainWindow
                 foreach (var p in people)
                     if (ImGui.Selectable($"{Disguise.Of($"{p.Name} @ {p.World}")}##inv{p.Name}{p.World}", false, ImGuiSelectableFlags.DontClosePopups)) Send(p.Name, p.World);
             }
-            if (ImGui.BeginChild("##ginvlist", new Vector2(360 * S, 260 * S)))
+            if (Blitz.BeginChild("##ginvlist", new Vector2(360 * S, 260 * S)))
             {
-                ImGui.SetWindowFontScale(Blitz.Fs);
+                Blitz.TextScale(Blitz.Fs);
                 var ours = fcFound.Where(Out).ToList();
                 if (ours.Count > 0 && Options.Btn($"Invite Whole FC ({ours.Count})"))
                     Ses.Act(api => api.InviteMany(t.Id, ours), r => teamSel = r, r => r.Sent == 0 ? "Nobody new to invite." : r.Sent == 1 ? "Invited 1 person." : $"Invited {r.Sent} people.");
@@ -755,7 +755,7 @@ public sealed partial class MainWindow
                     ImGui.TextColored(Soft, fcSize == 0 ? "You're not in a Free Company, or its list hasn't loaded." : "Everyone in your FC who's on Commsphere is here already.");
                 Group("Near you", nearby.Where(p => p.Found).Select(p => (p.Name, p.World)).Where(Out).ToList());
             }
-            ImGui.EndChild();
+            Blitz.EndChild();
             ImGui.EndPopup();
         }
         Options.PopFieldStyle();

@@ -73,9 +73,9 @@ public sealed partial class MainWindow
         ColumnHeader(lx, lw, listTop - 10 * S, "Reported", "What", "Count");
         ImGui.SetCursorScreenPos(new Vector2(lx - 40 * S, listTop + 2 * S));
         Options.PushFieldStyle();
-        if (ImGui.BeginChild("##reports", new Vector2(lw + 40 * S, listH)))
+        if (Blitz.BeginChild("##reports", new Vector2(lw + 40 * S, listH)))
         {
-            ImGui.SetWindowFontScale(Blitz.Fs);
+            Blitz.TextScale(Blitz.Fs);
             var y = ImGui.GetCursorScreenPos().Y;
             foreach (var r in reports)
             {
@@ -94,7 +94,7 @@ public sealed partial class MainWindow
             ImGui.SetCursorScreenPos(new Vector2(lx, y));
             ImGui.Dummy(new Vector2(1, 1));
         }
-        ImGui.EndChild();
+        Blitz.EndChild();
         Options.PopFieldStyle();
 
         Panel(pMin, pMax);
@@ -196,9 +196,9 @@ public sealed partial class MainWindow
         ColumnHeader(lx, lw, listTop - 10 * S, "Moderator", "World", "");
         ImGui.SetCursorScreenPos(new Vector2(lx - 40 * S, listTop + 2 * S));
         Options.PushFieldStyle();
-        if (ImGui.BeginChild("##modteam", new Vector2(lw + 40 * S, FillList(listTop + 2 * S, pMax, 24 * S, 7))))
+        if (Blitz.BeginChild("##modteam", new Vector2(lw + 40 * S, FillList(listTop + 2 * S, pMax, 24 * S, 7))))
         {
-            ImGui.SetWindowFontScale(Blitz.Fs);
+            Blitz.TextScale(Blitz.Fs);
             var y = ImGui.GetCursorScreenPos().Y;
             for (var i = 0; i < Moderators.All.Count; i++)
             {
@@ -218,7 +218,7 @@ public sealed partial class MainWindow
             ImGui.SetCursorScreenPos(new Vector2(lx, y));
             ImGui.Dummy(new Vector2(1, 1));
         }
-        ImGui.EndChild();
+        Blitz.EndChild();
 
         Panel(pMin, pMax);
         var x = pMin.X + 30 * S;

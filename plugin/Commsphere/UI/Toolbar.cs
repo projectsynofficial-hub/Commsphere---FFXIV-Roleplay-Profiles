@@ -54,7 +54,7 @@ public sealed class Toolbar : Window
         GameCursor.Mark();
         var cfg = Plugin.Config;
         S = ImGuiHelpers.GlobalScale * cfg.ToolbarScale;
-        ImGui.SetWindowFontScale(cfg.ToolbarScale);
+        Blitz.TextScale(cfg.ToolbarScale);
         var mid = new Vector2(cfg.ToolbarX, cfg.ToolbarY) + new Vector2(Icon / 2 * S);
         var took = false;
         if (open)

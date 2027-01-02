@@ -250,10 +250,10 @@ public sealed class QuestMap
         {
             ImGui.SetNextItemWidth(260 * S);
             ImGui.InputTextWithHint("##qzf", "Type to find", ref find, 40);
-            if (ImGui.BeginChild("##qzl", new Vector2(260 * S, 300 * S)))
+            if (Blitz.BeginChild("##qzl", new Vector2(260 * S, 300 * S)))
                 foreach (var z in Zones().Where(z => z.Name.Contains(find, StringComparison.CurrentCultureIgnoreCase)))
                     if (ImGui.Selectable($"{z.Name}##{z.Id}", z.Id == zone)) { zone = z.Id; zoom = -1; ImGui.CloseCurrentPopup(); }
-            ImGui.EndChild();
+            Blitz.EndChild();
             ImGui.EndPopup();
         }
 

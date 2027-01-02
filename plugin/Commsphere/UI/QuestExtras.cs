@@ -109,7 +109,7 @@ public sealed partial class MainWindow
         {
             ImGui.SetNextItemWidth(300 * S);
             ImGui.InputTextWithHint("##df", "Type to find", ref dropFind, 40);
-            if (ImGui.BeginChild("##dl", new Vector2(300 * S, 320 * S)))
+            if (Blitz.BeginChild("##dl", new Vector2(300 * S, 320 * S)))
             {
                 bool Has(string n) => n.Contains(dropFind.Trim(), StringComparison.CurrentCultureIgnoreCase);
                 foreach (var (key, name) in BattleItems.Names.Select(n => (n, BattleItems.NameOf(n))).Concat(Workshop.Mine.Where(m => !m.IsQuest && m.Id != "").Select(m => (m.Id, m.Name))).Where(k => Has(k.Item2)))
@@ -120,7 +120,7 @@ public sealed partial class MainWindow
                     if (made) ImGui.PopStyleColor();
                 }
             }
-            ImGui.EndChild();
+            Blitz.EndChild();
             ImGui.EndPopup();
         }
         y += l.Count < 10 ? 40 * S : 6 * S;
@@ -256,7 +256,7 @@ public sealed partial class MainWindow
         if (thingRows.Key != key) thingRows = (key, all?.Where(e => e.Group == groups[thingFrom] && e.Name.Contains(thingFind.Trim(), StringComparison.CurrentCultureIgnoreCase)).ToList() ?? []);
         var top = p.Y + 68 * S;
         ImGui.SetCursorScreenPos(new Vector2(p.X, top));
-        if (ImGui.BeginChild("##thlist", new Vector2(size.X, p.Y + size.Y - top)))
+        if (Blitz.BeginChild("##thlist", new Vector2(size.X, p.Y + size.Y - top)))
         {
             var from = ImGui.GetCursorScreenPos();
             var r = p.X + size.X - 14 * S;
@@ -273,7 +273,7 @@ public sealed partial class MainWindow
             ImGui.SetCursorScreenPos(new Vector2(p.X, from.Y + thingRows.Rows.Count * 30 * S));
             ImGui.Dummy(Vector2.One);
         }
-        ImGui.EndChild();
+        Blitz.EndChild();
         return got;
     }
 }

@@ -183,6 +183,11 @@ public sealed partial class MainWindow : Window
     {
         GameCursor.Mark();
         lastSize = ImGui.GetWindowSize() / ImGuiHelpers.GlobalScale;
+        // dragged smaller than the layout needs: draw everything smaller, the same way a lower UI scale would. The words shrink
+        // less than the boxes do, so they can still be read
+        var fit = Math.Clamp(Math.Min(lastSize.X / DesignSize.X, lastSize.Y / DesignSize.Y), 0.3f, 1f);
+        S = Cfg.UiScale * fit * ImGuiHelpers.GlobalScale;
+        Blitz.MainFs(Cfg.UiScale * Math.Min(MathF.Pow(fit, 0.7f), fit * 1.12f));
         using (Use(Body))
             DrawPage();
         var wmin = ImGui.GetWindowPos();
@@ -194,12 +199,7 @@ public sealed partial class MainWindow : Window
 
     private void DrawPage()
     {
-        // dragged smaller than the layout needs: draw everything smaller, the same way a lower UI scale would
-        var winSize = ImGui.GetWindowSize() / ImGuiHelpers.GlobalScale;
-        var fit = Math.Clamp(Math.Min(winSize.X / DesignSize.X, winSize.Y / DesignSize.Y), 0.3f, 1f);
-        S = Cfg.UiScale * fit * ImGuiHelpers.GlobalScale;
-        Blitz.Fs = Cfg.UiScale * fit;
-        ImGui.SetWindowFontScale(Blitz.Fs);
+        Blitz.TextScale(Blitz.Fs);
         var min = ImGui.GetWindowPos();
         var max = min + ImGui.GetWindowSize();
 
@@ -210,6 +210,9 @@ public sealed partial class MainWindow : Window
             escAt = DateTime.UtcNow;
 
         Backdrop(min, max, Math.Clamp(Cfg.WindowOpacity, 0.2f, 1f));
+        // lists and words are straight on the water on these pages, so it's darker under them
+        if (Page != Page.Party && !ProfileOpen && !GroupOpen)
+            DL.AddRectFilled(new Vector2(min.X, min.Y + 134 * S), max, U(0.01f, 0.05f, 0.18f, 0.5f * Math.Clamp(Cfg.WindowOpacity, 0.2f, 1f)));
         DrawHeader(min, max);
         FriezeBand(min.X, max.X, min.Y + 86 * S);
         bandMin = new Vector2(min.X, min.Y + 86 * S);
@@ -576,11 +579,11 @@ public sealed partial class MainWindow : Window
             if (l.StartsWith("Back") || l is "Cancel" or "Cancel giving" or "Close") continue;   // Back in the header does exactly this
             var danger = l.StartsWith("Delete") || l.StartsWith("Remove") || l.StartsWith("Take down") || l.StartsWith("Leave");
             float w;
-            using (Use(Menu))
+            using (Use(Small))
             {
-                ImGui.SetWindowFontScale(Blitz.Fs * 0.8f);
+                Blitz.TextScale(Blitz.Fs);
                 w = Math.Max(110 * S, Measure(l).X + 34 * S);
-                ImGui.SetWindowFontScale(Blitz.Fs);
+                Blitz.TextScale(Blitz.Fs);
             }
             if (Options.Plate(l, new Vector2(x, y), w, danger))
             {
@@ -852,9 +855,9 @@ public sealed partial class MainWindow : Window
         var listH = FillList(top, pMax, 150 * S, 5);
         ImGui.SetCursorScreenPos(new Vector2(lx - 40 * S, top + 12 * S));
         Options.PushFieldStyle();
-        if (ImGui.BeginChild("##cardlist", new Vector2(lw + 40 * S, listH)))
+        if (Blitz.BeginChild("##cardlist", new Vector2(lw + 40 * S, listH)))
         {
-            ImGui.SetWindowFontScale(Blitz.Fs);
+            Blitz.TextScale(Blitz.Fs);
             var y = ImGui.GetCursorScreenPos().Y;
             foreach (var card in me.Cards.OrderBy(k => k.Id == Ses.Current?.ActiveCard ? 0 : 1))   // the one you're using first
             {
@@ -881,7 +884,7 @@ public sealed partial class MainWindow : Window
             ImGui.Dummy(new Vector2(1, 1));
         }
         ImportPopup();
-        ImGui.EndChild();
+        Blitz.EndChild();
         Options.PopFieldStyle();
 
         var card0 = Ses.CardById(selCard) ?? Ses.CardById(Ses.Current?.ActiveCard) ?? me.Cards.FirstOrDefault();
@@ -994,9 +997,9 @@ public sealed partial class MainWindow : Window
         RowLine(lx, lx + lw, top + 50 * S);
         ImGui.SetCursorScreenPos(new Vector2(lx - 40 * S, top + 56 * S));
         Options.PushFieldStyle();
-        if (ImGui.BeginChild("##dirlist", new Vector2(lw + 40 * S, listH)))
+        if (Blitz.BeginChild("##dirlist", new Vector2(lw + 40 * S, listH)))
         {
-            ImGui.SetWindowFontScale(Blitz.Fs);
+            Blitz.TextScale(Blitz.Fs);
             var y = ImGui.GetCursorScreenPos().Y;
             if (entries.Count == 0)
                 using (Use(Small))
@@ -1021,7 +1024,7 @@ public sealed partial class MainWindow : Window
             ImGui.SetCursorScreenPos(new Vector2(lx, y));
             ImGui.Dummy(new Vector2(1, 1));
         }
-        ImGui.EndChild();
+        Blitz.EndChild();
         Options.PopFieldStyle();
 
         if (viewing == null)
@@ -1205,9 +1208,9 @@ public sealed partial class MainWindow : Window
         RowLine(lx, lx + lw, top + 50 * S);
         ImGui.SetCursorScreenPos(new Vector2(lx - 40 * S, top + 56 * S));
         Options.PushFieldStyle();
-        if (ImGui.BeginChild("##netlist", new Vector2(lw + 40 * S, listH)))
+        if (Blitz.BeginChild("##netlist", new Vector2(lw + 40 * S, listH)))
         {
-            ImGui.SetWindowFontScale(Blitz.Fs);
+            Blitz.TextScale(Blitz.Fs);
             var y = ImGui.GetCursorScreenPos().Y;
             var shown = 0;
             foreach (var p in net)
@@ -1240,7 +1243,7 @@ public sealed partial class MainWindow : Window
             ImGui.SetCursorScreenPos(new Vector2(lx, y));
             ImGui.Dummy(new Vector2(1, 1));
         }
-        ImGui.EndChild();
+        Blitz.EndChild();
         Options.PopFieldStyle();
 
         var ty = top + 56 * S + listH + 16 * S;
@@ -1574,15 +1577,15 @@ public sealed partial class MainWindow : Window
         var o = Options.Fit(pMin, pMax, pMin.Y + 24 * S);
         Options.PushFieldStyle();
         ImGui.SetCursorScreenPos(pMin + new Vector2(12 * S));
-        if (ImGui.BeginChild("##custom", pMax - pMin - new Vector2(24 * S)))
+        if (Blitz.BeginChild("##custom", pMax - pMin - new Vector2(24 * S)))
         {
-            ImGui.SetWindowFontScale(Blitz.Fs);
+            Blitz.TextScale(Blitz.Fs);
             o.Y = ImGui.GetCursorScreenPos().Y + 10 * S;
             Automation(o);
             ImGui.SetCursorScreenPos(new Vector2(pMin.X, o.Y));
             ImGui.Dummy(new Vector2(1, 10 * S));
         }
-        ImGui.EndChild();
+        Blitz.EndChild();
         Options.PopFieldStyle();
     }
 
@@ -1809,8 +1812,8 @@ public sealed partial class MainWindow : Window
         // scrolls when a section's explanations don't fit
         ImGui.SetCursorScreenPos(pMin + new Vector2(4, 4) * S);
         Options.PushFieldStyle();
-        ImGui.BeginChild("##settingsbody", pMax - pMin - new Vector2(8, 8) * S);
-        ImGui.SetWindowFontScale(Blitz.Fs);
+        Blitz.BeginChild("##settingsbody", pMax - pMin - new Vector2(8, 8) * S);
+        Blitz.TextScale(Blitz.Fs);
         var o = Options.Fit(pMin, pMax, ImGui.GetCursorScreenPos().Y + 26 * S);
         Options.Help = "";
         var save = false;
@@ -2104,7 +2107,7 @@ public sealed partial class MainWindow : Window
         }
         ImGui.SetCursorScreenPos(new Vector2(pMin.X, o.Y + 20 * S));
         ImGui.Dummy(new Vector2(1, 1));
-        ImGui.EndChild();
+        Blitz.EndChild();
         Options.PopFieldStyle();
         if (save) Cfg.Save();
     }

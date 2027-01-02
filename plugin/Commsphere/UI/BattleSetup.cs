@@ -655,7 +655,7 @@ public sealed class BattleSetupWindow : Window
         ImGui.InputTextWithHint("##animsearch", pickEmotes && !pickEffects ? "Search your emotes" : pickVictory ? "Search classes" : "Search actions, or a job like SAM", ref search, 40);
         var now = pickEffects ? m.Effects : m.Action;
         uint? chosen = null;
-        if (ImGui.BeginChild("##animlist", new Vector2(0, 0)))
+        if (Blitz.BeginChild("##animlist", new Vector2(0, 0)))
         {
             if (ImGui.Selectable(pickEffects ? "The animation's own" : pickVictory ? "Your class's own" : "The usual one", now == 0)) chosen = 0;
             var q = search.Trim();
@@ -676,7 +676,7 @@ public sealed class BattleSetupWindow : Window
                     if (ImGui.Selectable($"{name}{(job != "" ? $"  ({job})" : "")}##{id}", now == id)) chosen = id;
                 }
         }
-        ImGui.EndChild();
+        Blitz.EndChild();
         if (chosen is { } c)
         {
             if (pickEffects) m.Effects = c; else m.Action = c;
@@ -736,7 +736,7 @@ public sealed class BattleSetupWindow : Window
         ImGui.SetNextItemWidth(-1);
         if (ImGui.IsWindowAppearing()) ImGui.SetKeyboardFocusHere();
         ImGui.InputTextWithHint("##songsearch", "Search songs or places", ref songSearch, 80);
-        if (ImGui.BeginChild("##songlist", new Vector2(0, 0)))
+        if (Blitz.BeginChild("##songlist", new Vector2(0, 0)))
         {
             var q = songSearch.Trim();
             if (songFor == "victory")
@@ -758,7 +758,7 @@ public sealed class BattleSetupWindow : Window
                 else { if (songFor == "victory") Cfg.VictorySong = t.Id; else Cfg.DefeatSong = t.Id; ImGui.CloseCurrentPopup(); }
             }
         }
-        ImGui.EndChild();
+        Blitz.EndChild();
         ImGui.EndPopup();
     }
 }

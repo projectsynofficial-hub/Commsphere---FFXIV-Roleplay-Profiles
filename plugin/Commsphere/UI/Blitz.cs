@@ -14,17 +14,17 @@ public static class Blitz
 {
     // ---------- colours ----------
     public static readonly Vector4 White = new(1, 1, 1, 1);
-    public static readonly Vector4 Dim = new(0.75f, 0.88f, 0.95f, 0.70f);
-    public static readonly Vector4 Orange = new(0.94f, 0.63f, 0.25f, 1);
+    public static readonly Vector4 Dim = new(0.82f, 0.92f, 0.98f, 0.82f);
+    public static readonly Vector4 Orange = new(1.00f, 0.72f, 0.36f, 1);
     public static readonly Vector4 Teal = new(0.37f, 0.88f, 0.78f, 1);
     public static readonly Vector4 Gold = new(1.00f, 0.76f, 0.23f, 1);
     public static readonly Vector4 Aqua = new(0.56f, 0.90f, 1.00f, 1);
-    public static readonly Vector4 LightAqua = new(0.62f, 0.91f, 0.94f, 1);
+    public static readonly Vector4 LightAqua = new(0.80f, 0.96f, 1.00f, 1);
     public static readonly Vector4 Green = new(0.50f, 0.88f, 0.48f, 1);
-    public static readonly Vector4 Soft = new(0.66f, 0.85f, 0.93f, 1);
+    public static readonly Vector4 Soft = new(0.82f, 0.93f, 0.98f, 1);
     public static readonly Vector4 Red = new(1.00f, 0.50f, 0.50f, 1);
     public static readonly Vector4 Violet = new(0.36f, 0.20f, 0.85f, 0.95f);
-    public static readonly Vector4 Shadow = new(0.0f, 0.05f, 0.12f, 0.85f);
+    public static readonly Vector4 Shadow = new(0.0f, 0.03f, 0.10f, 0.75f);
 
     public static uint U(Vector4 c) => ImGui.GetColorU32(c);
     public static uint U(float r, float g, float b, float a) => ImGui.GetColorU32(new Vector4(r, g, b, a));
@@ -35,18 +35,92 @@ public static class Blitz
     // font scale for the window being drawn: the main window sets it (UI scale times how far the window is
     // shrunk to fit) and clears it when it's done; everyone else gets the plain UI scale
     private static float? fs;
-    public static float Fs { get => fs ?? Plugin.Config.UiScale; set => fs = value; }
-    public static void ClearFs() => fs = null;
+    public static float Fs { get => fs ?? Plugin.Config.UiScale; set { fs = value; own = false; } }
+    private static bool own;      // it's the main window that's being drawn, which has lettering of its own
+    public static void MainFs(float value) { fs = value; own = true; Sharpen(value); }
+    public static void ClearFs() { fs = null; own = false; }
+
+    // ImGui multiplies a window's text scale by the one of the window it's in. So whatever's asked for here is the size you get:
+    // a panel's own window is left at 1 for as long as the panel's being drawn, and a popup allows for the one it came from.
+    private static readonly Stack<float> outer = new();
+
+    private static float Above()
+    {
+        var w = ImGuiP.GetCurrentWindow();
+        return w.ParentWindow.IsNull ? 1 : Math.Max(0.01f, w.ParentWindow.FontWindowScale);
+    }
+
+    /// <summary>The size of everything written in this window from here on, whatever it's inside.</summary>
+    public static void TextScale(float scale) => ImGui.SetWindowFontScale(scale / Above() / (own && crisp != null ? crisp.Q : 1));
+
+    /// <summary>A scrolling panel, with text the same size as what it's in. Always close it with EndChild.</summary>
+    public static bool BeginChild(string id, Vector2 size = default, bool border = false, ImGuiWindowFlags flags = ImGuiWindowFlags.None)
+    {
+        var own = ImGuiP.GetCurrentWindow().FontWindowScale;
+        var seen = own * Above();
+        outer.Push(own);
+        ImGui.SetWindowFontScale(1);
+        var open = ImGui.BeginChild(id, size, border, flags);
+        ImGui.SetWindowFontScale(seen);
+        return open;
+    }
+
+    public static void EndChild()
+    {
+        ImGui.EndChild();
+        if (outer.TryPop(out var own)) ImGui.SetWindowFontScale(own);
+    }
 
     public static ImDrawListPtr DL => ImGui.GetWindowDrawList();
 
     // ---------- fonts ----------
-    public static IFontHandle? Title, Menu, Num, Small, Body, Battle, Big;
+    public static IFontHandle? Battle, Big;
+    public static IFontHandle? Title => Now?.Title;
+    public static IFontHandle? Menu => Now?.Menu;
+    public static IFontHandle? Num => Now?.Num;
+    public static IFontHandle? Small => Now?.Small;
+    public static IFontHandle? Body => Now?.Body;
 
-    public static void BuildFonts()
+    /// <summary>The five the menus are written in, made for one size. Letters made at another size and squeezed to fit come out blurred.</summary>
+    private sealed class Lettering(float q)
+    {
+        public readonly float Q = q;
+        // a size up from before across the board: the small font was hard to read
+        public readonly IFontHandle Title = Make("Exo2-Bold.ttf", 30 * q), Menu = Make("Exo2-SemiBold.ttf", 22 * q), Num = Make("Exo2-Bold.ttf", 25 * q), Small = Make("Exo2-SemiBold.ttf", 18 * q),
+            // everything without its own font (typed values, help lines, About text, tooltips) in the main window
+            Body = Make("Exo2-SemiBold.ttf", 20 * q);
+        private IFontHandle[] All => [Title, Menu, Num, Small, Body];
+        public bool Ready => All.All(f => f.Available);
+        public bool Broken => All.Any(f => f.LoadException != null);
+        public void Dispose() { foreach (var f in All) f.Dispose(); }
+    }
+
+    private static Lettering? plain, crisp, coming;
+    private static readonly List<(Lettering Was, DateTime When)> gone = [];
+    private static (float Q, DateTime Since) want;
+    private static Lettering? Now => own && crisp != null ? crisp : plain;
+
+    /// <summary>The main window's own lettering, made again once it's stopped being dragged to another size. Until that's ready it uses what it had.</summary>
+    private static void Sharpen(float q)
+    {
+        var now = DateTime.UtcNow;
+        gone.RemoveAll(g => { if (now - g.When < TimeSpan.FromSeconds(3)) return false; g.Was.Dispose(); return true; });
+        if (coming != null)
+        {
+            if (coming.Broken) { coming.Dispose(); coming = null; want = (q, DateTime.MaxValue); return; }
+            if (!coming.Ready) return;
+            if (crisp != null) gone.Add((crisp, now));
+            (crisp, coming) = (coming, null);
+        }
+        if (Math.Abs(want.Q - q) > 0.002f) { want = (q, now); return; }
+        if (want.Since == DateTime.MaxValue || now - want.Since < TimeSpan.FromSeconds(0.4) || Math.Abs((crisp?.Q ?? 1) - q) <= 0.002f) return;
+        coming = new Lettering(q);
+    }
+
+    private static IFontHandle Make(string file, float px)
     {
         var dir = Path.Combine(Plugin.Pi.AssemblyLocation.DirectoryName!, "Fonts");
-        IFontHandle Make(string file, float px) => Plugin.Pi.UiBuilder.FontAtlas.NewDelegateFontHandle(e =>
+        return Plugin.Pi.UiBuilder.FontAtlas.NewDelegateFontHandle(e =>
             e.OnPreBuild(tk =>
             {
                 // Latin, accented letters and punctuation like the middle dot, dashes and the ellipsis
@@ -61,14 +135,12 @@ public static class Blitz
                 tk.AddGameSymbol(new SafeFontConfig { SizePx = px, MergeFont = f });
                 tk.Font = f;
             }));
+    }
 
-        // a size up from before across the board: the small font was hard to read
-        Title = Make("Exo2-Bold.ttf", 30);
-        Menu = Make("Exo2-SemiBold.ttf", 22);
-        Num = Make("Exo2-Bold.ttf", 25);
-        Small = Make("Exo2-SemiBold.ttf", 16.5f);
-        // everything without its own font (typed values, help lines, About text, tooltips) in the main window
-        Body = Make("Exo2-SemiBold.ttf", 18);
+    public static void BuildFonts()
+    {
+        var dir = Path.Combine(Plugin.Pi.AssemblyLocation.DirectoryName!, "Fonts");
+        plain = new Lettering(1);
         // the battle screen's own lettering: one size for its menus, a larger one for the numbers over heads
         Battle = Make("BIZUDPGothic-Bold.ttf", 40);
         Big = Plugin.Pi.UiBuilder.FontAtlas.NewDelegateFontHandle(e => e.OnPreBuild(tk =>
@@ -77,7 +149,10 @@ public static class Blitz
 
     public static void DisposeFonts()
     {
-        Title?.Dispose(); Menu?.Dispose(); Num?.Dispose(); Small?.Dispose(); Body?.Dispose(); Battle?.Dispose(); Big?.Dispose();
+        foreach (var l in gone.Select(g => g.Was).Append(plain).Append(crisp).Append(coming)) l?.Dispose();
+        gone.Clear();
+        plain = crisp = coming = null;
+        Battle?.Dispose(); Big?.Dispose();
     }
 
     /// <summary>Push a font if it's ready; dispose the result to pop.</summary>
@@ -164,10 +239,11 @@ public static class Blitz
     {
         s = Disguise.Of(s);
         // the font keeps more room above its letters than below, so centred on its height they'd sit a little low
-        pos.Y -= MathF.Round(ImGui.GetFontSize() * 0.06f);
+        pos.Y -= ImGui.GetFontSize() * 0.06f;
+        pos = new Vector2(MathF.Round(pos.X), MathF.Round(pos.Y));      // between two pixels they blur
         // dark words are for bright plates, where a dark shadow only smears them
         if (shadow && col.X + col.Y + col.Z > 0.9f)
-            DL.AddText(pos + new Vector2(1.5f, 1.7f) * S, U(Shadow), s);
+            DL.AddText(pos + new Vector2(MathF.Max(1, MathF.Round(S))), U(Shadow), s);
         DL.AddText(pos, U(col), s);
     }
 
@@ -322,7 +398,7 @@ public static class Blitz
     /// <summary>A glass panel with FF7R-style corner brackets.</summary>
     public static void Panel(Vector2 min, Vector2 max, Vector4? tint = null)
     {
-        DL.AddRectFilled(min, max, U(tint ?? new Vector4(0.01f, 0.06f, 0.16f, 0.62f)));
+        DL.AddRectFilled(min, max, U(tint ?? new Vector4(0.01f, 0.05f, 0.14f, 0.78f)));
         DL.AddRect(min, max, U(0.45f, 0.9f, 1f, 0.55f), 0, ImDrawFlags.None, 1f);
         Brackets(min - new Vector2(3 * S), max + new Vector2(3 * S));
     }
@@ -414,8 +490,8 @@ public static class Blitz
         Vector2 kSize, lSize;
         using (Use(Small))
             kSize = key == "" ? new Vector2(-4 * S, 0) : Measure(key);
-        using (Use(Menu))
-            lSize = Measure(label) * 0.8f;
+        using (Use(Small))
+            lSize = Measure(label);
         var plate = new Vector2(kSize.X + 14 * S, 20 * S);
         var total = new Vector2(plate.X + 6 * S + lSize.X, plate.Y);
         ImGui.SetCursorScreenPos(new Vector2(x, y));
@@ -428,11 +504,11 @@ public static class Blitz
         else
             using (Use(Small))
                 Text(new Vector2(x + 7 * S, y + (plate.Y - kSize.Y) / 2), key, Gold, false);
-        using (Use(Menu))
+        using (Use(Small))
         {
-            ImGui.SetWindowFontScale(Blitz.Fs * 0.8f);
+            Blitz.TextScale(Blitz.Fs);
             Text(new Vector2(x + plate.X + 6 * S, y + (plate.Y - lSize.Y) / 2), label, hover ? Gold : White);
-            ImGui.SetWindowFontScale(Blitz.Fs);
+            Blitz.TextScale(Blitz.Fs);
         }
         x += total.X + 18 * S;
         return clicked;

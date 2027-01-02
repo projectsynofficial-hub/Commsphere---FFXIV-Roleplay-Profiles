@@ -91,7 +91,7 @@ public sealed class TutorialWindow : Window
         var max = min + ImGui.GetWindowSize();
         Backdrop(min, max);
         WindowFrame(min, max);
-        ImGui.SetWindowFontScale(Plugin.Config.UiScale);
+        Blitz.TextScale(Plugin.Config.UiScale);
 
         // title, drag strip and close
         using (Use(Blitz.Title)) Text(new Vector2(min.X + 30 * S, min.Y + 18 * S), "Help", Gold);
@@ -124,9 +124,9 @@ public sealed class TutorialWindow : Window
         Options.PopFieldStyle();
         var y0 = top + ImGui.GetFrameHeight() + 10 * S;
         ImGui.SetCursorScreenPos(new Vector2(lx, y0));
-        if (ImGui.BeginChild("##helptopics", new Vector2(lw, foot - y0)))
+        if (Blitz.BeginChild("##helptopics", new Vector2(lw, foot - y0)))
         {
-            ImGui.SetWindowFontScale(Plugin.Config.UiScale);
+            Blitz.TextScale(Plugin.Config.UiScale);
             var o = ImGui.GetCursorScreenPos();
             var y = o.Y;
             var group = "";
@@ -152,7 +152,7 @@ public sealed class TutorialWindow : Window
             ImGui.SetCursorScreenPos(o);
             ImGui.Dummy(new Vector2(1, y - o.Y));
         }
-        ImGui.EndChild();
+        Blitz.EndChild();
 
         // the topic
         var pMin = new Vector2(lx + lw + 20 * S, top);
@@ -163,13 +163,13 @@ public sealed class TutorialWindow : Window
         DL.AddRectFilledMultiColor(pMin + new Vector2(26, 56) * S, new Vector2(pMax.X - 26 * S, pMin.Y + 58 * S), U(Gold), U(Gold with { W = 0 }), U(Gold with { W = 0 }), U(Gold));
         ImGui.SetCursorScreenPos(pMin + new Vector2(26, 70) * S);
         string? go = null;
-        if (ImGui.BeginChild("##helppage", new Vector2(pMax.X - pMin.X - 40 * S, pMax.Y - pMin.Y - 84 * S)))
+        if (Blitz.BeginChild("##helppage", new Vector2(pMax.X - pMin.X - 40 * S, pMax.Y - pMin.Y - 84 * S)))
         {
             if (toTop) { ImGui.SetScrollY(0); toTop = false; }
-            ImGui.SetWindowFontScale(Plugin.Config.UiScale);
+            Blitz.TextScale(Plugin.Config.UiScale);
             using (Use(Body))
             {
-                ImGui.SetWindowFontScale(Plugin.Config.UiScale * Plugin.Config.ReadingScale / 1.25f);
+                Blitz.TextScale(Plugin.Config.UiScale * Plugin.Config.ReadingScale / 1.25f);
                 var n = 0;
                 foreach (var p in now.Parts)
                 {
@@ -181,7 +181,7 @@ public sealed class TutorialWindow : Window
                 }
             }
         }
-        ImGui.EndChild();
+        Blitz.EndChild();
         if (go != null) Run(go);
 
         var by = foot - 36 * S;

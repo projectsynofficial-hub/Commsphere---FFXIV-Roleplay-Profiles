@@ -321,9 +321,9 @@ public static class CardPanel
             return;
         }
         ImGui.SetCursorScreenPos(new Vector2(x, min.Y + 88 * S));
-        if (ImGui.BeginChild("##petsec", max - new Vector2(x, min.Y + 88 * S) - new Vector2(16 * S)))
+        if (Blitz.BeginChild("##petsec", max - new Vector2(x, min.Y + 88 * S) - new Vector2(16 * S)))
         {
-            ImGui.SetWindowFontScale(Blitz.Fs);
+            Blitz.TextScale(Blitz.Fs);
             var p0 = ImGui.GetCursorScreenPos();
             var y = p0.Y;
             var w = Math.Min(560 * S, max.X - x - 50 * S);
@@ -335,7 +335,7 @@ public static class CardPanel
             ImGui.SetCursorScreenPos(new Vector2(p0.X, y));
             ImGui.Dummy(new Vector2(1, 1));
         }
-        ImGui.EndChild();
+        Blitz.EndChild();
     }
 
     private static void Notes(Vector2 min, Vector2 max, Card card, string name, string? noteKey)

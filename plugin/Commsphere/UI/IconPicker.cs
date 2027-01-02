@@ -98,9 +98,9 @@ public static class IconPicker
         Options.VioletTitle("Choose an Icon");
         // categories in a strip that scrolls sideways (mouse wheel or the bar) when they don't all fit
         var stripH = ImGui.GetFrameHeight() + ImGui.GetStyle().ScrollbarSize + 6 * S;
-        if (ImGui.BeginChild("##iconkinds", new Vector2(-1, stripH), false, ImGuiWindowFlags.HorizontalScrollbar))
+        if (Blitz.BeginChild("##iconkinds", new Vector2(-1, stripH), false, ImGuiWindowFlags.HorizontalScrollbar))
         {
-            ImGui.SetWindowFontScale(Blitz.Fs);
+            Blitz.TextScale(Blitz.Fs);
             for (var i = 0; i < Kinds.Length; i++)
             {
                 if (i > 0) ImGui.SameLine();
@@ -110,7 +110,7 @@ public static class IconPicker
             if (ImGui.IsWindowHovered() && ImGui.GetIO().MouseWheel != 0)
                 ImGui.SetScrollX(ImGui.GetScrollX() - ImGui.GetIO().MouseWheel * 40 * S);
         }
-        ImGui.EndChild();
+        Blitz.EndChild();
         ImGui.SetNextItemWidth(-1);
         ImGui.InputTextWithHint("##iconsearch", "Search by name: rose, sword, chocobo, dance...", ref search, 40);
 
@@ -132,9 +132,9 @@ public static class IconPicker
         }
 
         var cell = 44 * S;
-        if (ImGui.BeginChild("##icongrid", new Vector2(-1, -34 * S)))
+        if (Blitz.BeginChild("##icongrid", new Vector2(-1, -34 * S)))
         {
-            ImGui.SetWindowFontScale(Blitz.Fs);
+            Blitz.TextScale(Blitz.Fs);
             if (scrollTop) { ImGui.SetScrollY(0); scrollTop = false; }   // a new search starts at the top
             var cols = Math.Max(1, (int)(ImGui.GetContentRegionAvail().X / (cell + 6 * S)));
             var rowH = cell + 6 * S;
@@ -170,7 +170,7 @@ public static class IconPicker
             if (shown.Count == 0)
                 ImGui.TextColored(Soft, "Nothing by that name. Try another word.");
         }
-        ImGui.EndChild();
+        Blitz.EndChild();
         if (Options.Btn("No icon"))
         {
             icon = 0;

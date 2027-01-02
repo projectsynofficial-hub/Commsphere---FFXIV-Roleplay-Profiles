@@ -70,9 +70,9 @@ public sealed partial class MainWindow
         ColumnHeader(lx, lw, listTop - 10 * S, "Player", "World", "");
         ImGui.SetCursorScreenPos(new Vector2(lx - 40 * S, listTop + 2 * S));
         Options.PushFieldStyle();
-        if (ImGui.BeginChild("##modtools", new Vector2(lw + 40 * S, FillList(listTop + 2 * S, pMax, 210 * S, 4))))
+        if (Blitz.BeginChild("##modtools", new Vector2(lw + 40 * S, FillList(listTop + 2 * S, pMax, 210 * S, 4))))
         {
-            ImGui.SetWindowFontScale(Blitz.Fs);
+            Blitz.TextScale(Blitz.Fs);
             var y = ImGui.GetCursorScreenPos().Y;
             foreach (var p in list)
             {
@@ -83,7 +83,7 @@ public sealed partial class MainWindow
             ImGui.SetCursorScreenPos(new Vector2(lx, y));
             ImGui.Dummy(new Vector2(1, 1));
         }
-        ImGui.EndChild();
+        Blitz.EndChild();
 
         // someone who isn't here, and the battle test menu
         var by = pMax.Y - 190 * S;
@@ -112,12 +112,12 @@ public sealed partial class MainWindow
             return;
         }
         ImGui.SetCursorScreenPos(pMin + new Vector2(8, 10) * S);
-        if (ImGui.BeginChild("##toolpanel", pMax - pMin - new Vector2(16, 20) * S))
+        if (Blitz.BeginChild("##toolpanel", pMax - pMin - new Vector2(16, 20) * S))
         {
-            ImGui.SetWindowFontScale(Blitz.Fs);
+            Blitz.TextScale(Blitz.Fs);
             ToolPanel(ImGui.GetCursorScreenPos() + new Vector2(22 * S, 6 * S), pMax.X - pMin.X - 72 * S);
         }
-        ImGui.EndChild();
+        Blitz.EndChild();
         Options.PopFieldStyle();
     }
 

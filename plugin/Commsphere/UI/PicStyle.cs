@@ -105,7 +105,7 @@ public static class PicStyle
         Options.PushFieldStyle();
         if (ImGui.BeginPopup("##picstyle"))
         {
-            ImGui.SetWindowFontScale(Blitz.Fs);
+            Blitz.TextScale(Blitz.Fs);
             Options.VioletTitle("Frame and Background");
             var o = ImGui.GetCursorScreenPos();
             var big = new Vector2(168, 224) * S;

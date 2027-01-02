@@ -125,7 +125,7 @@ public sealed class CommandMenuWindow : Dalamud.Interface.Windowing.Window
     {
         if (items.Count == 0) { IsOpen = false; return; }
         S = Plugin.Config.UiScale * Dalamud.Interface.Utility.ImGuiHelpers.GlobalScale;
-        ImGui.SetWindowFontScale(Plugin.Config.UiScale);
+        Blitz.TextScale(Plugin.Config.UiScale);
         GameCursor.Mark();
         var size = BoxSize();
         var a = ImGui.GetWindowPos() + new Vector2(8 * S);

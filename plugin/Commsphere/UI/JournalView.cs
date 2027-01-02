@@ -64,7 +64,7 @@ public sealed partial class MainWindow
             using (Use(Small))
                 TextWrapped(new Vector2(lx, y), journalKind == 1 ? "You haven't finished any yet." : "No quests yet. Pick one in Quests, or use a scroll from your bag.", Soft, lx + lw);
         }
-        var rh = 46 * S;
+        var rh = 52 * S;
         var room = Math.Max(1, (int)((pMax.Y - y) / rh));
         if (ImGui.IsMouseHoveringRect(new Vector2(lx, y), new Vector2(lx + lw, pMax.Y))) journalScroll -= (int)ImGui.GetIO().MouseWheel;
         journalScroll = Math.Clamp(journalScroll, 0, Math.Max(0, quests.Count - room));
@@ -87,7 +87,7 @@ public sealed partial class MainWindow
             {
                 var steps = it.Data.Steps;
                 var sub = q.Done ? Workshop.Times(Workshop.Runs(q)) : steps.Count > q.Step ? Fit(Workshop.Fill(steps[q.Step].Title), b.X - nx - 6 * S) : "";
-                Text(new Vector2(nx, a.Y + 22 * S), sub, q.Done ? Green : Soft);
+                Text(new Vector2(nx, a.Y + 25 * S), sub, q.Done ? Green : Soft);
                 if (!q.Done) TextRight(new Vector2(b.X - 8 * S, a.Y + 4 * S), !Following.Is(q) ? "Paused" : q.Test ? "Testing" : Crew.Shares(q) ? "Together" : "Active", Following.Is(q) ? Gold : Orange);
             }
             if (clicked) { journalSel = q.ItemId; Sfx.Request(Sfx.Kind.Move); }
@@ -237,18 +237,18 @@ public sealed partial class MainWindow
         VioletLine(x - 4 * S, right, pMin.Y + 60 * S);
 
         ImGui.SetCursorScreenPos(new Vector2(x, pMin.Y + 74 * S));
-        if (ImGui.BeginChild("##questdetail", new Vector2(right - x, pMax.Y - pMin.Y - 90 * S)))
+        if (Blitz.BeginChild("##questdetail", new Vector2(right - x, pMax.Y - pMin.Y - 90 * S)))
         {
-            ImGui.SetWindowFontScale(Blitz.Fs);
+            Blitz.TextScale(Blitz.Fs);
             var w = ImGui.GetContentRegionAvail().X - 10 * S;
             using (Use(Body))
             {
-                ImGui.SetWindowFontScale(Blitz.Fs * Cfg.ReadingScale / 1.25f);
+                Blitz.TextScale(Blitz.Fs * Cfg.ReadingScale / 1.25f);
                 ImGui.PushTextWrapPos(w);
                 if (Crew.Shares(p)) Together(w);
                 if (Workshop.Runs(p) > 0) UText(Green, Workshop.RunsText(p));
                 if (d.Campaign != "") UText(Aqua, d.Chapter > 0 ? $"{d.Campaign}, Chapter {d.Chapter}" : d.Campaign);
-                if (d.Summary != "") UText(Soft, Workshop.Fill(d.Summary));
+                if (d.Summary != "") UText(White, Workshop.Fill(d.Summary));
                 if (it.Maker != "") ImGui.TextColored(Dim, Disguise.Of($"From {it.Maker} @ {it.MakerWorld}"));
                 ImGui.Dummy(new Vector2(1, 10 * S));
                 for (var i = 0; i < d.Steps.Count; i++)
@@ -260,13 +260,13 @@ public sealed partial class MainWindow
                     var pos = ImGui.GetCursorScreenPos();
                     using (Use(Menu))
                     {
-                        ImGui.SetWindowFontScale(Blitz.Fs);
+                        Blitz.TextScale(Blitz.Fs);
                         if (current) Diamond(new Vector2(pos.X + 14 * S, pos.Y + 12 * S), 7, Gold);
                         else Diamond(new Vector2(pos.X + 14 * S, pos.Y + 12 * S), 5, Green);
                         ImGui.SetCursorScreenPos(new Vector2(pos.X + 46 * S, pos.Y));
                         ImGui.TextColored(current ? White : Soft, Workshop.Fill(st.Title == "" ? $"Step {i + 1}" : st.Title));
                     }
-                    ImGui.SetWindowFontScale(Blitz.Fs * Cfg.ReadingScale / 1.25f);
+                    Blitz.TextScale(Blitz.Fs * Cfg.ReadingScale / 1.25f);
                     if (current)
                     {
                         ImGui.Indent(46 * S);
@@ -287,6 +287,6 @@ public sealed partial class MainWindow
                 ImGui.PopTextWrapPos();
             }
         }
-        ImGui.EndChild();
+        Blitz.EndChild();
     }
 }

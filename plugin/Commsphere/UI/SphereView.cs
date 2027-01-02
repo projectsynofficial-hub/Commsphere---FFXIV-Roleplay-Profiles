@@ -158,9 +158,9 @@ public sealed partial class MainWindow
         VioletLine(pMin.X + 26 * S, pMax.X - 26 * S, pMin.Y + 60 * S);
         ImGui.SetCursorScreenPos(new Vector2(pMin.X + 10 * S, pMin.Y + 68 * S));
         Options.PushFieldStyle();
-        if (ImGui.BeginChild("##sphedit", new Vector2(pMax.X - pMin.X - 20 * S, pMax.Y - pMin.Y - 78 * S)))
+        if (Blitz.BeginChild("##sphedit", new Vector2(pMax.X - pMin.X - 20 * S, pMax.Y - pMin.Y - 78 * S)))
         {
-            ImGui.SetWindowFontScale(Blitz.Fs);
+            Blitz.TextScale(Blitz.Fs);
             var x0 = pMin.X + 30 * S;
             var x1 = pMax.X - 40 * S;
             var y = ImGui.GetCursorScreenPos().Y + 4 * S;
@@ -240,7 +240,7 @@ public sealed partial class MainWindow
             ImGui.SetCursorScreenPos(new Vector2(x0, y));
             ImGui.Dummy(new Vector2(1, 1));
         }
-        ImGui.EndChild();
+        Blitz.EndChild();
         Options.PopFieldStyle();
 
         var place = here == null ? "" : here.Value.Zone;
@@ -371,7 +371,7 @@ public sealed class SphereWindow : Window
         using (Use(Menu)) ImGui.TextColored(Gold, s.Title);
         ImGui.TextColored(Soft, Disguise.Of($"Left by {s.Display} in {s.Zone}"));
         ImGui.Dummy(new Vector2(1, 4 * S));
-        if (ImGui.BeginChild("##said", new Vector2(w, Math.Max(60 * S, ImGui.GetContentRegionAvail().Y - 112 * S))))
+        if (Blitz.BeginChild("##said", new Vector2(w, Math.Max(60 * S, ImGui.GetContentRegionAvail().Y - 112 * S))))
         {
             ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + w - 20 * S);
             foreach (var r in s.Said)
@@ -391,7 +391,7 @@ public sealed class SphereWindow : Window
             if (s.Said.Count == 0) ImGui.TextColored(Soft, "Nobody has answered it yet.");
             ImGui.PopTextWrapPos();
         }
-        ImGui.EndChild();
+        Blitz.EndChild();
         ImGui.InputTextMultiline("##reply", ref text, 300, new Vector2(w, 54 * S));
         if (Options.Btn("Leave a reply") && text.Trim().Length >= 2 && Plugin.Session.Current is { } c && RpMap.Where() is { } p)
         {

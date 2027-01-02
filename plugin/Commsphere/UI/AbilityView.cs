@@ -31,9 +31,9 @@ public sealed partial class MainWindow
             return;
         }
         ImGui.SetCursorScreenPos(new Vector2(x0, y));
-        if (ImGui.BeginChild("##ffxabil", new Vector2(x1 - x0 + 10 * S, Math.Max(60 * S, bottom - y))))
+        if (Blitz.BeginChild("##ffxabil", new Vector2(x1 - x0 + 10 * S, Math.Max(60 * S, bottom - y))))
         {
-            ImGui.SetWindowFontScale(Blitz.Fs);
+            Blitz.TextScale(Blitz.Fs);
             var o = ImGui.GetCursorScreenPos();
             var side = (x1 - x0) * 0.01f;
             var between = (x1 - x0) * 0.04f;
@@ -86,7 +86,7 @@ public sealed partial class MainWindow
             ImGui.SetCursorScreenPos(new Vector2(o.X, top + 6 * S));
             ImGui.Dummy(new Vector2(1, 1));
         }
-        ImGui.EndChild();
+        Blitz.EndChild();
     }
 
     private List<QuickPick> SynthPick(CharAbility a) => a.Action == 0 && a.Kind != 5 ? [] : [new("Ability Synthesis", () => OpenSynthesis(a.Action, a.Action == 0), Right: "name and looks")];

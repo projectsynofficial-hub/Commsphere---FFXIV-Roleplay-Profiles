@@ -127,7 +127,7 @@ public sealed unsafe class QuestCardWindow : Window
 
         var foot = max.Y - 104 * S;
         ImGui.SetCursorScreenPos(new Vector2(x, min.Y + 72 * S));
-        if (ImGui.BeginChild("##qcbody", new Vector2(r - x, foot - min.Y - 78 * S)))
+        if (Blitz.BeginChild("##qcbody", new Vector2(r - x, foot - min.Y - 78 * S)))
         {
             ImGui.PushTextWrapPos(ImGui.GetContentRegionAvail().X - 6 * S);
             using (Use(Small))
@@ -147,7 +147,7 @@ public sealed unsafe class QuestCardWindow : Window
             }
             ImGui.PopTextWrapPos();
         }
-        ImGui.EndChild();
+        Blitz.EndChild();
 
         // the two rows of buttons
         var half = (r - x - 10 * S) / 2;

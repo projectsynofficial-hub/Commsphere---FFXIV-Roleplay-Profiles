@@ -56,10 +56,10 @@ public sealed class Options
             GlowBar(min, max);
         using (Use(Menu))
         {
-            ImGui.SetWindowFontScale(Blitz.Fs * 0.95f);
+            Blitz.TextScale(Blitz.Fs * 0.95f);
             var sz = Measure(label);
             Text(new Vector2(LabelRight - sz.X, Y + (RowH - sz.Y) / 2), label, hovered ? White : new Vector4(0.85f, 0.93f, 1f, 0.9f));
-            ImGui.SetWindowFontScale(Blitz.Fs);
+            Blitz.TextScale(Blitz.Fs);
         }
         Diamond(new Vector2(LabelRight + 22 * S, Y + RowH / 2), 4, hovered ? Gold : new Vector4(0.6f, 0.9f, 1f, 0.7f));
         ImGui.SetCursorScreenPos(new Vector2(ValueX, Y + (RowH - ImGui.GetFrameHeight()) / 2));
@@ -296,9 +296,9 @@ public sealed class Options
     {
         using (Use(Menu))
         {
-            ImGui.SetWindowFontScale(Blitz.Fs * 0.95f);
+            Blitz.TextScale(Blitz.Fs * 0.95f);
             UText(Gold, title);
-            ImGui.SetWindowFontScale(Blitz.Fs);
+            Blitz.TextScale(Blitz.Fs);
         }
         ImGui.Separator();
     }
@@ -371,11 +371,11 @@ public sealed class Options
     public static bool Plate(string label, Vector2 pos, float minWidth = 0, bool danger = false)
     {
         Vector2 sz;
-        using (Use(Menu))
+        using (Use(Small))
         {
-            ImGui.SetWindowFontScale(Blitz.Fs * 0.8f);
+            Blitz.TextScale(Blitz.Fs);
             sz = Measure(label);
-            ImGui.SetWindowFontScale(Blitz.Fs);
+            Blitz.TextScale(Blitz.Fs);
         }
         var size = new Vector2(Math.Max(minWidth, sz.X + 28 * S), 32 * S);
         var (clicked, hovered) = Hit($"plate{label}{pos}", pos, size);
@@ -385,11 +385,11 @@ public sealed class Options
             VioletBox(pos, pos + size);
         if (hovered)
             DL.AddRect(pos, pos + size, U(Gold), 0, ImDrawFlags.None, 1.5f);
-        using (Use(Menu))
+        using (Use(Small))
         {
-            ImGui.SetWindowFontScale(Blitz.Fs * 0.8f);
-            Text(pos + (size - sz) / 2, label, Gold);
-            ImGui.SetWindowFontScale(Blitz.Fs);
+            Blitz.TextScale(Blitz.Fs);
+            Text(pos + (size - sz) / 2, label, hovered ? Gold : White);
+            Blitz.TextScale(Blitz.Fs);
         }
         return clicked;
     }

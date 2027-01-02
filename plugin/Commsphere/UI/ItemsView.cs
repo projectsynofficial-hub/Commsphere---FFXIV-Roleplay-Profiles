@@ -432,12 +432,12 @@ public sealed partial class MainWindow
         // description and your note
         var areaMax = new Vector2(x1, bottom);
         ImGui.SetCursorScreenPos(new Vector2(x0 + 10 * S, y));
-        if (ImGui.BeginChild("##inspectText", areaMax - new Vector2(x0 + 10 * S, y)))
+        if (Blitz.BeginChild("##inspectText", areaMax - new Vector2(x0 + 10 * S, y)))
         {
-            ImGui.SetWindowFontScale(Blitz.Fs);
+            Blitz.TextScale(Blitz.Fs);
             using (Use(Body))
             {
-                ImGui.SetWindowFontScale(Blitz.Fs * Cfg.ReadingScale / 1.25f);
+                Blitz.TextScale(Blitz.Fs * Cfg.ReadingScale / 1.25f);
                 ImGui.PushTextWrapPos(ImGui.GetContentRegionAvail().X - 10 * S);
                 var d = it.IsQuest && it.Data.Description == "" ? it.Data.Summary : it.Data.Description;
                 Markup(Workshop.Fill(d == "" ? "No description." : d), White);
@@ -447,7 +447,7 @@ public sealed partial class MainWindow
                 ImGui.PopTextWrapPos();
             }
         }
-        ImGui.EndChild();
+        Blitz.EndChild();
 
         if (theirs) return;
         var hints = new List<(string, string, Action)>();
@@ -1102,9 +1102,9 @@ public sealed partial class MainWindow
         var areaMax = new Vector2(x1 - 4 * S, bottom - 6 * S);
         ImGui.SetCursorScreenPos(areaMin);
         Options.PushFieldStyle();
-        if (ImGui.BeginChild("##wsform", areaMax - areaMin))
+        if (Blitz.BeginChild("##wsform", areaMax - areaMin))
         {
-            ImGui.SetWindowFontScale(Blitz.Fs);
+            Blitz.TextScale(Blitz.Fs);
             var o0 = ImGui.GetCursorScreenPos() + new Vector2(10 * S, 6 * S);
             var w = areaMax.X - areaMin.X - 36 * S;
             var labelRight = o0.X + Math.Clamp(w * 0.3f, 140 * S, 230 * S);
@@ -1173,7 +1173,7 @@ public sealed partial class MainWindow
             ImGui.SetCursorScreenPos(new Vector2(o0.X, o.Y));
             ImGui.Dummy(new Vector2(1, 24 * S));
         }
-        ImGui.EndChild();
+        Blitz.EndChild();
         Options.PopFieldStyle();
 
         var hints = new List<(string, string, Action)>
@@ -1266,9 +1266,9 @@ public sealed partial class MainWindow
             ImGui.TextColored(Soft, "Click one to try it on what you're holding. Ones from your own kind of weapon fit best.");
             var all = WeaponGlow.All;
             if (all == null) ImGui.TextColored(Soft, "Gathering them...");
-            else if (ImGui.BeginChild("##glowlist", new Vector2(-1, -1)))
+            else if (Blitz.BeginChild("##glowlist", new Vector2(-1, -1)))
             {
-                ImGui.SetWindowFontScale(Blitz.Fs);
+                Blitz.TextScale(Blitz.Fs);
                 var q = glowSearch.Trim();
                 var shown = all.Where(g => (glowAll || kind == 0 || g.Kind == kind) && (q == "" || g.Name.Contains(q, StringComparison.OrdinalIgnoreCase))).ToList();
                 if (shown.Count == 0) ImGui.TextColored(Soft, q != "" ? "Nothing by that name." : "None for this kind of weapon. Tick \"Every kind of weapon\".");
@@ -1292,7 +1292,7 @@ public sealed partial class MainWindow
                 ImGui.SetCursorScreenPos(from);
                 ImGui.Dummy(new Vector2(1, shown.Count * row));
             }
-            if (all != null) ImGui.EndChild();
+            if (all != null) Blitz.EndChild();
             ImGui.EndPopup();
         }
         o.Finish();

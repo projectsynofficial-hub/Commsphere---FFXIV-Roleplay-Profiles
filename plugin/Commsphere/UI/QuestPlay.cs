@@ -75,10 +75,10 @@ public sealed partial class MainWindow
             {
                 using (Use(Small))
                 {
-                    if (it.Data.Summary != "") yy = TextWrapped(new Vector2(x, yy), it.Data.Summary, White, r) + 12 * S;
+                    if (it.Data.Summary != "") using (Use(Body)) yy = TextWrapped(new Vector2(x, yy), it.Data.Summary, White, r) + 16 * S;
                     if (pick.Listed?.From is { Length: > 0 } from) { Text(new Vector2(x, yy), $"A copy of {from}.", Soft); yy += 24 * S; }
                     if (pick.Listed is { Who: "code", Code: not "" } l) { Text(new Vector2(x, yy), "Code", Soft); using (Use(Menu)) Text(new Vector2(x + 60 * S, yy - 3 * S), l.Code, Gold); if (Pill("mcc", "Copy", new Vector2(x + 210 * S, yy - 4 * S), out _)) { ImGui.SetClipboardText(l.Code); Ses.Note("Code copied."); } yy += 34 * S; }
-                    for (var i = 0; i < it.Data.Steps.Count; i++) { var s = it.Data.Steps[i]; Marks.Draw(StepMark(s), new Vector2(x + 12 * S, yy + 11 * S), 10 * S, corner: false); Text(new Vector2(x + 32 * S, yy + 3 * S), Fit($"{i + 1}. {(s.Title == "" ? "(untitled)" : s.Title)}", r - x - 34 * S), LightAqua); yy += 27 * S; }
+                    for (var i = 0; i < it.Data.Steps.Count; i++) { var s = it.Data.Steps[i]; Marks.Draw(StepMark(s), new Vector2(x + 14 * S, yy + 15 * S), 13 * S, corner: false); using (Use(Menu)) Text(new Vector2(x + 40 * S, yy + 3 * S), Fit($"{i + 1}. {(s.Title == "" ? "(untitled)" : s.Title)}", r - x - 42 * S), White); yy += 36 * S; }
                     if (notesFor.List is { Count: > 0 } notes)
                     {
                         yy += 10 * S;
@@ -133,7 +133,7 @@ public sealed partial class MainWindow
                 var (clicked, hov) = Hit($"##me{i}", p, new Vector2(q.X - p.X - 36 * S, 38 * S));
                 if (enemySel == i) PickedRow(p, q); else if (hov) GlowBar(p, q); else RowLine(p.X, q.X, q.Y);
                 Marks.Draw(f.Level == 3 ? Marks.Mark.Overdrive : f.Person ? Marks.Mark.Mask : Marks.Mark.Claw, new Vector2(p.X + 20 * S, p.Y + 19 * S), 12 * S, corner: false);
-                using (Use(Menu)) { ImGui.SetWindowFontScale(Blitz.Fs * 0.86f); Text(new Vector2(p.X + 42 * S, p.Y + 9 * S), Fit(f.Name, r - x - 200 * S), White); ImGui.SetWindowFontScale(Blitz.Fs); }
+                using (Use(Small)) { Blitz.TextScale(Blitz.Fs); Text(new Vector2(p.X + 42 * S, p.Y + 9 * S), Fit(f.Name, r - x - 200 * S), White); Blitz.TextScale(Blitz.Fs); }
                 using (Use(Small)) TextRight(new Vector2(r - 44 * S, p.Y + 11 * S), QuestFoe.Levels[Math.Clamp(f.Level, 0, 3)], Gold);
                 if (Pill($"mex{i}", "x", new Vector2(r - 28 * S, yy + 5 * S), out _)) { Cfg.MyEnemies.RemoveAt(i); Cfg.Save(); break; }
                 if (clicked) enemySel = i;
@@ -273,7 +273,7 @@ public sealed partial class MainWindow
         var x = a.X + 24 * S;
         var r = b.X - 24 * S;
         float y;
-        using (Use(Small)) y = TextWrapped(new Vector2(x, a.Y + 84 * S), k.About, White, r) + 12 * S;
+        using (Use(Body)) y = TextWrapped(new Vector2(x, a.Y + 84 * S), k.About, White, r) + 12 * S;
         if (Workshop.Runs(q.Item.Id) is > 0 and var ran) using (Use(Small)) { Text(new Vector2(x, y - 4 * S), Workshop.Times(ran), Green); y += 22 * S; }
         void Fact(Marks.Mark m, string s) { if (s == "") return; Marks.Draw(m, new Vector2(x + 12 * S, y + 11 * S), 11 * S, corner: false); using (Use(Small)) Text(new Vector2(x + 34 * S, y + 3 * S), Fit(s, r - x - 36 * S), LightAqua); y += 28 * S; }
         Fact(Marks.Mark.Map, string.Join(", ", k.Zones));
@@ -340,13 +340,13 @@ public sealed partial class MainWindow
         var (says, col) = p == null ? (up == null ? "Only you can see it while you try it out." : "You haven't played this yet.", Soft)
             : p.Done ? (Workshop.Times(Math.Max(1, Workshop.Runs(p))), Green)
             : ($"{(!Following.Is(p) ? "Paused" : p.Test ? "Testing" : "Active")}, step {p.Step + 1} of {steps.Count}{(steps.ElementAtOrDefault(p.Step)?.Title is { Length: > 0 } t ? $": {Workshop.Fill(t)}" : "")}", Following.Is(p) ? Gold : Orange);
-        using (Use(Small)) Text(new Vector2(x, y), Fit(says, b.X - x - 24 * S), col);
+        using (Use(Body)) Text(new Vector2(x, y - 2 * S), Fit(says, b.X - x - 24 * S), col);
         y += 24 * S;
         var px = x;
         foreach (var w in ways.TakeWhile(w => !w.Gap))
         {
             float wide;
-            using (Use(Menu)) { ImGui.SetWindowFontScale(Blitz.Fs * 0.8f); wide = Math.Max(120 * S, Measure(w.Label).X + 34 * S); ImGui.SetWindowFontScale(Blitz.Fs); }
+            using (Use(Small)) { Blitz.TextScale(Blitz.Fs); wide = Math.Max(120 * S, Measure(w.Label).X + 34 * S); Blitz.TextScale(Blitz.Fs); }
             if (Options.Plate(w.Label, new Vector2(px, y), wide)) w.Do();
             px += wide + 10 * S;
         }

@@ -117,9 +117,9 @@ public sealed partial class MainWindow
         RowLine(lx, lx + lw, top + 50 * S);
         ImGui.SetCursorScreenPos(new Vector2(lx - 40 * S, top + 56 * S));
         Options.PushFieldStyle();
-        if (ImGui.BeginChild("##nearlist", new Vector2(lw + 40 * S, listH)))
+        if (Blitz.BeginChild("##nearlist", new Vector2(lw + 40 * S, listH)))
         {
-            ImGui.SetWindowFontScale(Blitz.Fs);
+            Blitz.TextScale(Blitz.Fs);
             var y = ImGui.GetCursorScreenPos().Y;
             foreach (var p in on)
             {
@@ -139,7 +139,7 @@ public sealed partial class MainWindow
             ImGui.SetCursorScreenPos(new Vector2(lx, y));
             ImGui.Dummy(new Vector2(1, 1));
         }
-        ImGui.EndChild();
+        Blitz.EndChild();
         Options.PopFieldStyle();
 
         var ty = top + 56 * S + listH + 16 * S;

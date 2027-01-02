@@ -99,9 +99,9 @@ public sealed partial class MainWindow
 
         var x = pMin.X + 30 * S;
         ImGui.SetCursorScreenPos(new Vector2(x, pMin.Y + 24 * S));
-        if (ImGui.BeginChild("##petview", new Vector2(pMax.X - x - 20 * S, pMax.Y - pMin.Y - 40 * S)))
+        if (Blitz.BeginChild("##petview", new Vector2(pMax.X - x - 20 * S, pMax.Y - pMin.Y - 40 * S)))
         {
-            ImGui.SetWindowFontScale(Blitz.Fs);
+            Blitz.TextScale(Blitz.Fs);
             var start = ImGui.GetCursorScreenPos();
             var h = PetView.Draw(start, pMax.X - x - 44 * S, sel);
             if (sel.Hidden)
@@ -109,7 +109,7 @@ public sealed partial class MainWindow
             ImGui.SetCursorScreenPos(start + new Vector2(0, h + 30 * S));
             ImGui.Dummy(new Vector2(1, 1));
         }
-        ImGui.EndChild();
+        Blitz.EndChild();
 
         Hints(pMin, max,
             ("E", "Edit", () => StartPetEdit(sel)),
@@ -124,11 +124,11 @@ public sealed partial class MainWindow
         DL.AddRectFilled(a, b, U(0.02f, 0.08f, 0.2f, 0.55f), 6 * S);
         DL.AddRect(a, b, U(0.55f, 0.9f, 1f, 0.35f), 6 * S, ImDrawFlags.None, 1.2f * S);
         DL.AddRectFilled(a, new Vector2(b.X, a.Y + 30 * S), U(0.30f, 0.18f, 0.75f, 0.55f), 6 * S);
-        using (Use(Menu))
+        using (Use(Small))
         {
-            ImGui.SetWindowFontScale(Blitz.Fs * 0.85f);
+            Blitz.TextScale(Blitz.Fs);
             Text(a + new Vector2(14 * S, 5 * S), title, Gold);
-            ImGui.SetWindowFontScale(Blitz.Fs);
+            Blitz.TextScale(Blitz.Fs);
         }
     }
 
@@ -150,9 +150,9 @@ public sealed partial class MainWindow
         var gap = 16 * S;
         Options.PushFieldStyle();
         ImGui.SetCursorScreenPos(new Vector2(pMin.X + 4 * S, pMin.Y + 4 * S));
-        if (ImGui.BeginChild("##petedit", new Vector2(pMax.X - pMin.X - 8 * S, pMax.Y - pMin.Y - 64 * S)))
+        if (Blitz.BeginChild("##petedit", new Vector2(pMax.X - pMin.X - 8 * S, pMax.Y - pMin.Y - 64 * S)))
         {
-            ImGui.SetWindowFontScale(Blitz.Fs);
+            Blitz.TextScale(Blitz.Fs);
             var o = ImGui.GetCursorScreenPos() + new Vector2(22 * S, 10 * S);
             var w = pMax.X - pMin.X - 70 * S;
             using (Use(Blitz.Title)) Text(o, p.Id == "" ? "New Pet Profile" : $"Edit: {PetView.DisplayName(p)}", White);
@@ -308,7 +308,7 @@ public sealed partial class MainWindow
             ImGui.SetCursorScreenPos(new Vector2(o.X, ey + extraH + 20 * S));
             ImGui.Dummy(new Vector2(1, 1));
         }
-        ImGui.EndChild();
+        Blitz.EndChild();
         Options.PopFieldStyle();
 
         var bx = pMin.X + 30 * S;

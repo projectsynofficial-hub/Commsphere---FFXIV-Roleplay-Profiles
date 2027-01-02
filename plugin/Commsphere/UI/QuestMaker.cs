@@ -176,7 +176,7 @@ public sealed partial class MainWindow
         var b = p + new Vector2(w, h);
         if (on) DL.AddRectFilled(p, b, U(0.12f, 0.36f, 0.78f, 1)); else VioletBox(p, b);
         if (on || hov) DL.AddRect(p, b, U(Gold), 0, ImDrawFlags.None, 1.5f * S);
-        using (Use(Small)) Text(p + (new Vector2(w, h) - Measure(s)) / 2, s, on ? White : Gold);
+        using (Use(Small)) Text(p + (new Vector2(w, h) - Measure(s)) / 2, s, hov && !on ? Gold : White);
         return clicked;
     }
 
@@ -225,15 +225,15 @@ public sealed partial class MainWindow
     {
         ImGui.SetCursorScreenPos(a);
         Options.PushFieldStyle();
-        if (ImGui.BeginChild(id, b - a))
+        if (Blitz.BeginChild(id, b - a))
         {
-            ImGui.SetWindowFontScale(Blitz.Fs);
+            Blitz.TextScale(Blitz.Fs);
             var p = ImGui.GetCursorScreenPos();
             var end = body(p.X + 2 * S, p.Y + 2 * S, a.X + (b.X - a.X) - 18 * S);
             ImGui.SetCursorScreenPos(new Vector2(p.X, end));
             ImGui.Dummy(new Vector2(1, 10 * S));
         }
-        ImGui.EndChild();
+        Blitz.EndChild();
         Options.PopFieldStyle();
     }
 
@@ -356,7 +356,7 @@ public sealed partial class MainWindow
         var y = max.Y - 50 * S;
         var testing = Following.Test != null;
         var x = x0;
-        void Next(string s, Action a, bool danger = false) { float w; using (Use(Menu)) { ImGui.SetWindowFontScale(Blitz.Fs * 0.8f); w = Measure(s).X + 30 * S; ImGui.SetWindowFontScale(Blitz.Fs); } if (Options.Plate(s, new Vector2(x, y), w, danger)) a(); x += w + 10 * S; }
+        void Next(string s, Action a, bool danger = false) { float w; using (Use(Small)) { Blitz.TextScale(Blitz.Fs); w = Measure(s).X + 30 * S; Blitz.TextScale(Blitz.Fs); } if (Options.Plate(s, new Vector2(x, y), w, danger)) a(); x += w + 10 * S; }
         if (q.Item.Data.Steps.Count > 0)
         {
             if (testing) Next("Stop testing", Following.StopTest);
@@ -380,12 +380,12 @@ public sealed partial class MainWindow
         var gaps = QuestDraft.Missing(q.Item);
         var save = q.Set.Who == "me" ? "Save" : q.Item.Id == "" || mineListed.FirstOrDefault(m => m.Item.Id == q.Item.Id) is not { Who: not "me" } ? "Publish" : "Update";
         float sw;
-        using (Use(Menu)) { ImGui.SetWindowFontScale(Blitz.Fs * 0.8f); sw = Measure(save).X + 44 * S; ImGui.SetWindowFontScale(Blitz.Fs); }
+        using (Use(Small)) { Blitz.TextScale(Blitz.Fs); sw = Measure(save).X + 44 * S; Blitz.TextScale(Blitz.Fs); }
         var sp = new Vector2(x1 - sw, y);
         var (go, hov) = Hit("##qsave", sp, new Vector2(sw, 32 * S));
         DL.AddRectFilledMultiColor(sp, sp + new Vector2(sw, 32 * S), U(0.89f, 0.60f, 0.12f, 1), U(0.89f, 0.60f, 0.12f, 1), U(0.62f, 0.34f, 0.03f, 1), U(0.62f, 0.34f, 0.03f, 1));
         DL.AddRect(sp, sp + new Vector2(sw, 32 * S), U(hov ? White : new Vector4(1f, 0.89f, 0.63f, 1)), 0, ImDrawFlags.None, 1.4f * S);
-        using (Use(Menu)) { ImGui.SetWindowFontScale(Blitz.Fs * 0.8f); Text(sp + (new Vector2(sw, 32 * S) - Measure(save)) / 2, save, White); ImGui.SetWindowFontScale(Blitz.Fs); }
+        using (Use(Small)) { Blitz.TextScale(Blitz.Fs); Text(sp + (new Vector2(sw, 32 * S) - Measure(save)) / 2, save, White); Blitz.TextScale(Blitz.Fs); }
         if (go) SaveQuest(q);
         using (Use(Small))
         {
@@ -495,7 +495,7 @@ public sealed partial class MainWindow
                 var (clicked, hov) = Hit($"##add{k.Kind}", p, r - p);
                 if (addPick == k.Kind) PickedRow(p, r); else if (hov) GlowBar(p, r); else RowLine(p.X, r.X, r.Y);
                 Marks.Draw(k.Mark, new Vector2(p.X + 24 * S, p.Y + 27 * S), 15 * S, corner: false);
-                using (Use(Menu)) { ImGui.SetWindowFontScale(Blitz.Fs * 0.82f); Text(new Vector2(p.X + 48 * S, p.Y + 17 * S), Fit(k.Name, r.X - p.X - 50 * S), addPick == k.Kind ? White : LightAqua); ImGui.SetWindowFontScale(Blitz.Fs); }
+                using (Use(Small)) { Blitz.TextScale(Blitz.Fs); Text(new Vector2(p.X + 48 * S, p.Y + 17 * S), Fit(k.Name, r.X - p.X - 50 * S), addPick == k.Kind ? White : LightAqua); Blitz.TextScale(Blitz.Fs); }
                 if (clicked) addPick = k.Kind;
                 ry += 58 * S;
             }
@@ -603,7 +603,7 @@ public sealed partial class MainWindow
             var (clicked, hov) = Hit($"##who{key}", a, b - a);
             if (s.Who == key) PickedRow(a, b); else if (hov) GlowBar(a, b); else RowLine(a.X, b.X, b.Y);
             Marks.Draw(mark, new Vector2(a.X + 22 * S, a.Y + 21 * S), 13 * S, corner: false);
-            using (Use(Menu)) { ImGui.SetWindowFontScale(Blitz.Fs * 0.86f); Text(new Vector2(a.X + 46 * S, a.Y + 11 * S), name, s.Who == key ? White : LightAqua); ImGui.SetWindowFontScale(Blitz.Fs); }
+            using (Use(Small)) { Blitz.TextScale(Blitz.Fs); Text(new Vector2(a.X + 46 * S, a.Y + 11 * S), name, s.Who == key ? White : LightAqua); Blitz.TextScale(Blitz.Fs); }
             using (Use(Small)) Text(new Vector2(a.X + 250 * S, a.Y + 13 * S), Fit(says, r - a.X - 254 * S), Soft);
             if (clicked) s.Who = key;
             y += 45 * S;
@@ -951,9 +951,9 @@ public sealed partial class MainWindow
             top += 31 * S;
         }
         ImGui.SetCursorScreenPos(new Vector2(p.X, top));
-        if (ImGui.BeginChild($"##{id}", new Vector2(size.X, p.Y + size.Y - top)))
+        if (Blitz.BeginChild($"##{id}", new Vector2(size.X, p.Y + size.Y - top)))
         {
-            ImGui.SetWindowFontScale(Blitz.Fs);
+            Blitz.TextScale(Blitz.Fs);
             var y = ImGui.GetCursorScreenPos().Y;
             var r = p.X + size.X - 14 * S;
             var rows = foeRows.Rows;
@@ -993,7 +993,7 @@ public sealed partial class MainWindow
             ImGui.SetCursorScreenPos(new Vector2(p.X, y));
             ImGui.Dummy(new Vector2(1, 1));
         }
-        ImGui.EndChild();
+        Blitz.EndChild();
         return got;
     }
 
@@ -1297,10 +1297,10 @@ public sealed partial class MainWindow
         {
             ImGui.SetNextItemWidth(300 * S);
             ImGui.InputTextWithHint("##sf", "Search songs", ref songFind, 40);
-            if (ImGui.BeginChild("##sl", new Vector2(300 * S, 300 * S)))
+            if (Blitz.BeginChild("##sl", new Vector2(300 * S, 300 * S)))
                 if (ThemeSong.Tracks().Count == 0) UText(Soft, "Install Orchestrion to pick from every song."); else foreach (var t in ThemeSong.Tracks().Where(t => songFind == "" || t.Name.Contains(songFind, StringComparison.OrdinalIgnoreCase)).Take(200))
                     if (ImGui.Selectable($"{t.Name}##{t.Id}", t.Id == f.Song)) { f.Song = t.Id; ImGui.CloseCurrentPopup(); }
-            ImGui.EndChild();
+            Blitz.EndChild();
             ImGui.EndPopup();
         }
         y += 46 * S;
