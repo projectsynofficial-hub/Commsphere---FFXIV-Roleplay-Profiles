@@ -50,6 +50,9 @@ public sealed class CombatConfig
     public bool On { get; set; } = true;
     public bool Offered { get; set; }             // they've been switched on for everyone once; off after that is their own choice
     public bool WaitForPost { get; set; } = true;
+    public int PostWild { get; set; }             // posts in your random battles: 0 none, 1 welcome, 2 required
+    public int PostVs { get; set; } = 1;          // and how you like battles with other players
+    public static readonly string[] Posting = ["No posts", "Posts welcome", "Posts required"];
     public bool Camera { get; set; } = true;
     public bool Glass { get; set; } = true;
     public bool ClearScreen { get; set; } = true;  // hotbars, map and the rest step aside
@@ -226,6 +229,8 @@ public sealed class Fighter
     private static readonly HashSet<string> Titles = ["the", "a", "an", "dr", "mr", "mrs", "ms", "miss", "sir", "ser", "dame", "lady", "lord", "king", "queen", "prince", "princess", "captain", "commander", "father", "mother", "brother", "sister", "master", "mistress", "professor", "old", "young", "big", "little"];
     public bool Me;
     public bool Player;           // somebody's playing them, here or elsewhere
+    public bool Stands;           // one of a quest's own, and the player it was made from is playing it
+    public string Role = "";      // whose part it is, if it's a player's
     public bool Benched;          // waiting to be switched in
     public int Place;             // where in their side's line, the same on every screen: 0 the middle, then left, right and further out
     public bool Gone;             // fled or dropped out
@@ -379,7 +384,7 @@ public sealed record Blow(int Number, Fighter By, Fighter To, Move Move, Outcome
 public sealed class Fight(Func<int, int>? roll = null)
 {
     /// <summary>Goes up whenever a change here would make the same battle come out differently. Only the same ones can play together.</summary>
-    public const int Rules = 16;
+    public const int Rules = 17;
 
     /// <summary>How many players a side has on the field at once, as in FFX. The others wait and are switched in.</summary>
     public const int Front = 3;

@@ -844,6 +844,7 @@ public sealed partial class MainWindow
     /// <summary>From the chat line or the menu on Home: whatever is waiting for an answer.</summary>
     public void OpenNews(string what)
     {
+        if (what == "parts") { Plugin.Parts.List(); return; }
         viewing = null; show = Show.About;
         IsOpen = true;
         if (what == "bonds") { Page = Page.Bonds; Story.LoadBonds(); return; }

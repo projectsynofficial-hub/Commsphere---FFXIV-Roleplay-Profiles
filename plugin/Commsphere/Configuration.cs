@@ -51,6 +51,7 @@ public class Configuration : IPluginConfiguration
     // Chat, the TRP3 way
     public bool LeaveMount { get; set; }                 // your mount stays where you got off it until you leave the zone
     public bool SeeMounts { get; set; } = true;          // and so do other people's
+    public bool OnlySphere { get; set; }                 // other players who aren't on Commsphere aren't drawn, on this screen only
     public bool TypingLine { get; set; } = true;         // "Alex is typing...", both ways
     public bool WeaponGlow { get; set; } = true;         // the effects people have given weapons they've made
     public bool HudBattle { get; set; }                  // battle mode on Blitz HUD: In Character people's profile HP, MP, level and overdrive
@@ -158,13 +159,20 @@ public class Configuration : IPluginConfiguration
             Save();
     }
 
+    public Dictionary<string, QuestRuns> QuestRuns { get; set; } = new();   // how many times each has been finished. It outlives the quest's place in the Journal
+    public Dictionary<string, QuestMods> RoleMods { get; set; } = new();   // what you said about the mods in each quest
+    public bool RoleModsDrop { get; set; }        // they go by themselves when it's finished
+    public Dictionary<string, List<RoleLine>> RolePosts { get; set; } = new();   // what you wrote playing a part yourself
     public Dictionary<string, List<QuestSave>> QuestSaves { get; set; } = new();   // by character and quest
 
     public void Save() => Plugin.Pi.SavePluginConfig(this);
 }
 
+public class QuestRuns { public int N { get; set; } public long Last { get; set; } }
+
 public class QuestProgress
 {
+    public long PausedAt { get; set; }                  // when it was put down, so a time limit doesn't run while it is
     public long CharacterId { get; set; }
     public string ItemId { get; set; } = "";
     public int Step { get; set; }

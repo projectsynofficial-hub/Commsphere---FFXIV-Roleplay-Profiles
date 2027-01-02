@@ -14,12 +14,13 @@ public class DuelNpc
     public int Kind { get; set; }
     public int[] Points { get; set; } = [];
     public QuestFoe? Look { get; set; }           // one a quest brought: it's on nobody's screen until they bring it themselves
+    public long By { get; set; }                  // the player who's playing it, when they're there to
     public string Scene { get; set; } = "";       // which battle of which quest: item, step, spot, the one who turned on you, gets away at, alone, with the leader
 
     /// <summary>Them in the battle, the same for everyone.</summary>
     public Fighter Fighter(int players, int foes, bool wild = false)
     {
-        var f = new Fighter { Name = Name, Ours = Side == 0, Boss = Boss, Kind = Kind, ObjectId = ulong.TryParse(Id, System.Globalization.NumberStyles.HexNumber, null, out var id) ? id : 0 };
+        var f = new Fighter { Name = Name, Ours = Side == 0, Boss = Boss, Kind = Kind, Role = Look?.Role ?? "", ObjectId = ulong.TryParse(Id, System.Globalization.NumberStyles.HexNumber, null, out var id) ? id : 0 };
         if (Points.Length == 6) f.Points = [.. Points];
         if (Side != 0) f.HpTimes = Fight.FoeHp(players, foes, Boss) * (wild ? Wander.Lighter(foes) : 1);
         if (Side != 0 && Look != null) f.HitTimes = Fight.FoeHit(players, foes, Boss, wild);

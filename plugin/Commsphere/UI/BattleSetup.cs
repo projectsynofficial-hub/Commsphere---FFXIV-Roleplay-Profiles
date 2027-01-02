@@ -428,17 +428,6 @@ public sealed class BattleSetupWindow : Window
         var a6 = Cfg.ClearScreen;
         if (ImGui.Checkbox("Hide everything but the chat during a battle", ref a6)) { Cfg.ClearScreen = a6; save = true; }
         if (ImGui.Checkbox("Battle music", ref a5)) { Cfg.Music = a5; save = true; }
-        var a8 = Cfg.HideName;
-        if (ImGui.Checkbox("Hide my name (for recording, only on your screen)", ref a8)) { Cfg.HideName = a8; save = true; Disguise.Tick(true); }
-        if (Cfg.HideName || Cfg.HideEveryone)
-        {
-            ImGui.SameLine();
-            ImGui.SetNextItemWidth(130 * S);
-            var shown = Cfg.HideNameAs;
-            if (ImGui.InputTextWithHint("##hideas", "Shown as", ref shown, 24)) { Cfg.HideNameAs = shown; save = true; Disguise.Tick(true); }
-        }
-        var a9 = Cfg.HideEveryone;
-        if (ImGui.Checkbox("Hide everyone's name, world and Free Company (for recording, only on your screen)", ref a9)) { Cfg.HideEveryone = a9; save = true; Disguise.Tick(true); }
         if (Cfg.MenuX >= 0 && Options.Btn("Put the battle menu back")) { Cfg.MenuX = Cfg.MenuY = -1; save = true; }
 
         if (!Plugin.Session.Moderator) { if (save) Plugin.Config.Save(); return; }

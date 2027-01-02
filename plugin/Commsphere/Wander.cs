@@ -29,7 +29,7 @@ public static unsafe class Unseen
     public static bool InFate(IGameObject o) => ((GameObj*)o.Address)->FateId != 0;
 
     /// <summary>In a duty, a cutscene or between places, everything's shown.</summary>
-    private static bool Hiding => Plugin.Config.Combat.HideFoes && Plugin.Ot.LocalPlayer != null && !Plugin.Cond[ConditionFlag.BoundByDuty] && !Plugin.Cond[ConditionFlag.BoundByDuty56] && !Plugin.Cond[ConditionFlag.BoundByDuty95]
+    private static bool Hiding => (Plugin.Config.Combat.HideFoes || Plugin.Config.OnlySphere) && Plugin.Ot.LocalPlayer != null && !Plugin.Cond[ConditionFlag.BoundByDuty] && !Plugin.Cond[ConditionFlag.BoundByDuty56] && !Plugin.Cond[ConditionFlag.BoundByDuty95]
         && !Plugin.Cond[ConditionFlag.OccupiedInCutSceneEvent] && !Plugin.Cond[ConditionFlag.WatchingCutscene] && !Plugin.Cond[ConditionFlag.BetweenAreas];
 
     /// <summary>One that's fighting shows itself, and so do FATE enemies and whoever's in a battle here.</summary>
@@ -39,16 +39,63 @@ public static unsafe class Unseen
     {
         if (DateTime.UtcNow < next) return;
         next = DateTime.UtcNow.AddMilliseconds(50);
-        if (zone != Plugin.Cs.TerritoryType) { zone = Plugin.Cs.TerritoryType; foes.Clear(); hidden.Clear(); }
+        if (zone != Plugin.Cs.TerritoryType) { zone = Plugin.Cs.TerritoryType; foes.Clear(); hidden.Clear(); who.Clear(); }
         if (!Hiding) { if (hidden.Count > 0) ShowAll(); return; }
+        Strangers();
         foreach (var o in Plugin.Ot)
         {
-            if (!Foe(o)) { if (hidden.Remove(o.GameObjectId)) See(o); continue; }
+            if (Theirs(o)) { Hide(o); continue; }
+            if (!Plugin.Config.Combat.HideFoes || !Foe(o)) { if (hidden.Remove(o.GameObjectId)) See(o); continue; }
             if (Shown(o)) { if (hidden.Remove(o.GameObjectId)) See(o); continue; }
-            hidden.Add(o.GameObjectId);
-            ((GameObj*)o.Address)->RenderFlags |= VisibilityFlags.Model | VisibilityFlags.Nameplate;
+            Hide(o);
         }
     }
+
+    private static void Hide(IGameObject o)
+    {
+        if (o.Address == 0) return;
+        hidden.Add(o.GameObjectId);
+        ((GameObj*)o.Address)->RenderFlags |= VisibilityFlags.Model | VisibilityFlags.Nameplate;
+    }
+
+    // ---------- players who aren't on Commsphere ----------
+
+    private static readonly Dictionary<ulong, (bool Not, DateTime Until)> who = [];
+    private static readonly HashSet<uint> strangers = [];      // whoever's hidden, by the id their pets have as their owner
+    private static readonly HashSet<nint> along = [];          // their mounts, minions and accessories
+    private static HashSet<string> with = [];
+    private static DateTime asked;
+
+    /// <summary>Everybody else near you the server's said isn't on Commsphere. Until it's answered they're shown, and so is anyone you're with.</summary>
+    private static void Strangers()
+    {
+        strangers.Clear(); along.Clear();
+        if (!Plugin.Config.OnlySphere) { who.Clear(); return; }
+        var now = DateTime.UtcNow;
+        if (now > asked) { asked = now.AddSeconds(1); with = UI.MainWindow.Together().Select(m => Configuration.Key(m.Name, m.World)).ToHashSet(); }
+        var me = Plugin.Ot.LocalPlayer?.GameObjectId ?? 0;
+        foreach (var o in Plugin.Ot)
+        {
+            if (o is not Dalamud.Game.ClientState.Objects.SubKinds.IPlayerCharacter p || p.ObjectIndex >= 200 || p.GameObjectId == me || p.Address == 0) continue;
+            if (!who.TryGetValue(p.GameObjectId, out var w) || now > w.Until)
+            {
+                var (name, world) = (p.Name.TextValue, p.HomeWorld.ValueNullable?.Name.ExtractText() ?? "");
+                w = (!with.Contains(Configuration.Key(name, world)) && Plugin.Cache.GetGentle(name, world) is { Found: false }, now.AddSeconds(1));
+                who[p.GameObjectId] = w;
+            }
+            if (!w.Not || CombatStage.Fight?.All.Any(f => f.ObjectId == p.GameObjectId) == true) continue;
+            strangers.Add(p.EntityId);
+            var c = (FFXIVClientStructs.FFXIV.Client.Game.Character.Character*)p.Address;
+            along.Add((nint)c->Mount.MountObject);
+            along.Add((nint)c->CompanionData.CompanionObject);
+            along.Add((nint)c->OrnamentData.OrnamentObject);
+        }
+        along.Remove(0);
+    }
+
+    private static bool Theirs(IGameObject o) => strangers.Count > 0 && o.Address != 0 && (along.Contains(o.Address)
+        || o is Dalamud.Game.ClientState.Objects.SubKinds.IPlayerCharacter && o.ObjectIndex < 200 && strangers.Contains(o.EntityId)
+        || o.ObjectKind == Dalamud.Game.ClientState.Objects.Enums.ObjectKind.BattleNpc && strangers.Contains(o.OwnerId));
 
     private static void See(IGameObject o) { if (o.Address != 0) ((GameObj*)o.Address)->RenderFlags &= ~(VisibilityFlags.Model | VisibilityFlags.Nameplate); }
 
@@ -156,6 +203,7 @@ public static unsafe class Wander
         forced = false;
         walked = due - 20;                    // nobody about? A bit further on, then
         if (About(here, size) is not { Count: > 0 } foes) return;
+        CombatStage.Rule = -1;
         if (size > 1) { Duel.AskParty(foes, true); return; }
         CombatStage.Wild = true;
         if (!CombatStage.Start([UI.BattleSetupWindow.Mine(), .. foes])) CombatStage.Wild = false;

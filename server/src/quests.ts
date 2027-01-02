@@ -10,7 +10,7 @@ type Obj = Record<string, unknown>;
 const obj = (v: unknown): Obj => (v && typeof v === "object" && !Array.isArray(v) ? (v as Obj) : {});
 const arr = (v: unknown, max: number): unknown[] => (Array.isArray(v) ? v.slice(0, max) : []);
 const flag = (v: unknown) => (v === true || v === 1 ? 1 : 0);
-export const WHO = ["me", "people", "code", "all"];
+export const WHO = ["me", "people", "bonds", "fc", "code", "all"];
 export const SORTS = ["Story", "Battles", "Mystery", "Slice of life", "Comedy", "Romance", "Horror", "Good alone", "Good for groups"];
 const MAX_PUBLIC = 30;          // up for everyone at once, per account
 const MAX_PEOPLE = 100;
@@ -19,13 +19,14 @@ const PAGE = 30;
 /** What a quest's list entry says about it, worked out from the quest itself so nobody has to fill it in. */
 export function questCard(data: unknown): Obj {
   const d = obj(data), steps = arr(d.steps, 30).map(obj);
-  let fights = 0, bosses = 0, hardest = -1, far = 0;
+  let fights = 0, bosses = 0, posts = 0, hardest = -1, far = 0;
   const zones: string[] = [];
   const zone = (z: unknown) => { const s = String(z ?? "").trim(); if (s && !zones.includes(s) && zones.length < 6) zones.push(s); };
   for (const st of steps) {
     const f = obj(st.fight), foes = arr(f.foes, 5).map(obj).filter((x) => !x.ally);
     if (obj(st.goal).kind === "battle" && foes.length) {
       fights++;
+      if (f.posts === 2) posts++;
       for (const x of foes) hardest = Math.max(hardest, Number(x.level) || 0);
       if (foes.some((x) => Number(x.level) === 3)) bosses++;
     }
@@ -38,7 +39,7 @@ export function questCard(data: unknown): Obj {
   const minutes = Math.max(5, Math.round((steps.length * 1.5 + far / 360 + fights * 3) / 5) * 5);
   const first = steps.find((s) => arr(s.trail, 200).length > 1);
   return {
-    about: String(d.summary ?? ""), steps: steps.length, fights, bosses, hardest, minutes, zones,
+    about: String(d.summary ?? ""), steps: steps.length, fights, bosses, posts, hardest, minutes, zones,
     rewards: arr(d.rewards, 6).map((g) => String(obj(g).itemName ?? "")).filter(Boolean), reward: String(d.reward ?? ""),
     trail: first ? arr(first.trail, 200).map(obj).map((p) => ({ t: p.t, x: p.x, z: p.z })) : [],
   };
@@ -63,8 +64,16 @@ export async function mayPlay(env: Env, account: string | null, id: string, code
   if (q.who === "all") return true;
   if (q.who === "code") return !!code && code.toUpperCase() === String(q.code);
   if (q.who === "people" && account) return !!await env.DB.prepare(`SELECT 1 AS x ${PICKED} AND p.item_id = ?2 LIMIT 1`).bind(account, id).first();
+  if ((q.who === "bonds" || q.who === "fc") && account) return !!await env.DB.prepare(`SELECT 1 AS x FROM quests q JOIN items i ON i.id = q.item_id WHERE q.item_id = ?2 AND ${q.who === "fc" ? FC : BONDS}`).bind(account, id).first();
   return false;
 }
+
+// whoever the maker's character has a bond with, and everyone in their Free Company, as it is right now: ?1 is the account looking
+const BONDS = `EXISTS (SELECT 1 FROM bonds b JOIN characters c ON c.id = CASE WHEN b.from_char = i.character_id THEN b.to_char ELSE b.from_char END
+  WHERE b.status = 'accepted' AND (b.from_char = i.character_id OR b.to_char = i.character_id) AND c.account_id = ?1)`;
+const FC = `EXISTS (SELECT 1 FROM teams t WHERE t.kind = 'fc' AND t.hidden = 0
+  AND (t.account_id = i.account_id OR EXISTS (SELECT 1 FROM team_members a WHERE a.team_id = t.id AND a.character_id = i.character_id))
+  AND (t.account_id = ?1 OR EXISTS (SELECT 1 FROM team_members b JOIN characters c ON c.id = b.character_id WHERE b.team_id = t.id AND c.account_id = ?1)))`;
 
 // everyone somebody's picked, by themselves or by a group they're in: ?1 is the account looking
 const PICKED = `FROM quest_people p WHERE ((p.kind = 'char' AND EXISTS (SELECT 1 FROM characters c WHERE c.id = CAST(p.ref AS INTEGER) AND c.account_id = ?1))
@@ -96,7 +105,7 @@ export async function questRoutes(req: Request, env: Env, m: string, path: strin
     const me = await optionalAuth(req, env);
     throttle(`quests:${me ?? req.headers.get("cf-connecting-ip") ?? ""}`, 60, 60_000);
     const g = (k: string) => (url.searchParams.get(k) ?? "").trim();
-    const where = ["i.retired = 0", "i.hidden = 0", "NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = q.account_id AND a.banned = 1)", `(q.who = 'all' OR (q.who = 'people' AND q.account_id <> ?1 AND q.item_id IN (SELECT p.item_id ${PICKED})))`];
+    const where = ["i.retired = 0", "i.hidden = 0", "NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = q.account_id AND a.banned = 1)", `(q.who = 'all' OR (q.who = 'people' AND q.account_id <> ?1 AND q.item_id IN (SELECT p.item_id ${PICKED})) OR (q.who = 'bonds' AND q.account_id <> ?1 AND ${BONDS}) OR (q.who = 'fc' AND q.account_id <> ?1 AND ${FC}))`];
     const args: unknown[] = [me ?? ""];
     const add = (sql: string, ...v: unknown[]) => { let n = args.length; where.push(sql.replace(/\?/g, () => `?${++n}`)); args.push(...v); };
     const q = g("q").toLowerCase().slice(0, 40).replace(/[%_\\]/g, "");
@@ -154,6 +163,8 @@ export async function questRoutes(req: Request, env: Env, m: string, path: strin
       const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM quests q JOIN items i ON i.id = q.item_id WHERE q.account_id = ? AND q.who = 'all' AND i.retired = 0").bind(account).first<{ n: number }>();
       if ((n?.n ?? 0) >= MAX_PUBLIC) throw new HttpError(400, `You can have ${MAX_PUBLIC} quests up for everyone. Take one back first.`);
     }
+    // it goes by who the character who made it knows, so they have to have somebody to share it with
+    if (who === "fc" && !await env.DB.prepare("SELECT 1 AS x FROM teams t WHERE t.kind = 'fc' AND (t.account_id = ?1 OR EXISTS (SELECT 1 FROM team_members a WHERE a.team_id = t.id AND a.character_id = ?2)) LIMIT 1").bind(account, it.character_id).first()) throw new HttpError(400, "The character who made this isn't in a Free Company on Commsphere.");
     const people: { kind: string; ref: string; name: string; world: string }[] = [];
     if (who === "people") for (const raw of arr(b.people, MAX_PEOPLE).map(obj)) {
       if (raw.kind === "team") {

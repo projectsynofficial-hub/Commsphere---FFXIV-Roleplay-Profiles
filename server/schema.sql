@@ -519,11 +519,11 @@ CREATE TABLE IF NOT EXISTS moderators ( account_id TEXT PRIMARY KEY, character_i
 
 -- Battles between players: what each character allows, who they've blocked, requests and battles, who's in them, and the moves.
 -- Nothing here is kept longer than a day, apart from the first two.
-CREATE TABLE IF NOT EXISTS battle_prefs ( character_id INTEGER PRIMARY KEY, on_ INTEGER NOT NULL DEFAULT 0, invites TEXT NOT NULL DEFAULT 'anyone', party TEXT NOT NULL DEFAULT '{}', updated INTEGER NOT NULL, vit TEXT NOT NULL DEFAULT '' );
+CREATE TABLE IF NOT EXISTS battle_prefs ( character_id INTEGER PRIMARY KEY, on_ INTEGER NOT NULL DEFAULT 0, invites TEXT NOT NULL DEFAULT 'anyone', party TEXT NOT NULL DEFAULT '{}', updated INTEGER NOT NULL, vit TEXT NOT NULL DEFAULT '', posts INTEGER NOT NULL DEFAULT 1 );
 CREATE TABLE IF NOT EXISTS battle_aid ( id INTEGER PRIMARY KEY AUTOINCREMENT, to_char INTEGER NOT NULL, from_char INTEGER NOT NULL, label TEXT NOT NULL, hp INTEGER NOT NULL, mp INTEGER NOT NULL, cure INTEGER NOT NULL, created INTEGER NOT NULL );
 CREATE INDEX IF NOT EXISTS battle_aid_to ON battle_aid(to_char);
 CREATE TABLE IF NOT EXISTS battle_blocks ( account_id TEXT NOT NULL, name_key TEXT NOT NULL, PRIMARY KEY (account_id, name_key) );
-CREATE TABLE IF NOT EXISTS battles ( id TEXT PRIMARY KEY, status TEXT NOT NULL, from_char INTEGER NOT NULL, to_char INTEGER NOT NULL, mine INTEGER NOT NULL, theirs INTEGER NOT NULL, created INTEGER NOT NULL, started INTEGER NOT NULL DEFAULT 0, place TEXT NOT NULL DEFAULT '', open INTEGER NOT NULL DEFAULT 0, npcs TEXT NOT NULL DEFAULT '', wild INTEGER NOT NULL DEFAULT 0 );
+CREATE TABLE IF NOT EXISTS battles ( id TEXT PRIMARY KEY, status TEXT NOT NULL, from_char INTEGER NOT NULL, to_char INTEGER NOT NULL, mine INTEGER NOT NULL, theirs INTEGER NOT NULL, created INTEGER NOT NULL, started INTEGER NOT NULL DEFAULT 0, place TEXT NOT NULL DEFAULT '', open INTEGER NOT NULL DEFAULT 0, npcs TEXT NOT NULL DEFAULT '', wild INTEGER NOT NULL DEFAULT 0, posts INTEGER NOT NULL DEFAULT 1 );
 CREATE INDEX IF NOT EXISTS battles_created ON battles(created);
 CREATE TABLE IF NOT EXISTS battle_people ( battle_id TEXT NOT NULL, character_id INTEGER NOT NULL, side INTEGER NOT NULL, spot INTEGER NOT NULL, state TEXT NOT NULL, sheet TEXT NOT NULL DEFAULT '', seen INTEGER NOT NULL DEFAULT 0, via INTEGER NOT NULL DEFAULT 0, late INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (battle_id, character_id) );
 CREATE INDEX IF NOT EXISTS battle_people_char ON battle_people(character_id, state);
@@ -559,3 +559,8 @@ CREATE INDEX IF NOT EXISTS crew_people_char ON crew_people(character_id, state);
 -- mounts people have left standing
 CREATE TABLE IF NOT EXISTS parked ( character_id INTEGER PRIMARY KEY, id TEXT NOT NULL, world TEXT NOT NULL, territory INTEGER NOT NULL, ward INTEGER NOT NULL DEFAULT 0, instance INTEGER NOT NULL DEFAULT 0, mount INTEGER NOT NULL, gear TEXT NOT NULL DEFAULT '[]', size REAL NOT NULL DEFAULT 1, x REAL NOT NULL, y REAL NOT NULL, z REAL NOT NULL, yaw REAL NOT NULL, created INTEGER NOT NULL );
 CREATE INDEX IF NOT EXISTS parked_place ON parked(territory, world);
+
+-- players who've said they'll be an enemy in somebody's quest: how they look and fight, what they say, and who may see it
+CREATE TABLE IF NOT EXISTS roles ( id TEXT PRIMARY KEY, item_id TEXT NOT NULL, account_id TEXT NOT NULL, character_id INTEGER NOT NULL, player TEXT NOT NULL, title TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', state TEXT NOT NULL, shown TEXT NOT NULL DEFAULT '', look TEXT NOT NULL DEFAULT '', moves TEXT NOT NULL DEFAULT '[]', lines TEXT NOT NULL DEFAULT '[]', scope TEXT NOT NULL DEFAULT '', mod_scope TEXT NOT NULL DEFAULT '', who_then TEXT NOT NULL DEFAULT 'me', adult INTEGER NOT NULL DEFAULT 0, live INTEGER NOT NULL DEFAULT 1, pack_key TEXT NOT NULL DEFAULT '', pack_bytes INTEGER NOT NULL DEFAULT 0, pack_stamp INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL, updated INTEGER NOT NULL );
+CREATE INDEX IF NOT EXISTS roles_item ON roles(item_id);
+CREATE INDEX IF NOT EXISTS roles_char ON roles(character_id, state);

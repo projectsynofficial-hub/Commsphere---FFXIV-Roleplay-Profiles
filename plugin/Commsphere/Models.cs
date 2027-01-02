@@ -212,6 +212,7 @@ public class Status
     public string Face { get; set; } = "";
     public bool Lfrp { get; set; }                       // looking for RP: open to walk-ups
     public bool Online { get; set; } = true;             // playing right now
+    public int Posts { get; set; } = -1;                 // how they like battles with players: 0 no posts, 1 welcome, 2 required. -1 not said
     public List<Aura> Auras { get; set; } = [];          // conditions right now: Injured, Drunk, Soaked...
 }
 

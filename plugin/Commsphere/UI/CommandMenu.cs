@@ -67,6 +67,7 @@ public sealed class CommandMenuWindow : Dalamud.Interface.Windowing.Window
     private List<MainWindow.MenuItem> items = [];
     private Vector2 at;
     private int openedFrame;
+    private bool above;            // it opens upwards, clear of the button
 
     public CommandMenuWindow() : base("##commsphere_cmdmenu",
         ImGuiWindowFlags.NoDecoration | ImGuiWindowFlags.NoBackground | ImGuiWindowFlags.NoSavedSettings | ImGuiWindowFlags.NoMove | ImGuiWindowFlags.NoNav)
@@ -75,8 +76,9 @@ public sealed class CommandMenuWindow : Dalamud.Interface.Windowing.Window
         IsOpen = false;
     }
 
-    public void Open(string title, List<MainWindow.MenuItem> items, Vector2 at)
+    public void Open(string title, List<MainWindow.MenuItem> items, Vector2 at, bool above = false)
     {
+        this.above = above;
         this.title = title;
         this.items = items;
         this.at = at;
@@ -108,7 +110,7 @@ public sealed class CommandMenuWindow : Dalamud.Interface.Windowing.Window
         S = Plugin.Config.UiScale * Dalamud.Interface.Utility.ImGuiHelpers.GlobalScale;
         var size = BoxSize();
         var vp = ImGui.GetMainViewport();
-        var pos = new Vector2(Math.Min(at.X, vp.Pos.X + vp.Size.X - size.X - 12), Math.Min(at.Y, vp.Pos.Y + vp.Size.Y - size.Y - 12));
+        var pos = new Vector2(Math.Min(at.X, vp.Pos.X + vp.Size.X - size.X - 12), Math.Min(above ? Math.Max(vp.Pos.Y + 12, at.Y - size.Y) : at.Y, vp.Pos.Y + vp.Size.Y - size.Y - 12));
         Position = pos - new Vector2(8 * S);
         PositionCondition = ImGuiCond.Always;
         Size = (size + new Vector2(16 * S)) / Dalamud.Interface.Utility.ImGuiHelpers.GlobalScale;

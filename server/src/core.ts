@@ -204,6 +204,10 @@ export function liveAuras(stored: unknown): Aura[] {
 // schema.sql makes new tables, but can't add columns to tables that already exist. Each server copy
 // adds any that are missing the first time it starts (an "already there" error just means it's done).
 const LATE_COLUMNS = [
+  "ALTER TABLE characters ADD COLUMN role_asks TEXT NOT NULL DEFAULT 'bonds'",
+  "ALTER TABLE battles ADD COLUMN posts INTEGER NOT NULL DEFAULT 1",
+  "ALTER TABLE battle_prefs ADD COLUMN posts INTEGER NOT NULL DEFAULT 1",
+  "ALTER TABLE characters ADD COLUMN battle_posts INTEGER NOT NULL DEFAULT -1",
   "ALTER TABLE characters ADD COLUMN lfrp INTEGER NOT NULL DEFAULT 0",
   "ALTER TABLE characters ADD COLUMN auras TEXT NOT NULL DEFAULT '[]'",
   "ALTER TABLE posts ADD COLUMN pin TEXT NOT NULL DEFAULT ''",
@@ -254,6 +258,10 @@ const LATE_COLUMNS = [
 ];
 // Tables from 1.1.0, also in schema.sql: made here too, so updating a server is just "deploy".
 const LATE_TABLES = [
+  // players who've said they'll be an enemy in somebody's quest
+  "CREATE TABLE IF NOT EXISTS roles ( id TEXT PRIMARY KEY, item_id TEXT NOT NULL, account_id TEXT NOT NULL, character_id INTEGER NOT NULL, player TEXT NOT NULL, title TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', state TEXT NOT NULL, shown TEXT NOT NULL DEFAULT '', look TEXT NOT NULL DEFAULT '', moves TEXT NOT NULL DEFAULT '[]', lines TEXT NOT NULL DEFAULT '[]', scope TEXT NOT NULL DEFAULT '', mod_scope TEXT NOT NULL DEFAULT '', who_then TEXT NOT NULL DEFAULT 'me', adult INTEGER NOT NULL DEFAULT 0, live INTEGER NOT NULL DEFAULT 1, pack_key TEXT NOT NULL DEFAULT '', pack_bytes INTEGER NOT NULL DEFAULT 0, pack_stamp INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL, updated INTEGER NOT NULL )",
+  "CREATE INDEX IF NOT EXISTS roles_item ON roles(item_id)",
+  "CREATE INDEX IF NOT EXISTS roles_char ON roles(character_id, state)",
   "CREATE TABLE IF NOT EXISTS parked ( character_id INTEGER PRIMARY KEY, id TEXT NOT NULL, world TEXT NOT NULL, territory INTEGER NOT NULL, ward INTEGER NOT NULL DEFAULT 0, instance INTEGER NOT NULL DEFAULT 0, mount INTEGER NOT NULL, gear TEXT NOT NULL DEFAULT '[]', size REAL NOT NULL DEFAULT 1, x REAL NOT NULL, y REAL NOT NULL, z REAL NOT NULL, yaw REAL NOT NULL, created INTEGER NOT NULL )",
   "CREATE INDEX IF NOT EXISTS parked_place ON parked(territory, world)",
   "CREATE TABLE IF NOT EXISTS crews ( id TEXT PRIMARY KEY, item_id TEXT NOT NULL, lead INTEGER NOT NULL, code TEXT NOT NULL, step INTEGER NOT NULL DEFAULT 0, turn INTEGER NOT NULL DEFAULT 1, spots TEXT NOT NULL DEFAULT '[]', talk INTEGER NOT NULL DEFAULT 0, done INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL, updated INTEGER NOT NULL, begun INTEGER NOT NULL DEFAULT 0, rested INTEGER NOT NULL DEFAULT 0, saved INTEGER NOT NULL DEFAULT 0, rest_by INTEGER NOT NULL DEFAULT 0 )",

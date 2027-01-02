@@ -13,6 +13,7 @@ import { pullXivpf } from "./xivpf";
 import { ONLINE_MS, icNow, isOn, CODE_TTL_MS, Env, HOUR, HttpError, LODESTONE, MAX_BATCH, MAX_CARDS, MAX_CHARACTERS, MAX_ICON, MAX_PETS, MAX_PICTURE, MAX_SECTION_BYTES, PET_KINDS, auth, body, hits, isAdmin, isOwner, json, limit, nameKey, now, optionalAuth, ownCharacter, randomCode, randomToken, requireAdmin, section, sha256, sniffImage, str, throttle, validName, cleanAuras, liveAuras, ensureColumns } from "./core";
 import { extendedRoutes, expireTrades } from "./extended";
 import { questRoutes } from "./quests";
+import { dropRoles, forgetRoles, roleRoutes } from "./roles";
 import { battleRoutes, forgetBattles } from "./battles";
 import { crewRoutes, forgetCrews } from "./crews";
 import { communityRoutes, scenesFor } from "./community";
@@ -187,7 +188,7 @@ function statusOut(c: Record<string, unknown>) {
   const pic = c.picture && !c.picture_hidden ? `/img/${c.picture}` : "";
   return {
     ic: c.ic, pstatus: c.pstatus, currently: c.currently, ooc: c.ooc, v: c.v_status, portrait: c.portrait ?? "", face: c.face ?? "", picture: pic,
-    lfrp: c.lfrp === 1, auras: liveAuras(c.auras), online: isOn(c.seen),
+    lfrp: c.lfrp === 1, auras: liveAuras(c.auras), online: isOn(c.seen), posts: Number(c.battle_posts ?? -1),
   };
 }
 
@@ -380,6 +381,7 @@ async function route(req: Request, env: Env, ctx?: ExecutionContext): Promise<Re
 
   if (m === "DELETE" && path === "/me") {
     const account = await auth(req, env);
+    await dropRoles(env, "player = ?1 OR account_id = ?1", account);
     if (env.IMAGES) {
       const pics = await env.DB.prepare(
         "SELECT picture FROM characters WHERE account_id = ? AND picture <> '' UNION ALL SELECT picture FROM cards WHERE account_id = ? AND picture <> '' UNION ALL SELECT icon AS picture FROM cards WHERE account_id = ? AND icon <> '' UNION ALL SELECT logo AS picture FROM teams WHERE account_id = ? AND logo <> '' UNION ALL SELECT banner AS picture FROM teams WHERE account_id = ? AND banner <> ''")
@@ -554,6 +556,7 @@ async function route(req: Request, env: Env, ctx?: ExecutionContext): Promise<Re
     const account = await auth(req, env);
     const c = await ownCharacter(env, account, Number(charMatch[1]));
     if (env.IMAGES && c.picture) await env.IMAGES.delete(String(c.picture));
+    await dropRoles(env, "character_id = ?", c.id);
     await env.DB.batch([
       env.DB.prepare("DELETE FROM posts WHERE character_id = ?").bind(c.id),
       env.DB.prepare("DELETE FROM applications WHERE character_id = ?").bind(c.id),
@@ -857,6 +860,11 @@ async function route(req: Request, env: Env, ctx?: ExecutionContext): Promise<Re
   // Workshop: items, documents and quests people make; bags, gifts and stashes.
   if (/^\/(items|inventory|trades|stashes|carried)(\/|$)/.test(path)) {
     const r = await extendedRoutes(req, env, m, path, url);
+    if (r) return r;
+  }
+
+  if (path === "/roles" || path.startsWith("/roles/")) {
+    const r = await roleRoutes(req, env, m, path, url);
     if (r) return r;
   }
 
@@ -1610,9 +1618,10 @@ async function beat(req: Request, env: Env): Promise<Response> {
   // someone asking them to battle (the plugin usually hears sooner, by looking when it notices somebody's attention)
   const asked = b.battles === true ? await env.DB.prepare("SELECT COUNT(*) AS n FROM battle_people p JOIN battles x ON x.id = p.battle_id WHERE p.character_id = ?1 AND p.state = 'asked' AND x.status = 'open' UNION ALL SELECT COUNT(*) AS n FROM battle_aid WHERE to_char = ?1 ORDER BY n DESC LIMIT 1").bind(c.id).first<{ n: number }>() : null;
   const crews = await env.DB.prepare("SELECT COUNT(*) AS n FROM crew_people p JOIN crews c ON c.id = p.crew_id AND c.done = 0 WHERE p.character_id = ? AND p.state = 'invite'").bind(c.id).first<{ n: number }>();
+  const roles = await env.DB.prepare("SELECT COUNT(*) AS n FROM roles WHERE character_id = ? AND state = 'asked'").bind(c.id).first<{ n: number }>();
   await leftParked(env, Number(c.id), b);
   const standing = b.parked === true ? await parkedAt(env, Number(c.id), b) : undefined;
-  return json({ parked: standing, questInvites: crews?.n ?? 0, grants: await grantsFor(env, c.id, b.got), battleAsk: asked?.n ?? 0, bondMark: `${bm?.n ?? 0}:${bm?.last ?? 0}`, groupInvites: g?.invites ?? 0, groupAsks: g?.asks ?? 0, ...(await scenesFor(env, c, b)), shown, gifts: gifts?.n ?? 0, lastGift: gifts?.last ?? 0 });
+  return json({ roleAsks: roles?.n ?? 0, parked: standing, questInvites: crews?.n ?? 0, grants: await grantsFor(env, c.id, b.got), battleAsk: asked?.n ?? 0, bondMark: `${bm?.n ?? 0}:${bm?.last ?? 0}`, groupInvites: g?.invites ?? 0, groupAsks: g?.asks ?? 0, ...(await scenesFor(env, c, b)), shown, gifts: gifts?.n ?? 0, lastGift: gifts?.last ?? 0 });
 }
 
 async function mapRoutes(req: Request, env: Env, m: string, path: string, url: URL): Promise<Response> {
@@ -1694,6 +1703,7 @@ export default {
     ctx.waitUntil(env.DB.prepare("DELETE FROM rpmap WHERE updated < ?").bind(now() - MAP_STALE_MS).run());
     ctx.waitUntil(expireTrades(env));
     ctx.waitUntil(forgetBattles(env));
+    ctx.waitUntil(forgetRoles(env));
     ctx.waitUntil(forgetCrews(env));
     ctx.waitUntil(forgetParked(env));
     ctx.waitUntil(closeIdleScenes(env));

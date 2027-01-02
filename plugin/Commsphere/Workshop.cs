@@ -550,6 +550,44 @@ public static class Workshop
         Arrive(p);
     }
 
+    // ---------- putting one down, and how often it's been done ----------
+
+    /// <summary>It comes off your quest list, and everything about it stops, until you take it up again from the Journal.</summary>
+    public static void Pause(QuestProgress p)
+    {
+        if (!Following.Is(p)) return;
+        if (p.Test) { Following.StopTest(); return; }
+        void Do()
+        {
+            Following.Follow(null);
+            Plugin.Chat.Print($"[Commsphere] {p.Quest?.Name} is paused. Resume it from your Journal.");
+        }
+        if (!Crew.Shares(p)) { Do(); return; }
+        Plugin.Main.OpenJournal(p.ItemId);
+        UI.Confirm.Ask("Pause it and leave the group?", "They go on without you. Your place in it is kept, and you can resume it from here by yourself.", "Pause", () => { Crew.Leave(); Do(); });
+    }
+
+    private static string RunKey(QuestProgress p) => QuestKey(p.CharacterId, p.ItemId);
+    public static int Runs(string itemId) => Plugin.Config.QuestRuns.GetValueOrDefault(QuestKey(CharacterId, itemId))?.N ?? 0;
+    public static int Runs(QuestProgress p) => p.Test ? 0 : Math.Max(p.Done ? 1 : 0, Plugin.Config.QuestRuns.GetValueOrDefault(RunKey(p))?.N ?? 0);
+    public static string Times(int n) => n == 1 ? "Completed once" : n == 2 ? "Completed twice" : $"Completed {n} times";
+    public static string RunsText(QuestProgress p)
+    {
+        var last = Plugin.Config.QuestRuns.GetValueOrDefault(RunKey(p))?.Last ?? p.Finished;
+        return Times(Runs(p)) + (last > 0 ? $", last on {DateTimeOffset.FromUnixTimeMilliseconds(last).ToLocalTime():MMMM d, yyyy}" : "");
+    }
+    private static void Ran(QuestProgress p)
+    {
+        var all = Plugin.Config.QuestRuns;
+        if (!all.TryGetValue(RunKey(p), out var r)) all[RunKey(p)] = r = new QuestRuns();
+        (r.N, r.Last) = (r.N + 1, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+    }
+    /// <summary>Ones that were finished before they were counted have been done the once.</summary>
+    public static void CountOld()
+    {
+        foreach (var p in Plugin.Config.Quests.Values) if (p.Done && !Plugin.Config.QuestRuns.ContainsKey(RunKey(p))) Plugin.Config.QuestRuns[RunKey(p)] = new QuestRuns { N = 1, Last = p.Finished };
+    }
+
     /// <summary>From the top, with what it remembered wiped.</summary>
     public static void StartOver(QuestProgress p)
     {
@@ -559,6 +597,7 @@ public static class Workshop
         p.Step = 0;
         p.Done = false;
         p.Played = 0;
+        p.PausedAt = 0;
         p.Cleared.Clear();
         Plugin.Config.Save();
         if (p.Quest != null) { Cues.Fire(p.Quest, p, "started"); Arrive(p); }
@@ -638,19 +677,30 @@ public static class Workshop
         Sfx.Request(Sfx.Kind.Confirm);
         Subtitles.Title("Quest Complete", p.Quest?.Name ?? "");
         if (p.Test) { Plugin.Chat.Print($"[Commsphere] That's the end of {p.Quest?.Name}. The test is over."); if (p.Quest != null) Cues.Fire(p.Quest, p, "finished"); Following.StopTest(); return; }
+        Ran(p);
         Plugin.Config.Save();
         if (Following.Is(p) || Plugin.Config.FollowQuest == QuestKey(p.CharacterId, p.ItemId)) Following.Follow(null);
         var (fid, fcid) = (p.ItemId, p.CharacterId);
         Task.Run(async () => { try { var r = await Plugin.Api.FinishQuest(fid, fcid); if (r is { First: true, Notes: true }) await Plugin.Framework.RunOnFrameworkThread(() => Plugin.Main.AskNote(fid)); } catch (Exception e) { Plugin.Log.Debug("Commsphere quest: " + e.Message); } });
         Plugin.Chat.Print($"[Commsphere] Quest complete: {p.Quest?.Name}{(p.Quest != null && RewardText(p.Quest.Data) is { Length: > 0 } r ? $". Reward: {Fill(r)}" : "")}");
         if (p.Quest != null) Cues.Fire(p.Quest, p, "finished");
+        Roles.Finished(p);
     }
 
     public static void Abandon(QuestProgress p)
     {
         if (p.Test) { Following.StopTest(); return; }
         if (Crew.Shares(p)) Crew.Leave();
+        Roles.Finished(p);
         if (Plugin.Config.FollowQuest == QuestKey(p.CharacterId, p.ItemId)) Following.Follow(null);
+        // giving up on doing it again doesn't take away having done it
+        if (!p.Done && Runs(p) > 0 && p.Quest is { } q)
+        {
+            (p.Done, p.Due, p.PausedAt, p.Step) = (true, false, 0, Math.Max(0, q.Data.Steps.Count - 1));
+            p.Cleared = [.. Enumerable.Range(0, q.Data.Steps.Count)];
+            Plugin.Config.Save();
+            return;
+        }
         Plugin.Config.Quests.Remove(QuestKey(p.CharacterId, p.ItemId));
         Plugin.Config.QuestSaves.Remove(QuestKey(p.CharacterId, p.ItemId));
         Plugin.Config.Save();

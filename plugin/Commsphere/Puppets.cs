@@ -51,7 +51,9 @@ public static unsafe class Puppets
             var c = com->GetObjectByIndex((ushort)slot);
             if (c == null) return null;
             var o = (GameObj*)c;
-            if (f.Person) { c->CharacterSetup.SetupBNpc(Body, 0); Dress(c, person); }
+            var role = Roles.For(f.Role);          // a player who's said they'd be this one
+            if (role != null) { c->CharacterSetup.SetupBNpc(Body, 0); c->NameId = 0; Roles.Dress(c, role.Look!); }
+            else if (f.Person) { c->CharacterSetup.SetupBNpc(Body, 0); Dress(c, person); }
             else { c->CharacterSetup.SetupBNpc(f.Base, f.NameId); c->NameId = f.NameId; Hand(c, f.Base); }      // the name's what says which moves it has
             o->BaseId = f.Base;
             o->ObjectKind = ObjectKind.BattleNpc;
@@ -62,8 +64,9 @@ public static unsafe class Puppets
             o->Rotation = o->DefaultRotation = yaw;
             c->Mode = CharacterModes.Normal;
             c->Alpha = 0;
-            Plugin.Log.Information($"Commsphere quest: brought {f.Name}, {(f.Person ? "person" : "creature")} {f.Base}, model {c->ModelContainer.ModelCharaId}, weapon {c->DrawData.Weapon(DrawDataContainer.WeaponSlot.MainHand).ModelId.Id}, as object {o->ObjectIndex}");
-            return new Puppet((ushort)slot, (nint)c, o->GetGameObjectId().Id, f) { At = at, Yaw = yaw, Natural = o->Scale is > 0.05f and < 20 and var n ? n : 1 };
+            var gone = role != null ? Roles.Wear(c, role) : null;
+            Plugin.Log.Information($"Commsphere quest: brought {f.Name}, {(role != null ? "a player's look" : f.Person ? "person" : "creature")} {f.Base}, model {c->ModelContainer.ModelCharaId}, weapon {c->DrawData.Weapon(DrawDataContainer.WeaponSlot.MainHand).ModelId.Id}, as object {o->ObjectIndex}");
+            return new Puppet((ushort)slot, (nint)c, o->GetGameObjectId().Id, f) { At = at, Yaw = yaw, Natural = o->Scale is > 0.05f and < 20 and var n ? n : 1, Gone = gone, Again = role != null ? () => Roles.Dress(c, role.Look!) : null };
         }
         catch (Exception e) { broken = true; Plugin.Log.Warning(e, "Commsphere quest: nobody can be brought in"); return null; }
     }
@@ -201,7 +204,7 @@ public static unsafe class Puppets
             if (o->IsReadyToDraw())
             {
                 // whatever the game went on loading for the body they started from, this has the last word
-                if (v.Who.Person && Plugin.Dm.GetExcelSheet<ENpcBase>().TryGetRow(v.Looks.Base, out var p)) Dress(c, p);
+                if (v.Who.Person && v.Again == null && Plugin.Dm.GetExcelSheet<ENpcBase>().TryGetRow(v.Looks.Base, out var p)) Dress(c, p);
                 v.Again?.Invoke();
                 o->EnableDraw();
                 v.Drawn = true;

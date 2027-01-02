@@ -175,8 +175,6 @@ public static class MountLooks
         var files = look.Files.Where(f => !Path.IsPathRooted(f.Value) || File.Exists(f.Value)).ToDictionary(f => f.Key, f => f.Value);
         // some of its shape has been cleared away since: the original's better than half of each
         if (files.Count == 0 || look.Files.Any(f => !files.ContainsKey(f.Key) && Path.GetExtension(f.Key) is (".mdl" or ".mtrl" or ".tex" or ".sklb"))) return null;
-        var name = Name();
-        if (name == 0) return null;
         try
         {
             // your own mods may well be for everything in the game: then it's dressed already, and by more than was noted down
@@ -185,15 +183,28 @@ public static class MountLooks
                 var whose = Plugin.Pi.GetIpcSubscriber<int, (bool, bool, (Guid Id, string))>("Penumbra.GetCollectionForObject.V5");
                 if (whose.InvokeFunc(((GameObj*)c)->ObjectIndex).Item3.Id == whose.InvokeFunc(me.ObjectIndex).Item3.Id) return null;
             }
+        }
+        catch (Exception e) { Plugin.Log.Debug("Commsphere: mount looks: " + e.Message); }
+        return Lend(c, files, look.Changes, $"mount {mount}");
+    }
+
+    /// <summary>Gives somebody that's been brought in these files and no others, until they're gone.</summary>
+    public static unsafe System.Action? Lend(Character* c, Dictionary<string, string> files, string changes, string what)
+    {
+        if (off || files.Count == 0 || !WinPoses.Penumbra) return null;
+        var name = Name();
+        if (name == 0) return null;
+        try
+        {
             var (r, id) = Plugin.Pi.GetIpcSubscriber<string, string, (int, Guid)>("Penumbra.CreateTemporaryCollection.V6").InvokeFunc("Commsphere", $"{Tag} {name}");
-            if (r != 0 || id == Guid.Empty) { Plugin.Log.Information($"Commsphere: a parked mount's look: Penumbra said {r}"); return null; }
+            if (r != 0 || id == Guid.Empty) { Plugin.Log.Information($"Commsphere: {what}: Penumbra said {r}"); return null; }
             lent[name] = id;
             var o = (GameObj*)c;
             c->NameId = name;
             o->OwnerId = 0xE0000000;
-            var add = Plugin.Pi.GetIpcSubscriber<string, Guid, Dictionary<string, string>, string, int, int>("Penumbra.AddTemporaryMod.V5").InvokeFunc(Tag, id, files, look.Changes, 0);
+            var add = Plugin.Pi.GetIpcSubscriber<string, Guid, Dictionary<string, string>, string, int, int>("Penumbra.AddTemporaryMod.V5").InvokeFunc(Tag, id, files, changes, 0);
             var on = Plugin.Pi.GetIpcSubscriber<Guid, int, bool, int>("Penumbra.AssignTemporaryCollection.V5").InvokeFunc(id, o->ObjectIndex, true);
-            Plugin.Log.Information($"Commsphere: mount {mount} keeps its look, {files.Count} files: Penumbra said {add}, {on}");
+            Plugin.Log.Information($"Commsphere: {what} is kept, {files.Count} files: Penumbra said {add}, {on}");
             if (add != 0 || on != 0) { Return(name); return null; }
             return () => Return(name);
         }

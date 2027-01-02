@@ -84,6 +84,24 @@ public static class MapOverlay
             bg.PushClipRect(nodeMin, nodeMin + nodeSize, true);
             QuestOverlay.OnMap(bg, ToScreen, territory, RpMap.Where() is { } at0 && at0.Territory == territory ? at0.Ward : 0, scale);
             bg.PopClipRect();
+            // it's there to be clicked, like the game's own
+            if (Following.Aim() is { } aim && aim.T == territory && ToScreen(aim.X, aim.Z) is var spot && spot.X > nodeMin.X && spot.Y > nodeMin.Y && spot.X < nodeMin.X + nodeSize.X && spot.Y < nodeMin.Y + nodeSize.Y && Vector2.Distance(ImGui.GetMousePos(), spot) < 15f * scale)
+            {
+                var half = new Vector2(15f * scale);
+                ImGui.BeginTooltip();
+                ImGui.TextColored(Gold, Following.Now!.Quest!.Name);
+                ImGui.TextColored(White, QuestLink.Line(Following.Now, Following.Step));
+                ImGui.EndTooltip();
+                ImGui.SetNextWindowPos(spot - half, ImGuiCond.Always);
+                ImGui.SetNextWindowSize(half * 2, ImGuiCond.Always);
+                ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, Vector2.Zero);
+                ImGui.PushStyleVar(ImGuiStyleVar.WindowBorderSize, 0f);
+                ImGui.PushStyleVar(ImGuiStyleVar.WindowMinSize, Vector2.One);
+                var up = ImGui.Begin("##rpmapquest", ImGuiWindowFlags.NoDecoration | ImGuiWindowFlags.NoBackground | ImGuiWindowFlags.NoSavedSettings | ImGuiWindowFlags.NoFocusOnAppearing | ImGuiWindowFlags.NoNav | ImGuiWindowFlags.NoMove);
+                ImGui.PopStyleVar(3);
+                if (up) { GameCursor.Mark(); if (Hit("##openquest", spot - half, half * 2).Clicked) QuestCardWindow.Clicked("map"); }
+                ImGui.End();
+            }
         }
 
         var fresh = scannedTerritory == territory && scannedWorld == world && (DateTime.UtcNow - scannedAt).TotalMinutes < 5;

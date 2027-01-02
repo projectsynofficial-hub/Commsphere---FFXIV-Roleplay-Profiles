@@ -12,14 +12,29 @@ namespace Commsphere.UI;
 public sealed partial class MainWindow
 {
     private string? journalSel;
+    private int journalKind, journalScroll;            // the ones you're on, or the ones you've finished
+
+    /// <summary>The Journal, on one of its quests.</summary>
+    public void OpenJournal(string item)
+    {
+        (Page, journalTab, journalSel, journalScroll) = (Page.Journal, 0, item, 0);
+        if (Workshop.Progress(item) is { } p) journalKind = p.Done ? 1 : 0;
+        IsOpen = true;
+        BringToFront();
+    }
 
     private void QuestsTab(float lx, float lw, float top, Vector2 pMin, Vector2 pMax, Vector2 max)
     {
-        var quests = Workshop.MyQuests().ToList();
-        if (journalSel == null || quests.All(q => q.ItemId != journalSel))
-            journalSel = quests.FirstOrDefault(q => !q.Done)?.ItemId ?? quests.FirstOrDefault()?.ItemId;
-
+        var every = Workshop.MyQuests().ToList();
+        var (going, over) = (every.Count(q => !q.Done), every.Count(q => q.Done));
         var y = top;
+        // like the game's own: what you're on, and what you've done
+        var kind = Seg("jkind", [$"Current ({going})", $"Completed ({over})"], journalKind, new Vector2(lx, y), lw, 27 * S);
+        if (kind != journalKind) (journalKind, journalScroll, journalSel) = (kind, 0, null);
+        y += 36 * S;
+        var quests = every.Where(q => q.Done == (journalKind == 1)).OrderByDescending(q => journalKind == 1 ? q.Finished : Following.Is(q) ? long.MaxValue : q.Started).ToList();
+        if (journalSel == null || quests.All(q => q.ItemId != journalSel)) journalSel = quests.FirstOrDefault()?.ItemId;
+
         Crew.LoadInvites();
         foreach (var inv in Crew.Invites.ToList())
         {
@@ -47,19 +62,14 @@ public sealed partial class MainWindow
         if (quests.Count == 0)
         {
             using (Use(Small))
-                TextWrapped(new Vector2(lx, y), "No quests yet. Pick one in Quests, or use a scroll from your bag.", Soft, lx + lw);
+                TextWrapped(new Vector2(lx, y), journalKind == 1 ? "You haven't finished any yet." : "No quests yet. Pick one in Quests, or use a scroll from your bag.", Soft, lx + lw);
         }
         var rh = 46 * S;
-        var shownDone = false;
-        foreach (var q in quests)
+        var room = Math.Max(1, (int)((pMax.Y - y) / rh));
+        if (ImGui.IsMouseHoveringRect(new Vector2(lx, y), new Vector2(lx + lw, pMax.Y))) journalScroll -= (int)ImGui.GetIO().MouseWheel;
+        journalScroll = Math.Clamp(journalScroll, 0, Math.Max(0, quests.Count - room));
+        foreach (var q in quests.Skip(journalScroll).Take(room))
         {
-            if (y + rh > pMax.Y) break;
-            if (q.Done && !shownDone)
-            {
-                shownDone = true;
-                using (Use(Small)) Text(new Vector2(lx, y + 4 * S), "Finished", Soft);
-                y += 26 * S;
-            }
             var a = new Vector2(lx, y);
             var b = new Vector2(lx + lw, y + rh - 6 * S);
             var (clicked, hov) = Hit($"##jq{q.ItemId}", a, b - a);
@@ -76,16 +86,16 @@ public sealed partial class MainWindow
             using (Use(Small))
             {
                 var steps = it.Data.Steps;
-                var sub = q.Done ? "Complete" : steps.Count > q.Step ? Fit(Workshop.Fill(steps[q.Step].Title), b.X - nx - 6 * S) : "";
+                var sub = q.Done ? Workshop.Times(Workshop.Runs(q)) : steps.Count > q.Step ? Fit(Workshop.Fill(steps[q.Step].Title), b.X - nx - 6 * S) : "";
                 Text(new Vector2(nx, a.Y + 22 * S), sub, q.Done ? Green : Soft);
-                if (!q.Done && Following.Is(q)) TextRight(new Vector2(b.X - 8 * S, a.Y + 4 * S), q.Test ? "Testing" : Crew.Shares(q) ? "Together" : "Following", Gold);
+                if (!q.Done) TextRight(new Vector2(b.X - 8 * S, a.Y + 4 * S), !Following.Is(q) ? "Paused" : q.Test ? "Testing" : Crew.Shares(q) ? "Together" : "Active", Following.Is(q) ? Gold : Orange);
             }
-            if (clicked && sel) AskPlay(q.Quest!, null, q);
-            else if (clicked) { journalSel = q.ItemId; Sfx.Request(Sfx.Kind.Move); }
+            if (clicked) { journalSel = q.ItemId; Sfx.Request(Sfx.Kind.Move); }
             var qq = q;
             RightClickMenu(a, b, it.Name, () =>
             [
-                new MenuItem(Following.Is(qq) ? "Stop following" : "Follow", () => Following.Follow(Following.Is(qq) ? null : qq)),
+                .. qq.Done ? Array.Empty<MenuItem>() : [new MenuItem(Following.Is(qq) ? qq.Test ? "Stop testing" : "Pause" : "Resume", () => { if (Following.Is(qq)) Workshop.Pause(qq); else Following.Follow(qq); })],
+                .. QuestCardWindow.HasSpot(qq) ? [new MenuItem("Show on map", () => Plugin.QuestCard.Open(qq, true))] : Array.Empty<MenuItem>(),
                 new MenuItem("Talk", () => Plugin.Talk.Play(qq, qq.Quest!, qq.Step)),
                 .. Crew.Shares(qq) && !Crew.Lead ? Array.Empty<MenuItem>() : [new MenuItem(qq.Done ? "Play again" : "Start over", () => Workshop.StartOver(qq))],
                 new MenuItem("Abandon", () => Confirm.Ask($"Abandon {qq.Quest!.Name}?", "Your progress is forgotten. You can start it again from the scroll if you still have it.", "Abandon", () => Workshop.Abandon(qq)), Danger: true, Gap: true),
@@ -99,12 +109,13 @@ public sealed partial class MainWindow
         QuestDetail(pMin, pMax, p);
 
         var cur = p.Quest.Data.Steps.ElementAtOrDefault(p.Step);
+        // what you'd do next is along the bottom, and the rest is under More
         var hints = new List<(string, string, Action)>();
-        if (!p.Done && cur?.Dialogue.Count > 0) hints.Add(("T", "Talk", () => Plugin.Talk.Play(p, p.Quest, p.Step)));
+        var more = new List<MenuItem>();
         var (together, led) = (Crew.Shares(p), Crew.Shares(p) && !Crew.Lead);
-        if (together) hints.Add(("L", "Leave the group", () => Confirm.Ask("Leave the group?", led ? "They go on without you. You can pick it up from here by yourself." : "They go on without you, and somebody else leads it.", "Leave", () => { Crew.Leave(); if (Workshop.Progress(p.ItemId) is { Done: false } own) Following.Follow(own); })));
-        else if (!p.Done && !p.Test && p.ItemId.StartsWith("IT-")) hints.Add(("P", "Play together", () => { Following.StopTest(); Following.Follow(p); Crew.Open(p, true); }));
-        if (!p.Done && !together) hints.Add(("F", Following.Is(p) ? "Stop following" : "Follow", () => { if (p.Test) Following.StopTest(); else Following.Follow(Following.Is(p) ? null : p); }));
+        if (!p.Done) hints.Add(("F", Following.Is(p) ? p.Test ? "Stop testing" : "Pause" : "Resume", () => { if (Following.Is(p)) Workshop.Pause(p); else Following.Follow(p); }));
+        if (!p.Done && cur?.Dialogue.Count > 0) hints.Add(("T", "Talk", () => Plugin.Talk.Play(p, p.Quest, p.Step)));
+        if (QuestCardWindow.HasSpot(p)) hints.Add(("O", "Show on map", () => Plugin.QuestCard.Open(p, true)));
         if (!p.Done && Following.Is(p) && cur?.Goal?.Kind == "battle" && Cast.Waiting) hints.Add(("G", "Fight again", Cast.Again));
         // a battle has to be won, unless its maker says it can be left out or there are no battles here at all
         if (led) { }                // moving the story on is the leader's
@@ -113,12 +124,16 @@ public sealed partial class MainWindow
         {
             Workshop.Advance(p, p.Step + 1);
         }));
-        if (!p.Done && p.Step > 0 && !led) hints.Add(("B", "Step back", () => { p.Cleared.Remove(p.Step - 1); p.Step--; Cfg.Save(); if (Crew.Shares(p)) Crew.Step(p.Step + 1, p.Step); }));
-        if (Saves.Can(p)) hints.Add(("S", "Load save", () => PickSave(p.Quest!, null, p)));
-        if (p.Done) hints.Add(("R", "Play again", () => Workshop.StartOver(p)));
         if (p.Done && p.Due) hints.Add(("C", "Claim reward", () => Cues.Fire(p.Quest, p, "finished")));
-        if (!together) hints.Add(("A", "Abandon", () => Confirm.Ask($"Abandon {p.Quest.Name}?", "Your progress is forgotten.", "Abandon", () => Workshop.Abandon(p))));
-        Hints(pMin, max, hints.ToArray());
+        if (p.Done) hints.Add(("R", "Play again", () => { Workshop.StartOver(p); Following.Follow(p); OpenJournal(p.ItemId); }));
+        if (together) more.Add(new("Leave the group", () => Confirm.Ask("Leave the group?", led ? "They go on without you. You can pick it up from here by yourself." : "They go on without you, and somebody else leads it.", "Leave", () => { Crew.Leave(); if (Workshop.Progress(p.ItemId) is { Done: false } own) Following.Follow(own); })));
+        else if (!p.Done && !p.Test && p.ItemId.StartsWith("IT-")) more.Add(new("Play together", () => { Following.StopTest(); Following.Follow(p); Crew.Open(p, true); }));
+        if (!p.Done && p.Step > 0 && !led) more.Add(new("Step back", () => { p.Cleared.Remove(p.Step - 1); p.Step--; Cfg.Save(); if (Crew.Shares(p)) Crew.Step(p.Step + 1, p.Step); }));
+        if (Roles.Wanted(p.ItemId) is { } modded) more.Add(new(modded ? "See without mods" : "Download mods", () => { if (modded) Confirm.Ask("See them without mods?", $"What was downloaded for this quest is deleted from your PC ({PartsWindow.Size(Roles.Kept(p.ItemId))}). Your own mods aren't touched.", "Delete", () => { Roles.Delete(p.ItemId); Roles.Refuse(p.ItemId, p.Quest!.Name); }); else Roles.Change(p.ItemId, p.Quest!.Name); }));
+        else if (Roles.Kept(p.ItemId) is > 0 and var had) more.Add(new("Delete its mods", () => Confirm.Ask("Delete this quest's mods?", $"{PartsWindow.Size(had)} that was downloaded for it goes from your PC. Your own mods aren't touched.", "Delete", () => Roles.Delete(p.ItemId))));
+        if (Saves.Can(p)) more.Add(new("Load a save", () => PickSave(p.Quest!, null, p)));
+        if (!together) more.Add(new(p.Done ? "Remove from Journal" : "Abandon", () => Confirm.Ask(p.Done ? $"Remove {p.Quest.Name}?" : $"Abandon {p.Quest.Name}?", p.Done ? "It's taken out of your Journal." : "Your progress is forgotten.", p.Done ? "Remove" : "Abandon", () => Workshop.Abandon(p)), Danger: true, Gap: true));
+        Hints(pMin, max, more, hints.ToArray());
     }
 
     /// <summary>Who's on it with you, who's leading, and anybody who's asked to come along.</summary>
@@ -218,7 +233,7 @@ public sealed partial class MainWindow
         var right = pMax.X - 30 * S;
         using (Use(Blitz.Title)) Text(new Vector2(x, pMin.Y + 18 * S), Fit(it.Name, right - x), Gold);
         using (Use(Small))
-            TextRight(new Vector2(right, pMin.Y + 28 * S), p.Done ? "Complete" : $"Step {p.Step + 1} of {d.Steps.Count}", p.Done ? Green : Aqua);
+            TextRight(new Vector2(right, pMin.Y + 28 * S), p.Done ? "Completed" : $"{(Following.Is(p) ? "" : "Paused, ")}{(Following.Is(p) ? "Step" : "step")} {p.Step + 1} of {d.Steps.Count}", p.Done ? Green : Following.Is(p) ? Aqua : Orange);
         VioletLine(x - 4 * S, right, pMin.Y + 60 * S);
 
         ImGui.SetCursorScreenPos(new Vector2(x, pMin.Y + 74 * S));
@@ -231,6 +246,7 @@ public sealed partial class MainWindow
                 ImGui.SetWindowFontScale(Blitz.Fs * Cfg.ReadingScale / 1.25f);
                 ImGui.PushTextWrapPos(w);
                 if (Crew.Shares(p)) Together(w);
+                if (Workshop.Runs(p) > 0) UText(Green, Workshop.RunsText(p));
                 if (d.Campaign != "") UText(Aqua, d.Chapter > 0 ? $"{d.Campaign}, Chapter {d.Chapter}" : d.Campaign);
                 if (d.Summary != "") UText(Soft, Workshop.Fill(d.Summary));
                 if (it.Maker != "") ImGui.TextColored(Dim, Disguise.Of($"From {it.Maker} @ {it.MakerWorld}"));
@@ -257,7 +273,8 @@ public sealed partial class MainWindow
                         if (st.Text != "") Markup(Cues.Shape(st.Text, it), White);
                         if (Workshop.GoalText(st.Goal) is { Length: > 0 } goal) UText(Aqua, goal);
                         if (st.Optional) UText(Soft, "You can leave this one out.");
-                        if (st.Goal?.Kind == "battle" && !Following.Is(p)) UText(Orange, "Follow this quest for its battle to start.");
+                        if (st.Goal?.Kind == "battle" && st.Fight?.Posts is 0 or 2) UText(st.Fight!.Posts == 2 ? Gold : Soft, CombatConfig.Posting[st.Fight.Posts]);
+                        if (st.Goal?.Kind == "battle" && !Following.Is(p)) UText(Orange, "It's paused. Resume it for its battle to start.");
                         if (st.Goal?.Kind == "battle" && !Cfg.Combat.On) UText(Orange, "Battles are switched off in Settings, so you can skip it.");
                         if (Following.Is(p) && Following.Left is { } mins) UText(Orange, $"{Math.Ceiling(mins):0} min left.");
                         if (st.Hint != "") ImGui.TextColored(Teal, "Hint: " + Workshop.Fill(st.Hint));

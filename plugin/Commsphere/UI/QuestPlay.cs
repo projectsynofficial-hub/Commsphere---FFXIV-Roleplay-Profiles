@@ -44,15 +44,15 @@ public sealed partial class MainWindow
             using (Use(Small))
             {
                 Text(new Vector2(a.X + 58 * S, a.Y + 30 * S), (r.Draft?.Item ?? r.Item).Data.Steps.Count is 0 ? "No steps yet" : $"{Many((r.Draft?.Item ?? r.Item).Data.Steps.Count, "step")}{(r.Listed is { Ended: > 0 } e ? $", finished by {e.Ended}" : "")}", (r.Draft?.Item ?? r.Item).Data.Steps.Count == 0 ? Orange : Soft);
-                TextRight(new Vector2(lx - 8 * S, a.Y + 8 * S), r.Draft != null ? "Not saved" : WhoSays(r.Listed), r.Draft != null ? Orange : r.Listed?.Who is null or "me" ? Soft : Aqua);
+                TextRight(new Vector2(lx - 8 * S, a.Y + 8 * S), r.Draft != null ? r.Item.Id == "" ? "Not saved yet" : "Unsaved changes" : WhoSays(r.Listed), r.Draft != null ? Orange : r.Listed?.Who is null or "me" ? Soft : Aqua);
                 if (r.Listed?.Fresh > 0) TextRight(new Vector2(lx - 8 * S, a.Y + 30 * S), Many(r.Listed.Fresh, "new comment"), Gold);
             }
-            if (clicked && mineSel == r.Key) AskPlay(r.Draft?.Item ?? r.Item, r.Draft == null ? r.Listed : null, null);
-            else if (clicked) mineSel = r.Key;
+            if (clicked) mineSel = r.Key;
             var row = r;
             RightClickMenu(a, b, r.Item.Name == "" ? "(no title)" : r.Item.Name, () =>
             {
-                var l = new List<MenuItem> { new("Edit quest", () => Open(row)) };
+                var l = Ways(row.Draft?.Item ?? row.Item, row.Draft == null ? row.Listed : null, out _);
+                l.Add(new("Edit quest", () => Open(row), Gap: true));
                 if (row.Item.Id != "") l.Add(new("Make a copy", () => Ses.Act(api => api.CopyQuest(row.Item.Id, Ses.Current!.Id, ""), _ => LoadMyQuests(), "Copied.")));
                 if (row.Listed is { Code: not "" } c) l.Add(new("Copy code", () => { ImGui.SetClipboardText(c.Code); Ses.Note("Code copied."); }));
                 l.Add(new("Delete", () => AskDrop(row.Draft ?? new QuestDraft { Key = row.Key, Item = row.Item }), Danger: true, Gap: true));
@@ -67,12 +67,11 @@ public sealed partial class MainWindow
         if (pick.Item != null)
         {
             var it = pick.Draft?.Item ?? pick.Item;
-            using (Use(Blitz.Title)) Text(c + new Vector2(24, 12) * S, Fit(it.Name == "" ? "(no title)" : it.Name, d.X - c.X - 190 * S), Gold);
-            float pw; using (Use(Small)) pw = Measure("Edit quest").X + 24 * S;
-            if (Pill("mqedit", "Edit quest", new Vector2(d.X - 20 * S - pw, c.Y + 14 * S), out _)) Open(pick);
+            using (Use(Blitz.Title)) Text(c + new Vector2(24, 12) * S, Fit(it.Name == "" ? "(no title)" : it.Name, d.X - c.X - 48 * S), Gold);
             VioletLine(c.X + 20 * S, d.X - 20 * S, c.Y + 52 * S);
             if (notesFor.Id != pick.Key) { notesFor = (pick.Key, null); if (pick.Listed != null) LoadNotes(pick.Key); }
-            Scroll("##mineone", c + new Vector2(22 * S, 64 * S), d - new Vector2(12 * S, 10 * S), (x, yy, r) =>
+            if (it.Data.Steps.Count > 0) PlayBar(it, pick.Draft == null ? pick.Listed : null, c, d);
+            Scroll("##mineone", c + new Vector2(22 * S, 64 * S), d - new Vector2(12 * S, (it.Data.Steps.Count > 0 ? BarH + 6 : 10) * S), (x, yy, r) =>
             {
                 using (Use(Small))
                 {
@@ -91,13 +90,13 @@ public sealed partial class MainWindow
                 return yy;
             });
         }
-        var hints = new List<(string, string, Action)> { ("N", "New quest", () => OpenQuest(new WsItem { Kind = "quest", Name = "", Data = new ItemData { Category = "Quest" } })) };
-        if (pick.Item != null) { hints.Add(("E", "Edit quest", () => Open(pick))); if (pick.Item.Id != "") hints.Add(("C", "Make a copy", () => Ses.Act(api => api.CopyQuest(pick.Item.Id, Ses.Current!.Id, ""), _ => LoadMyQuests(), "Copied."))); }
-        // yours to play like anyone else's, by yourself or with your party
-if (pick.Item != null) hints.Add(("P", "Play it", () => AskPlay(pick.Draft?.Item ?? pick.Item, pick.Draft == null ? pick.Listed : null, null)));
-        if (pick.Item != null) hints.Add(("D", "Delete", () => AskDrop(pick.Draft ?? new QuestDraft { Key = pick.Key, Item = pick.Item })));
-        hints.Add(("F", "Refresh", LoadMyQuests));
-        Hints(new Vector2(x0, 0), max, hints.ToArray());
+        Hints(new Vector2(x0, 0), max, ("N", "New quest", () => OpenQuest(new WsItem { Kind = "quest", Name = "", Data = new ItemData { Category = "Quest" } })));
+        if (pick.Item == null) return;
+        // changing it is under its panel, and playing it is inside
+        var hints = new List<(string, string, Action)> { ("E", "Edit quest", () => Open(pick)) };
+        if (pick.Item.Id != "") hints.Add(("C", "Make a copy", () => Ses.Act(api => api.CopyQuest(pick.Item.Id, Ses.Current!.Id, ""), _ => LoadMyQuests(), "Copied.")));
+        hints.Add(("D", "Delete", () => AskDrop(pick.Draft ?? new QuestDraft { Key = pick.Key, Item = pick.Item })));
+        Hints(new Vector2(c.X, 0), max, hints.ToArray());
     }
 
     private void LoadNotes(string id) => Task.Run(async () =>
@@ -238,27 +237,29 @@ if (pick.Item != null) hints.Add(("P", "Play it", () => AskPlay(pick.Draft?.Item
             using (Use(Menu)) Text(new Vector2(a.X + 58 * S, a.Y + 4 * S), Fit(p.Item.Name, lx - a.X - 280 * S), p.Item.Id == playSel ? White : LightAqua);
             using (Use(Small))
             {
-                Text(new Vector2(a.X + 58 * S, a.Y + 30 * S), Fit(string.Join(", ", p.Kinds.Concat([Many(p.Card.Steps, "step"), p.Card.Bosses > 0 ? Many(p.Card.Bosses, "boss", "bosses") : "", p.Adult ? "18+" : ""]).Where(s => s != "")), lx - a.X - 280 * S), Soft);
+                var ran = Workshop.Runs(p.Item.Id);
+                var was = ran > 0 ? Workshop.Times(ran) : Workshop.Progress(p.Item.Id) is { Done: false, Test: false } going ? Following.Is(going) ? "Active" : "Paused" : "";
+                if (was != "") { Text(new Vector2(a.X + 58 * S, a.Y + 30 * S), was, ran > 0 ? Green : Orange); }
+                else Text(new Vector2(a.X + 58 * S, a.Y + 30 * S), Fit(string.Join(", ", p.Kinds.Concat([Many(p.Card.Steps, "step"), p.Card.Bosses > 0 ? Many(p.Card.Bosses, "boss", "bosses") : "", p.Adult ? "18+" : ""]).Where(s => s != "")), lx - a.X - 280 * S), Soft);
                 Text(new Vector2(lx - 210 * S, a.Y + 17 * S), TimeOf(p.Card.Minutes), White);
                 Text(new Vector2(lx - 110 * S, a.Y + 17 * S), !p.Finished ? "Still testing" : p.Ended == 0 ? "New" : p.Ended.ToString("N0"), !p.Finished ? Orange : Aqua);
             }
-            if (clicked && playSel == p.Item.Id) AskPlay(p.Item, p, null);
-            else if (clicked) playSel = p.Item.Id;
+            if (clicked) playSel = p.Item.Id;
+            var row = p;
+            RightClickMenu(a, b, p.Item.Name, () => Ways(row.Item, row, out _));
             y += rh;
         }
 
         var (c, d) = (new Vector2(lx + 24 * S, bandMax.Y + 14 * S), new Vector2(x1, bottom));
         Panel(c, d);
         if (list.FirstOrDefault(p => p.Item.Id == playSel) is not { } one) { Hints(new Vector2(x0, 0), max, ("F", "Refresh", () => LoadPlay())); return; }
-        PlayCard(one, c, d);
-        var mine = Workshop.Progress(one.Item.Id);
+        PlayCard(one, c, d - new Vector2(0, BarH * S));
+        PlayBar(one.Item, one, c, d);
+        Hints(new Vector2(x0, 0), max, ("F", "Refresh", () => LoadPlay()));
         var hints = new List<(string, string, Action)>();
-        if (mine is { Done: false }) hints.Add(("S", Following.Is(mine) ? "Open in Journal" : "Follow", () => { if (!Following.Is(mine)) Following.Follow(mine); else { Page = Page.Journal; journalTab = 0; journalSel = one.Item.Id; } }));
-        else hints.Add(("S", mine == null ? "Start and follow" : "Play again", () => StartQuest(one)));
-        if (one.Copies) hints.Add(("C", "Copy it", () => Ses.Act(api => api.CopyQuest(one.Item.Id, Ses.Current!.Id, viaCode), _ => { OpenQuests(0); }, "It's in My quests.")));
+        if (one.Copies) hints.Add(("C", "Make my own copy", () => Ses.Act(api => api.CopyQuest(one.Item.Id, Ses.Current!.Id, viaCode), _ => { OpenQuests(0); }, "Copied. It's yours to change now.")));
         if (!one.Item.Mine) hints.Add(("R", "Report", () => { reportItem = one.Item; reportText = ""; pendingPopup = "itemreport"; }));
-        hints.Add(("F", "Refresh", () => LoadPlay()));
-        Hints(new Vector2(x0, 0), max, hints.ToArray());
+        Hints(new Vector2(c.X, 0), max, hints.ToArray());
         if (pendingPopup != null) { ImGui.OpenPopup(pendingPopup); pendingPopup = null; }
         ItemReportPopup();
     }
@@ -273,9 +274,10 @@ if (pick.Item != null) hints.Add(("P", "Play it", () => AskPlay(pick.Draft?.Item
         var r = b.X - 24 * S;
         float y;
         using (Use(Small)) y = TextWrapped(new Vector2(x, a.Y + 84 * S), k.About, White, r) + 12 * S;
+        if (Workshop.Runs(q.Item.Id) is > 0 and var ran) using (Use(Small)) { Text(new Vector2(x, y - 4 * S), Workshop.Times(ran), Green); y += 22 * S; }
         void Fact(Marks.Mark m, string s) { if (s == "") return; Marks.Draw(m, new Vector2(x + 12 * S, y + 11 * S), 11 * S, corner: false); using (Use(Small)) Text(new Vector2(x + 34 * S, y + 3 * S), Fit(s, r - x - 36 * S), LightAqua); y += 28 * S; }
         Fact(Marks.Mark.Map, string.Join(", ", k.Zones));
-        Fact(Marks.Mark.Sword, k.Fights == 0 ? "No battles of its own" : $"{Many(k.Fights, "battle")}{(k.Bosses > 0 ? $", {Many(k.Bosses, "boss", "bosses")}" : k.Hardest >= 0 ? $", {QuestFoe.Levels[Math.Clamp(k.Hardest, 0, 3)].ToLowerInvariant()} at the hardest" : "")}");
+        Fact(Marks.Mark.Sword, k.Fights == 0 ? "No battles of its own" : $"{Many(k.Fights, "battle")}{(k.Bosses > 0 ? $", {Many(k.Bosses, "boss", "bosses")}" : k.Hardest >= 0 ? $", {QuestFoe.Levels[Math.Clamp(k.Hardest, 0, 3)].ToLowerInvariant()} at the hardest" : "")}{(k.Posts > 0 ? k.Posts == k.Fights ? ", posts required" : $", posts required in {k.Posts}" : "")}");
         Fact(Marks.Mark.Coin, string.Join(", ", k.Rewards.Append(k.Reward.Trim()).Where(s => s != "")));
         y += 6 * S;
         // the first stretch of the way, so there's something to picture
@@ -300,23 +302,57 @@ if (pick.Item != null) hints.Add(("P", "Play it", () => AskPlay(pick.Draft?.Item
         DL.AddRect(m0, m1, U(0.45f, 0.75f, 0.95f, 0.5f), 0, ImDrawFlags.None, 1.2f * S);
     }
 
-    /// <summary>What a second click on a quest asks. Without a listing it's one that's still being made, so it's tried out.</summary>
-    private void AskPlay(WsItem it, ListedQuest? up, QuestProgress? p)
+    // ---------- starting, pausing and coming back ----------
+
+    private const float BarH = 112;
+
+    /// <summary>What can be done with a quest from where you've got to in it, the main thing first. Without a listing it's one that's still being made, so it's tried out.</summary>
+    private List<MenuItem> Ways(WsItem it, ListedQuest? up, out QuestProgress? p)
     {
-        p ??= Workshop.Progress(it.Id);
-        if (p is { Test: true } && up != null) p = null;
-        var real = up != null || p is { Test: false };
+        p = Workshop.Progress(it.Id);
+        if (Following.Test is { Done: false } t && (it.Id != "" ? t.ItemId == it.Id : t.ItemId == "test" && t.Quest?.Name == it.Name)) p = t;
+        else if (p is { Test: true }) p = null;
+        var q = p;
         var l = new List<MenuItem>();
-        if (p is { Done: false })
+        var led = q != null && Crew.Shares(q) && !Crew.Lead;
+        if (q is { Done: false })
         {
-            l.Add(new("Continue", () => { if (!Following.Is(p)) { if (!p.Test) Following.StopTest(); Following.Follow(p); } }));
-            if (!Crew.Shares(p) || Crew.Lead) l.Add(new("Start over", () => Confirm.Ask($"Start {it.Name} over?", "You go back to the beginning. Your saves are kept.", "Start over", () => { if (p.Test) Following.TryOut(it, 0); else Workshop.StartOver(p); })));
+            if (Following.Is(q)) l.Add(new(q.Test ? "Stop testing" : "Pause", () => Workshop.Pause(q)));
+            else l.Add(new("Resume", () => { Following.StopTest(); Following.Follow(q); }));
+            if (QuestCardWindow.HasSpot(q)) l.Add(new("Show on map", () => Plugin.QuestCard.Open(q, true)));
         }
-        else l.Add(new(real ? "Start the quest" : "Try it out", () => { if (up != null) StartQuest(up); else if (p != null) { Workshop.StartOver(p); Following.Follow(p); } else Following.TryOut(it, 0); }));
-        var files = it.Id != "" ? new QuestProgress { CharacterId = Workshop.CharacterId, ItemId = it.Id }.Files().Count : 0;
-        l.Add(new("Load a save", () => PickSave(it, up, p), Off: files == 0 || p != null && Crew.Shares(p) && !Crew.Lead));
-        l.Add(new("Cancel", () => { }, Gap: true));
-        Plugin.Menu.Open(it.Name == "" ? "(no title)" : it.Name, l, ImGui.GetMousePos());
+        else l.Add(new(q != null ? "Play again" : up != null ? "Start the quest" : "Try it out", () => { if (up != null) StartQuest(up); else if (q != null) { Workshop.StartOver(q); Following.Follow(q); } else Following.TryOut(it, 0); }));
+        var first = l.Count;
+        if (q != null) l.Add(new("Open in Journal", () => OpenJournal(q.ItemId), Gap: true));
+        if (q is { Done: false } && !led) l.Add(new("Start over", () => Confirm.Ask($"Start {it.Name} over?", "You go back to the beginning. Your saves are kept.", "Start over", () => { if (q.Test) Following.TryOut(it, 0); else Workshop.StartOver(q); }), Gap: l.Count == first));
+        if (!led && it.Id != "" && new QuestProgress { CharacterId = Workshop.CharacterId, ItemId = it.Id }.Files().Count > 0) l.Add(new("Load a save", () => PickSave(it, up, q), Gap: l.Count == first));
+        return l;
+    }
+
+    /// <summary>The foot of a quest's panel: where you are in it, and what you can do about it.</summary>
+    private void PlayBar(WsItem it, ListedQuest? up, Vector2 a, Vector2 b)
+    {
+        var ways = Ways(it, up, out var p);
+        var (x, y) = (a.X + 24 * S, b.Y - BarH * S);
+        VioletLine(a.X + 20 * S, b.X - 20 * S, y);
+        y += 9 * S;
+        var steps = p?.Quest?.Data.Steps ?? [];
+        var (says, col) = p == null ? (up == null ? "Only you can see it while you try it out." : "You haven't played this yet.", Soft)
+            : p.Done ? (Workshop.Times(Math.Max(1, Workshop.Runs(p))), Green)
+            : ($"{(!Following.Is(p) ? "Paused" : p.Test ? "Testing" : "Active")}, step {p.Step + 1} of {steps.Count}{(steps.ElementAtOrDefault(p.Step)?.Title is { Length: > 0 } t ? $": {Workshop.Fill(t)}" : "")}", Following.Is(p) ? Gold : Orange);
+        using (Use(Small)) Text(new Vector2(x, y), Fit(says, b.X - x - 24 * S), col);
+        y += 24 * S;
+        var px = x;
+        foreach (var w in ways.TakeWhile(w => !w.Gap))
+        {
+            float wide;
+            using (Use(Menu)) { ImGui.SetWindowFontScale(Blitz.Fs * 0.8f); wide = Math.Max(120 * S, Measure(w.Label).X + 34 * S); ImGui.SetWindowFontScale(Blitz.Fs); }
+            if (Options.Plate(w.Label, new Vector2(px, y), wide)) w.Do();
+            px += wide + 10 * S;
+        }
+        y += 40 * S;
+        px = x;
+        foreach (var w in ways.SkipWhile(w => !w.Gap)) { if (Pill($"way{w.Label}", w.Label, new Vector2(px, y), out var e)) w.Do(); px = e + 8 * S; }
     }
 
     private void PickSave(WsItem it, ListedQuest? up, QuestProgress? p) =>

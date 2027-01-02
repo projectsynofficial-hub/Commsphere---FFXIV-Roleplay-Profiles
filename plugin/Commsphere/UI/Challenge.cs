@@ -14,7 +14,7 @@ public sealed class ChallengeWindow : Window
 {
     private string name = "", world = "";
     private DuelLook? look;
-    private int mine = 1, theirs = 1;
+    private int mine = 1, theirs = 1, posts = 1;
     private Duel.Stage was;
     private bool block;
 
@@ -36,6 +36,7 @@ public sealed class ChallengeWindow : Window
             // everyone, unless you make it fewer
             mine = 1 + l.Ours.Count;
             theirs = 1 + l.Party.Count;
+            posts = Math.Clamp(l.Posts, 0, 2);
         });
     }
 
@@ -135,8 +136,23 @@ public sealed class ChallengeWindow : Window
         mine = Math.Clamp(mine, 1, 1 + look.Ours.Count);
         theirs = 1 + look.Party.Count;
 
+        // how they like it comes first: it's what they'll be asked to say yes to
+        ImGui.Dummy(new Vector2(1, 4 * S));
+        var likes = Math.Clamp(look.Posts, 0, 2);
+        var own = Plugin.Config.Combat.PostVs;
+        ImGui.TextColored(Aqua, "Posting");
+        ImGui.TextColored(Soft, "   They like");
+        ImGui.SameLine(130 * S);
+        ImGui.TextColored(Gold, CombatConfig.Posting[likes]);
+        if (own != likes) { ImGui.TextColored(Soft, "   You like"); ImGui.SameLine(130 * S); ImGui.TextColored(White, CombatConfig.Posting[own]); }
+        ImGui.AlignTextToFramePadding();
+        ImGui.TextColored(Soft, "   This battle");
+        ImGui.SameLine(130 * S);
+        ImGui.SetNextItemWidth(200 * S);
+        Options.Dropdown("##posts", "Posting", ref posts, CombatConfig.Posting, 200 * S);
+
         ImGui.Dummy(new Vector2(1, 6 * S));
-        if (Button(mine == 1 && theirs == 1 ? "Battle" : $"Battle, {mine} on {theirs}", 190)) { if (CombatStage.CloseEnough(Duel.Here(name, world))) { Sfx.Request(Sfx.Kind.Confirm); Duel.Ask(name, world, mine, theirs); } }
+        if (Button(mine == 1 && theirs == 1 ? "Battle" : $"Battle, {mine} on {theirs}", 190)) { if (CombatStage.CloseEnough(Duel.Here(name, world))) { Sfx.Request(Sfx.Kind.Confirm); Duel.Ask(name, world, mine, theirs, posts); } }
         if (Button("Cancel", 130)) { Sfx.Request(Sfx.Kind.Back); IsOpen = false; }
         EndButtons();
     }
@@ -221,6 +237,7 @@ public sealed class ChallengeWindow : Window
         Title(s.Party ? $"{who?.Display} is starting a battle. Are you in?" : you?.Side == 0 ? $"{who?.Display} wants you in a battle!" : $"{who?.Display} wants to battle!");
         if (s.Party || s.People.Count > 2) Sides(s);
         else ImGui.TextColored(Soft, who == null ? "" : Disguise.Of($"{who.Name}, {who.World}"));
+        if (s.Posts >= 0) { ImGui.Dummy(new Vector2(1, 2 * S)); ImGui.TextColored(s.Posts == 2 ? Gold : White, CombatConfig.Posting[Math.Clamp(s.Posts, 0, 2)]); }
         Timer();
         if (Button(s.Party ? "I'm in" : "Battle", 190)) { Sfx.Request(Sfx.Kind.Confirm); Duel.Answer(true, false); return; }
         if (Button(s.Party ? "Sit out" : "Flee", 150, true)) { Sfx.Request(Sfx.Kind.Back); Duel.Answer(false, block); IsOpen = false; return; }

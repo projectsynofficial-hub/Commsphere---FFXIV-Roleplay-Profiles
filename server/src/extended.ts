@@ -54,6 +54,7 @@ const fine = (v: unknown) => { const n = Number(v); return Number.isFinite(n) ? 
 export const foe = (v: unknown) => {
   const f = obj(v), size = Number(f.size);
   return {
+    ...(/^RL-[A-Za-z0-9]{6,20}$/.test(String(f.role ?? "")) ? { role: String(f.role) } : {}),     // a player who's said they'd be this one
     name: txt(f.name, 60), base: int(f.base, 0, 4294967295, 0), nameId: int(f.nameId, 0, 4294967295, 0), person: flag(f.person), level: int(f.level, 0, 3, 1),
     size: Number.isFinite(size) ? Math.round(Math.max(0.3, Math.min(4, size)) * 100) / 100 : 1, ally: flag(f.ally), betrays: flag(f.ally) && flag(f.betrays),
     t: int(f.t, 0, 100000), x: fine(f.x), y: fine(f.y), z: fine(f.z), yaw: fine(f.yaw), lift: Math.max(-10, Math.min(50, fine(f.lift))),
@@ -99,7 +100,7 @@ function fightOf(v: unknown) {
     foes: foes(f.foes, 5),
     // said when something happens: they notice you, it starts, they're first hurt, they're down to so much, their friends have gone...
     lines: arr(f.lines, 16).map((x) => { const l = obj(x); return { at: LINES.includes(String(l.at)) ? String(l.at) : "start", hp: int(l.hp, 1, 99, 50), who: int(l.who, 0, 4, 0), text: txt(l.text, 300) }; }).filter((l) => l.text.trim()),
-    fleeHp: int(f.fleeHp, 0, 99, 0), fleeAlone: flag(f.fleeAlone), leaderOnly: flag(f.leaderOnly), song: int(f.song, 0, 65535, 0), drops: dropsOf(f.drops),
+    fleeHp: int(f.fleeHp, 0, 99, 0), fleeAlone: flag(f.fleeAlone), leaderOnly: flag(f.leaderOnly), posts: f.posts === undefined ? 1 : int(f.posts, 0, 2, 1), song: int(f.song, 0, 65535, 0), drops: dropsOf(f.drops),
   };
 }
 

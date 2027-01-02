@@ -157,8 +157,8 @@ public sealed partial class MainWindow : Window
             return;
         }
         Sfx.Request(Sfx.Kind.Open);
-        // first time with Commsphere set up: show the tutorial alongside
-        if (!Cfg.TutorialSeen && !string.IsNullOrEmpty(Cfg.ServerUrl) && !Plugin.Tutorial.IsOpen) Plugin.Tutorial.Open();
+        // the first time: a few quick questions alongside, once the house rules have been read
+        if (!Cfg.TutorialSeen && Cfg.SeenWelcome && !string.IsNullOrEmpty(Cfg.ServerUrl) && !Plugin.Setup.IsOpen) Plugin.Setup.Open();
         serverInput = Cfg.ServerUrl;
         soundFolder = Cfg.SoundFolder;
         matureWords = string.Join(", ", Cfg.MatureWords);
@@ -336,6 +336,7 @@ public sealed partial class MainWindow : Window
         {
             Cfg.SeenWelcome = true;
             Cfg.Save();
+            if (!Cfg.TutorialSeen) Plugin.Setup.Open();
         }
         var linked = Ses.Me?.Characters ?? [];
         if (linked.Count > 0 && Options.Plate("Got it, and hide me from the Directory", new Vector2(x + 180 * S, y), 360 * S))
@@ -563,7 +564,10 @@ public sealed partial class MainWindow : Window
     /// The action buttons under a page's panel: real buttons in the menu style, sized to their words.
     /// Deleting / removing ones are red. (Back lives top-left; Esc goes back.)
     /// </summary>
-    private static void Hints(Vector2 panelMin, Vector2 max, params (string Key, string Label, Action Do)[] hints)
+    private static void Hints(Vector2 panelMin, Vector2 max, params (string Key, string Label, Action Do)[] hints) => Hints(panelMin, max, null, hints);
+
+    /// <param name="more">What's needed less often, kept in a menu that opens upwards from its button.</param>
+    private static void Hints(Vector2 panelMin, Vector2 max, List<MenuItem>? more, params (string Key, string Label, Action Do)[] hints)
     {
         var x = panelMin.X;
         var y = max.Y - 52 * S;
@@ -585,6 +589,7 @@ public sealed partial class MainWindow : Window
             }
             x += w + 12 * S;
         }
+        if (more is { Count: > 0 } && Options.Plate("More...", new Vector2(x, y), 110 * S)) Plugin.Menu.Open("", more, new Vector2(x, y - 6 * S), above: true);
     }
 
     private static bool IsBackLabel(string l) => l.StartsWith("Back") || l.StartsWith("Cancel") || l.StartsWith("Close");
@@ -705,6 +710,7 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>Opens the page that links the character you're playing.</summary>
+    public void LinkForSetup() { IsOpen = true; BringToFront(); ToLink(); }
     private void ToLink()
     {
         selChar = -1;
@@ -1654,7 +1660,7 @@ public sealed partial class MainWindow : Window
     // ---------- Settings ----------
 
     private bool hearing;     // a victory theme's being tried
-    private static readonly string[] SettingsGroups = ["Server", "Window", "Names & Cards", "Toolbar", "Mature Filter", "RP Map & Items", "Menus & Chat", "Account", "Battles", "Recording", "Mounts"];
+    private static readonly string[] SettingsGroups = ["Server", "Window", "Names & Cards", "Toolbar", "Mature Filter", "RP Map & Items", "Menus & Chat", "Account", "Battles", "Player Visibility", "Mounts"];
 
     private string blockName = "", blockNote = "";
 
@@ -1685,6 +1691,30 @@ public sealed partial class MainWindow : Window
         var lend = Cfg.QuestShare;
         o.Toggle("Take your party on your quest", ref lend, "When you're the leader, the quest you follow is everyone's.");
         if (lend != Cfg.QuestShare) { Cfg.QuestShare = lend; Cfg.Save(); }
+        o.Heading("Players in Quests");
+        o.Begin("Your parts", "Quests you're an enemy in, who can ask you to be in theirs, how you look and what you say.");
+        if (Options.SmallBtn("Open##parts")) Plugin.Parts.List();
+        o.Finish();
+        var tidy = Cfg.RoleModsDrop;
+        o.Toggle("Delete a quest's mods when it's finished", ref tidy, "Off, you're asked each time. This is only what Commsphere downloaded for the quest, never your own mods.");
+        if (tidy != Cfg.RoleModsDrop) { Cfg.RoleModsDrop = tidy; Cfg.Save(); }
+        var stored = Roles.All();
+        o.Begin("Downloaded mods", stored.Count == 0 ? "Nothing's been downloaded for any quest." : "");
+        if (stored.Count > 0)
+        {
+            ImGui.TextColored(White, PartsWindow.Size(stored.Sum(m => m.Bytes)));
+            ImGui.SameLine();
+            if (Options.SmallBtn("Delete all##qmods")) Confirm.Ask("Delete every quest's mods?", "They're asked about again if you play those quests. Your own mods aren't touched.", "Delete all", () => { foreach (var m in Roles.All().ToList()) Roles.Delete(m.Item); });
+        }
+        o.Finish();
+        foreach (var m in stored)
+        {
+            o.Begin(Fit(m.Name, 230 * S), "");
+            ImGui.TextColored(Soft, PartsWindow.Size(m.Bytes));
+            ImGui.SameLine();
+            if (Options.SmallBtn($"Delete##{m.Item}")) Roles.Delete(m.Item);
+            o.Finish();
+        }
         if (!c.On) return;
         if (Options.Plate("Battle settings", new Vector2(o.ValueX, o.Y), 170 * S)) Plugin.BattleSetup.Show();
         if (Options.Plate("Ability Synthesis", new Vector2(o.ValueX + 182 * S, o.Y), 190 * S)) OpenSynthesis();
@@ -1700,19 +1730,12 @@ public sealed partial class MainWindow : Window
             o.Choice("How often", ref often, Wander.Often, "");
             if (often != c.RandomOften) { c.RandomOften = often; save = true; }
         }
+        var pw = c.PostWild;
+        o.Choice("Posting, out in the world", ref pw, CombatConfig.Posting, "Whether your moves wait for a post in random battles.");
+        if (pw != c.PostWild) { c.PostWild = pw; save = true; }
         var along = c.JoinRandom;
         o.Toggle("Follow your leader", ref along, "In a party, any battle your leader starts or runs into against NPCs takes you in with it. When it's against other players you're asked first.");
         if (along != c.JoinRandom) { c.JoinRandom = along; save = true; }
-        var hide = c.HideFoes;
-        o.Toggle("Hide enemies", ref hide, "Enemies out in the world aren't shown, on your screen only. They're still there and can still attack you.");
-        if (hide && !c.HideFoes)
-            Confirm.Ask("Hide enemies?",
-                "This only stops you seeing them. It doesn't stop them seeing you.\n\n"
-                + "\u2022 Aggressive enemies still attack if you get close, unless you're 11 or more levels above them.\n"
-                + "\u2022 One that's in a fight shows itself.\n"
-                + "\u2022 FATEs and duties always show theirs.",
-                "Hide enemies", () => { c.HideFoes = true; Plugin.Config.Save(); }, no: "Keep them visible");
-        else if (!hide && c.HideFoes) { c.HideFoes = false; save = true; }
 
         o.Heading("Battles With Players");
         var deny = c.Requests == 2;
@@ -1720,6 +1743,9 @@ public sealed partial class MainWindow : Window
         if (deny != (c.Requests == 2)) { c.Requests = deny ? 2 : 0; save = true; }
         if (!deny)
         {
+            var pv = c.PostVs;
+            o.Choice("Posting, with players", ref pv, CombatConfig.Posting, "It's on your profile, and anyone who challenges you sees it first. Required means every move needs a post of at least 20 letters, with five minutes to write it.");
+            if (pv != c.PostVs) { c.PostVs = pv; save = true; }
             var bonds = c.Requests == 1;
             o.Toggle("Only your bonds", ref bonds, "Only people you have a bond with can ask you.");
             if (bonds != (c.Requests == 1)) { c.Requests = bonds ? 1 : 0; save = true; }
@@ -1735,7 +1761,7 @@ public sealed partial class MainWindow : Window
 
         o.Heading("In a Battle");
         bool wait = c.WaitForPost, cam = c.Camera, glass = c.Glass, clear = c.ClearScreen, music = c.Music;
-        o.Toggle("Moves wait for your post", ref wait, "Your move goes off once you've written it in chat.");
+        o.Toggle("Moves wait for your post", ref wait, "When posts are welcome, your move goes off once you've written it in chat. Off, you never have to, unless a battle requires it.");
         o.Toggle("Battle camera", ref cam, "It changes angle by itself as people act, and can't be turned during a battle. Off, it stays yours.");
         o.Toggle("Screen shatters", ref glass, "At the start.");
         o.Toggle("Hide the game's interface", ref clear, "Everything but the chat, until it's over.");
@@ -1794,18 +1820,33 @@ public sealed partial class MainWindow : Window
             case 10:
             {
                 o.Heading("Parked Mounts");
-                bool leave = Cfg.LeaveMount, see = Cfg.SeeMounts;
+                var leave = Cfg.LeaveMount;
                 o.Toggle("Leave my mount behind", ref leave, "It stays where you got off it until you leave the zone, mount up again or put it away. Commsphere players nearby see it too.");
-                o.Toggle("See other people's", ref see, "Mounts other Commsphere players have left standing near you.");
-                if (leave != Cfg.LeaveMount || see != Cfg.SeeMounts) { (Cfg.LeaveMount, Cfg.SeeMounts) = (leave, see); save = true; Parking.Changed(); }
+                if (leave != Cfg.LeaveMount) { Cfg.LeaveMount = leave; save = true; Parking.Changed(); }
                 if (Parking.Mine && Options.Plate("Put mine away", new Vector2(o.ValueX, o.Y + 6 * S), 180 * S)) Parking.PutAway();
                 break;
             }
             case 9:
             {
-                o.Heading("Recording and Streaming");
-                o.Note("Only what's on your screen changes. Nobody else sees a difference.");
+                o.Heading("Who and What You See");
+                o.Note("Only what's on your screen changes. Nobody else sees a difference, and duties and cutscenes always show everyone.");
                 var c = Cfg.Combat;
+                bool only = Cfg.OnlySphere, see = Cfg.SeeMounts;
+                o.Toggle("Only show Commsphere players", ref only, "Everyone else is hidden, with their mounts, minions and pets. Your party always shows. Someone new can take a few seconds to be looked up.");
+                if (only != Cfg.OnlySphere) { Cfg.OnlySphere = only; save = true; }
+                var hide = c.HideFoes;
+                o.Toggle("Hide enemies", ref hide, "Enemies out in the world aren't shown, on your screen only. They're still there and can still attack you.");
+                if (hide && !c.HideFoes)
+                    Confirm.Ask("Hide enemies?",
+                        "This only stops you seeing them. It doesn't stop them seeing you.\n\n"
+                        + "\u2022 Aggressive enemies still attack if you get close, unless you're 11 or more levels above them.\n"
+                        + "\u2022 One that's in a fight shows itself.\n"
+                        + "\u2022 FATEs and duties always show theirs.",
+                        "Hide enemies", () => { c.HideFoes = true; Plugin.Config.Save(); }, no: "Keep them visible");
+                else if (!hide && c.HideFoes) { c.HideFoes = false; save = true; }
+                o.Toggle("Show other people's parked mounts", ref see, "Mounts other Commsphere players have left standing near you.");
+                if (see != Cfg.SeeMounts) { Cfg.SeeMounts = see; save = true; Parking.Changed(); }
+                o.Heading("Names");
                 bool mine = c.HideName, all = c.HideEveryone;
                 var shown = c.HideNameAs;
                 o.Toggle("Hide my name", ref mine, "Your character and profile names are drawn as something else, everywhere.");
@@ -1818,6 +1859,7 @@ public sealed partial class MainWindow : Window
                 o.Heading("Help");
                 o.Note("How everything works, and what's new. Also /sphere help.");
                 if (Options.Plate("Open Help", new Vector2(o.ValueX, o.Y), 200 * S)) Plugin.Tutorial.Open();
+                if (Options.Plate("First-time setup", new Vector2(o.ValueX + 212 * S, o.Y), 200 * S)) Plugin.Setup.Open();
                 o.Y += 48 * S;
                 o.Heading("Server");
                 o.TextField("Address", ref serverInput, 200, "Your Commsphere server, e.g. https://commsphere.yourname.workers.dev");

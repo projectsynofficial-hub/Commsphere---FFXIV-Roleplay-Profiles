@@ -105,6 +105,7 @@ public class DuelState
     public List<DuelMove> Moves { get; set; } = [];
     public List<DuelNpc> Npcs { get; set; } = [];
     public bool Wild { get; set; }                 // a random battle
+    public int Posts { get; set; } = -1;           // whether moves need writing. An older server doesn't say
     public bool Party { get; set; }                // a party against NPCs
     public List<DuelAid> Aid { get; set; } = [];   // what's been done for you since you last looked
     public bool Wide { get; set; }                 // the server passes on moves for a whole side
@@ -130,6 +131,7 @@ public class DuelLook
     public List<DuelPerson> Party { get; set; } = [];
     public int Size { get; set; } = 1;             // everyone in their party
     public int Near { get; set; }                  // on Commsphere and beside them
+    public int Posts { get; set; } = 1;            // how they like their battles
     public List<DuelPerson> Ours { get; set; } = [];
 }
 
@@ -137,10 +139,10 @@ public sealed partial class Api
 {
     public Task<JsonElement> BattlePrefs(object what) => Send<JsonElement>(HttpMethod.Put, "/battles/me", what);
     public Task<DuelLook> BattleLook(long me, string name, string world) => Send<DuelLook>(HttpMethod.Get, $"/battles/look?characterId={me}&name={Uri.EscapeDataString(name)}&world={Uri.EscapeDataString(world)}");
-    public Task<DuelState> BattleAsk(long me, string name, string world, int mine, int theirs, object sheet) => Send<DuelState>(HttpMethod.Post, "/battles", new { characterId = me, name, world, mine, theirs, sheet, place = Spectate.Place(), open = Plugin.Config.Combat.Share });
+    public Task<DuelState> BattleAsk(long me, string name, string world, int mine, int theirs, int posts, object sheet) => Send<DuelState>(HttpMethod.Post, "/battles", new { characterId = me, name, world, mine, theirs, posts, sheet, place = Spectate.Place(), open = Plugin.Config.Combat.Share });
     public Task<DuelState> BattleWaiting(long me) => Send<DuelState>(HttpMethod.Get, $"/battles/waiting?characterId={me}&v={Duel.Speaks}");
     public Task<DuelMates> BattleParty(long me, object party) => Send<DuelMates>(HttpMethod.Post, "/battles/party", new { characterId = me, party });
-    public Task<DuelState> BattleTogether(long me, object party, object npcs, object sheet, bool wild) => Send<DuelState>(HttpMethod.Post, "/battles", new { characterId = me, party, npcs, sheet, place = Spectate.Place(), open = Plugin.Config.Combat.Share, wild });
+    public Task<DuelState> BattleTogether(long me, object party, object npcs, object sheet, bool wild, int? posts) => Send<DuelState>(HttpMethod.Post, "/battles", new { characterId = me, posts, party, npcs, sheet, place = Spectate.Place(), open = Plugin.Config.Combat.Share, wild });
     public Task<DuelState> BattleJoin(long me, string name, string world, object sheet) => Send<DuelState>(HttpMethod.Post, "/battles/join", new { characterId = me, name, world, sheet, place = Spectate.Place() });
     public Task<DuelState> BattleBack(string id, long me, object sheet) => Send<DuelState>(HttpMethod.Post, $"/battles/{id}/back", new { characterId = me, sheet });
     public Task<DuelState> BattleAdmit(string id, long me, long who, bool yes) => Send<DuelState>(HttpMethod.Post, $"/battles/{id}/admit", new { characterId = me, who, yes });
@@ -189,11 +191,11 @@ public static class Duel
         SendPrefs(true, () => Go(() => Plugin.Api.BattleLook(Me, name, world), then, e => then(new DuelLook { Why = e })));
     }
 
-    public static void Ask(string name, string world, int mine, int theirs)
+    public static void Ask(string name, string world, int mine, int theirs, int posts)
     {
         if (Now != Stage.None) return;
         Note = "";
-        Go(() => Plugin.Api.BattleAsk(Me, name, world, mine, theirs, UI.BattleSetupWindow.Sheet()), s => { Take(s, Stage.Asking); }, e => Note = e);
+        Go(() => Plugin.Api.BattleAsk(Me, name, world, mine, theirs, posts, UI.BattleSetupWindow.Sheet()), s => { Take(s, Stage.Asking); }, e => Note = e);
     }
 
     /// <summary>Everyone in your party, as the server needs to know them.</summary>
@@ -212,12 +214,12 @@ public static class Duel
     {
         if (Now != Stage.None) return;
         Note = "";
-        var sent = npcs.Select(f => new { id = f.ObjectId.ToString("X"), name = f.Name, side = f.Ours ? 0 : 1, boss = f.Boss, kind = f.Kind, points = f.Points, look = look?.Invoke(f).Look, scene = look?.Invoke(f).Scene }).ToList();
+        var sent = npcs.Select(f => new { id = f.ObjectId.ToString("X"), name = look?.Invoke(f).Look.Name ?? f.Name, side = f.Ours ? 0 : 1, boss = f.Boss, kind = f.Kind, points = f.Points, look = look?.Invoke(f).Look, scene = look?.Invoke(f).Scene }).ToList();
         // looking at them is how the others' plugins know to check for a battle
         if (look == null && npcs.FirstOrDefault(f => !f.Ours) is { } first && Plugin.Ot.FirstOrDefault(o => o.GameObjectId == first.ObjectId) is { } it) Plugin.Tm.Target = it;
-        (alone, aloneWild, aloneQuest) = (npcs, wild, look != null);
+        (alone, aloneWild, aloneQuest, aloneRule) = (npcs, wild, look != null, CombatStage.Rule);
         since = DateTime.UtcNow;
-        Go(() => Plugin.Api.BattleTogether(Me, Mates(only == null ? 1000 : 60, only), sent, UI.BattleSetupWindow.Sheet(), wild), s =>
+        Go(() => Plugin.Api.BattleTogether(Me, Mates(only == null ? 1000 : 60, only), sent, UI.BattleSetupWindow.Sheet(), wild, aloneRule < 0 ? null : aloneRule), s =>
         {
             Plugin.Log.Information($"Commsphere battle: asked {s.People.Count(p => !p.You)} of your party of {UI.MainWindow.Together().Count}{(wild ? ", for a random battle" : "")}");
             Take(s, Stage.Asking);
@@ -232,6 +234,7 @@ public static class Duel
 
     private static List<Fighter>? alone;                   // who it's against, if it comes down to just you
     private static bool aloneWild, aloneQuest;
+    private static int aloneRule = -1;
     private static DateTime since;
 
     private static void Alone()
@@ -239,7 +242,7 @@ public static class Duel
         if (alone is not { } foes) return;
         alone = null;
         if (Now != Stage.None || CombatStage.Fight != null || foes.Any(f => Plugin.Ot.All(o => o.GameObjectId != f.ObjectId))) return;
-        CombatStage.Wild = aloneWild;
+        (CombatStage.Wild, CombatStage.Rule) = (aloneWild, aloneRule);
         var many = foes.Count(f => !f.Ours);
         foreach (var f in foes.Where(f => !f.Ours))
         {
@@ -338,6 +341,7 @@ public static class Duel
     {
         if (State?.People.FirstOrDefault(p => p.Id == m.By) is not { } p || CombatStage.Fight is not { } fight) return;
         var f = ids.FirstOrDefault(x => x.Value == p.Id).Key;
+        if (f is { Player: false }) return;            // their part's gone back to playing itself
         if (f == null)
         {
             var o = p.You ? Plugin.Ot.LocalPlayer : Here(p.Name, p.World);
@@ -441,7 +445,7 @@ public static class Duel
     private static void SendPrefs(bool now = false, Action? then = null)
     {
         var party = new List<object>();
-        var key = $"{Cfg.On}|{Cfg.Requests}|{string.Join(",", Cfg.Blocked)}|{string.Join(",", Plugin.Config.Ignored)}|{string.Join(",", Vitals.Need)}";
+        var key = $"{Cfg.On}|{Cfg.Requests}|{string.Join(",", Cfg.Blocked)}|{string.Join(",", Plugin.Config.Ignored)}|{string.Join(",", Vitals.Need)}|{Cfg.PostVs}";
         if (Cfg.ShowParty)
             foreach (var m in UI.MainWindow.Together().Skip(1))
             {
@@ -454,7 +458,7 @@ public static class Duel
         nextPrefs = DateTime.UtcNow.AddSeconds(15);
         telling = true;
         var me = Me;
-        var what = new { characterId = me, on = Cfg.On, invites = Cfg.Requests switch { 1 => "bonds", 2 => "nobody", _ => "anyone" }, v = Speaks, vit = Vitals.Need, blocked = Cfg.Blocked.Concat(Plugin.Config.Ignored).Distinct().ToList(), party };
+        var what = new { characterId = me, on = Cfg.On, invites = Cfg.Requests switch { 1 => "bonds", 2 => "nobody", _ => "anyone" }, v = Speaks, posts = Cfg.PostVs, vit = Vitals.Need, blocked = Cfg.Blocked.Concat(Plugin.Config.Ignored).Distinct().ToList(), party };
         Task.Run(async () =>
         {
             try { await Plugin.Api.BattlePrefs(what); prefsSent = key; prefsFor = me; }
@@ -653,9 +657,21 @@ public static class Duel
         }
         order.Clear();
         ids.Clear();
-        var players = s.People.Count(p => p.Began);
+        // somebody who's in the quest as one of its enemies, and is here to play it: they're that one, and not themselves
+        DuelNpc? Part(DuelPerson p) => s.Npcs.FirstOrDefault(n => n.By == p.Id && n.By != 0 && p.Side == n.Side);
+        var players = s.People.Count(p => p.Began && Part(p) == null);
+        var parts = new Fighter?[s.Npcs.Count];
         foreach (var p in s.People.Where(p => p.Began))     // in the same order for everyone
         {
+            if (Part(p) is { } part)
+            {
+                var b = part.Fighter(players, s.Npcs.Count(x => x.Side != 0), s.Wild);
+                (b.Player, b.Stands, b.Me, b.Ours) = (true, true, p.You, p.Side == me.Side);
+                parts[s.Npcs.IndexOf(part)] = b;
+                order.Add(b);
+                ids[b] = p.Id;
+                continue;
+            }
             var o = p.You ? Plugin.Ot.LocalPlayer : Here(p.Name, p.World);
             var f = p.You ? UI.BattleSetupWindow.Mine(true) : new Fighter { Name = p.Display, ObjectId = o?.GameObjectId ?? 0, Picture = o == null ? "" : UI.BattleSetupWindow.PictureOf(o.GameObjectId) };
             f.Ours = p.Side == me.Side;
@@ -667,13 +683,18 @@ public static class Duel
             order.Add(f);
             ids[f] = p.Id;
         }
-        foreach (var n in s.Npcs)
+        for (var i = 0; i < s.Npcs.Count; i++)
         {
-            order.Add(n.Fighter(players, s.Npcs.Count(x => x.Side != 0), s.Wild));
+            if (parts[i] != null) continue;
+            var f = s.Npcs[i].Fighter(players, s.Npcs.Count(x => x.Side != 0), s.Wild);
+            f.Ours = s.Npcs[i].Side == me.Side;
+            order.Add(f);
+            parts[i] = f;
         }
+        var npcs = parts.Select(f => f!).ToList();
         // a quest's own have to be brought in before there's anything to look at
-        if (Quests(s)) Cast.Enter(s.Npcs, order.Skip(order.Count - s.Npcs.Count).ToList(), s.Wild);
-        foreach (var f in order.Skip(order.Count - s.Npcs.Count))
+        if (Quests(s)) Cast.Enter(s.Npcs, npcs, s.Wild);
+        foreach (var f in npcs)
         {
             f.Moves.AddRange(FoeMoves.For(f));
             f.Picture = UI.BattleSetupWindow.PictureOf(f.ObjectId);
@@ -685,8 +706,10 @@ public static class Duel
         if (s.Party && players == 1 && !late && !s.Wild && !Quests(s)) Plugin.Chat.Print("[Commsphere] Nobody's joining, so it's just you.");
         Now = Stage.Fighting;
         if (!CombatStage.Start([.. order], true, late ? Replay : null)) { if (Quests(s)) Cast.Clear(); if (late) Plugin.Chat.Print("[Commsphere] That battle's over."); Leave(); return; }
-        CombatStage.Wild = s.Wild;
+        // on the way somewhere it's each person's own choice, unless it's a quest's
+        (CombatStage.Wild, CombatStage.Rule) = (s.Wild, s.Wild && !Quests(s) ? -1 : s.Posts);
         past.Clear();
+        if (order.FirstOrDefault(f => f is { Me: true, Stands: true }) is { } boss) Plugin.Chat.Print($"[Commsphere] You're playing {boss.Name}. Give them a good fight.");
     }
 
     /// <summary>One of a quest's battles, with enemies only the people in it can see.</summary>

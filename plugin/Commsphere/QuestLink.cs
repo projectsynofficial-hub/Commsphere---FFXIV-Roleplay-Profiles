@@ -19,12 +19,17 @@ public static unsafe class QuestLink
 
     public static void Init()
     {
+        // the HUD says when it's been clicked there: "title", "objective" or "banner"
+        try { Plugin.Pi.GetIpcProvider<string, object?>(Gate).RegisterAction(what => Plugin.Framework.RunOnFrameworkThread(() => UI.QuestCardWindow.Clicked(what))); }
+        catch (Exception e) { Plugin.Log.Debug("Commsphere: quests for the HUD: " + e.Message); }
         try { board = Plugin.Pi.GetOrCreateData(Shared, () => new string[6]); board[4] = Path.Combine(Plugin.Pi.AssemblyLocation.DirectoryName!, "Images", "emblem.png"); board[5] = "Current Roleplay Quest"; Say("", "", ""); }
         catch (Exception e) { Plugin.Log.Debug("Commsphere: quests for the HUD: " + e.Message); }
     }
 
+    private const string Gate = "Commsphere.Quest";
     public static void Dispose()
     {
+        try { Plugin.Pi.GetIpcProvider<string, object?>(Gate).UnregisterAction(); } catch { }
         try { Mark(null); } catch { }
         if (board == null) return;
         Say("", "", "");

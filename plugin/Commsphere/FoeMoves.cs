@@ -63,6 +63,12 @@ public static unsafe class FoeMoves
     public static List<Move> For(Fighter f)
     {
         var list = new List<Move> { Move.Attack };
+        // a player brings their own
+        if (Roles.For(f.Role) is { Moves.Count: > 0 } r)
+        {
+            var own = r.Moves.Select(m => m.Move()).ToList();
+            return own.Any(m => m.Kind == MoveKind.Attack) ? own : [Move.Attack, .. own];
+        }
         try
         {
             Load();

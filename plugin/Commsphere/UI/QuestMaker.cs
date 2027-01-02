@@ -12,7 +12,7 @@ namespace Commsphere.UI;
 /// </summary>
 public sealed partial class MainWindow
 {
-    private int questTab;                        // 0 mine, 1 my enemies, 2 play
+    private int questTab = 2;                        // 0 mine, 1 my enemies, 2 play
     private QuestDraft? quest;                   // the one being worked on
     private int questStep = -1;                  // -1 the story itself
     private int questPane;                       // 0 the step, 1 the battle, 2 on the way, 3 talk; on the story: 0 story, 1 rewards
@@ -23,7 +23,8 @@ public sealed partial class MainWindow
     private DateTime nextKeep;
     private bool questsLoading;
 
-    private static readonly string[] QuestTabs = ["My quests", "My enemies", "Play quests"];
+    private static readonly string[] QuestTabs = ["Play quests", "Quest Maker", "My enemies"];
+    private static readonly int[] QuestOrder = [2, 0, 1];      // playing comes first
     public static readonly string[] QuestKinds = ["Story", "Battles", "Mystery", "Slice of life", "Comedy", "Romance", "Horror", "Good alone", "Good for groups"];
 
     private static readonly (string Group, (string Kind, string Name, Marks.Mark Mark, string Says)[] Of)[] StepKinds =
@@ -128,9 +129,9 @@ public sealed partial class MainWindow
             QuestEditor(q, x0, x1, max);
             return;
         }
-        HelpStrip(x0, x1, top, questTab switch { 1 => "Enemies you've made, to use in any quest.", 2 => "Quests people have made. Pick one and follow the trail.", _ => "Make a quest and choose who can play it." });
-        var hit = TabStrip("qtab", QuestTabs, questTab, x0, 520 * S, top);
-        if (hit >= 0) OpenQuests(hit);
+        HelpStrip(x0, x1, top, questTab switch { 1 => "Enemies you've made, to use in any quest.", 2 => "Pick a quest, then start it on the right.", _ => "Quests you've made. Pick one to change it or play it." });
+        var hit = TabStrip("qtab", QuestTabs, Array.IndexOf(QuestOrder, questTab), x0, 520 * S, top);
+        if (hit >= 0) OpenQuests(QuestOrder[hit]);
         var y = top + 38 * S;
         var bottom = max.Y - 74 * S;
         switch (questTab)
@@ -450,7 +451,7 @@ public sealed partial class MainWindow
             q.Dirty = text != q.Text() && JsonDiffers(text, q);
             q.Was = q.Text();
             q.Write();
-            Ses.Note(set.Who switch { "me" => "Saved. Only you can open it.", "people" => "Published to the people you picked.", "code" => $"Published. The code is {r.Code}.", _ => "Published. It's in Play quests." });
+            Ses.Note(set.Who switch { "me" => "Saved. Only you can open it.", "people" => "Published to the people you picked.", "bonds" => "Published to your bonds.", "fc" => "Published to your Free Company.", "code" => $"Published. The code is {r.Code}.", _ => "Published. It's in Play quests." });
             LoadMyQuests();
         });
     }
@@ -587,6 +588,7 @@ public sealed partial class MainWindow
     private static readonly (string Key, string Name, string Says, Marks.Mark Mark)[] Whos =
     [
         ("me", "Only me", "Nobody else can open it", Marks.Mark.Key), ("people", "People I pick", "Friends or a whole team", Marks.Mark.Helm),
+        ("bonds", "My bonds", "Everyone this character has a bond with", Marks.Mark.Mask), ("fc", "My Free Company", "Whoever's in it at the time", Marks.Mark.Blitzball),
         ("code", "Anyone with the code", "Not listed anywhere", Marks.Mark.Scroll), ("all", "Everyone", "Listed in Play quests", Marks.Mark.Usable),
     ];
 
@@ -1088,7 +1090,11 @@ public sealed partial class MainWindow
         }
         Options.PopFieldStyle();
         var y = b.Y - slots + 8 * S;
-        Label(new Vector2(a.X, y), "On the field"); y += 22 * S;
+        Label(new Vector2(a.X, y), "On the field");
+        float pw; using (Use(Small)) pw = Measure("+ A player").X + 24 * S;
+        if (f.Foes.Count < 5 && Pill("addplayer", "+ A player", new Vector2(b.X - 8 * S - pw, y - 9 * S), out _)) { (partName, partTitle, partNote) = ("", "", ""); ImGui.OpenPopup("qpart"); }
+        AskPlayer(s, f);
+        y += 22 * S;
         var w = (b.X - a.X - 8 * S - 16 * S) / 3;
         for (var i = 0; i < 5; i++)
         {
@@ -1105,6 +1111,60 @@ public sealed partial class MainWindow
         }
     }
 
+    private string partName = "", partTitle = "", partNote = "";
+    private (string Item, List<QuestRole> L, DateTime Next, bool Busy) parts = ("", [], default, false);
+
+    /// <summary>The players who've been asked to be in this quest, and what they've said.</summary>
+    private List<QuestRole> PartsOf(string item)
+    {
+        if (parts.Item != item) parts = (item, [], default, false);
+        if (item != "" && !parts.Busy && DateTime.UtcNow > parts.Next)
+        {
+            parts.Busy = true;
+            Task.Run(async () =>
+            {
+                List<QuestRole>? got = null;
+                try { got = (await Plugin.Api.QuestRoles(item)).Results; } catch (Exception e) { Plugin.Log.Debug("Commsphere quest: players in it: " + e.Message); }
+                await Plugin.Framework.RunOnFrameworkThread(() => { if (parts.Item == item) parts = (item, got ?? parts.L, DateTime.UtcNow.AddSeconds(30), false); });
+            });
+        }
+        return parts.L;
+    }
+
+    /// <summary>Asking somebody to be one of the enemies. A stranger stands there until they've said yes.</summary>
+    private void AskPlayer(QuestStep s, QuestFight f)
+    {
+        if (!ImGui.BeginPopup("qpart")) return;
+        var item = quest?.Item.Id ?? "";
+        if (item == "") { UText(Soft, "Save the quest first, then you can ask people."); ImGui.EndPopup(); return; }
+        ImGui.SetNextItemWidth(300 * S); ImGui.InputTextWithHint("##pn", "Name@World", ref partName, 60);
+        var bonds = (Story.Bonds ?? []).Where(k => k.Status == "accepted").ToList();
+        if (bonds.Count > 0 && ImGui.BeginCombo("##pb", "Or one of your bonds")) { foreach (var k in bonds) if (ImGui.Selectable($"{Disguise.Of(k.Name)}##{k.Id}")) partName = $"{k.Name}@{k.World}"; ImGui.EndCombo(); }
+        ImGui.SetNextItemWidth(300 * S); ImGui.InputTextWithHint("##pt", "Who they are in it: The Warlord", ref partTitle, 60);
+        ImGui.InputTextMultiline("##pw", ref partNote, 400, new Vector2(300, 70) * S);
+        UText(Soft, "What to tell them about it. They choose how they look,\nwhat they say, and who gets to see them.");
+        var who = partName.Split('@', 2, StringSplitOptions.TrimEntries);
+        if (Options.SmallBtn("Ask them") && f.Foes.Count < 5)
+        {
+            if (who.Length != 2 || who[0] == "" || who[1] == "") Ses.Note("Type it like Name@World.", true);
+            else
+            {
+                var (title, note) = (partTitle.Trim() == "" ? "The challenger" : partTitle.Trim(), partNote.Trim());
+                Ses.Act(api => api.AskRole(item, who[0], who[1], title, note), r =>
+                {
+                    parts.Next = default;
+                    if (f.Foes.Count >= 5) return;
+                    f.Foes.Add(new QuestFoe { Name = title, Base = Roles.Stranger, Person = true, Role = r.Id, Level = 3 });
+                    foeSel = f.Foes.Count - 1;
+                    if (s.Title == "") s.Title = $"Defeat {title}";
+                }, $"Asked {who[0]}. Save the quest to keep them in it.");
+                ImGui.CloseCurrentPopup();
+            }
+        }
+        ImGui.EndPopup();
+    }
+
+    private static readonly Dictionary<string, string> LineNames = new() { ["start"] = "At the start", ["hit"] = "Hit hard", ["half"] = "Half HP", ["ko"] = "Knocking somebody out", ["won"] = "Winning", ["lost"] = "Beaten" };
     private static readonly (string At, string Name)[] LineKinds =
     [
         ("seen", "They notice you"), ("start", "It begins"), ("hurt", "First hurt"), ("hp", "At this much HP"), ("alone", "Left on their own"), ("flees", "Getting away"), ("down", "They fall"), ("turns", "Turning on you"), ("lost", "They beat you"),
@@ -1128,6 +1188,28 @@ public sealed partial class MainWindow
         {
             Label(new Vector2(x, y), "Name"); y += 20 * S;
             one.Name = Field("fname", one.Name, 60, new Vector2(x, y), r - x); y += 40 * S;
+            if (one.Role != "")
+            {
+                var part = PartsOf(quest?.Item.Id ?? "").FirstOrDefault(p => p.Id == one.Role);
+                using (Use(Small))
+                {
+                    Text(new Vector2(x, y), Fit(part == null ? "Looking..." : Disguise.Of($"{part.Name} @ {part.World}"), r - x), Aqua); y += 20 * S;
+                    var (says, col) = part?.State switch
+                    {
+                        null => ("", Soft), "asked" => ("Hasn't answered yet. A stranger stands in until they do.", Soft), "no" => ("Said no. A stranger stands in for them.", Orange),
+                        _ when part.Wider => ("You've opened the quest to more people since they agreed, so new players see a stranger until they say yes to that.", Orange),
+                        _ => ($"Said yes, as {part.Shown}{(part.Pack != null ? $", with {PartsWindow.Size(part.Pack.Bytes)} of mods" : "")}.{(part.Live ? " They'll play it themselves when they're in the group." : "")}", White),
+                    };
+                    TextWrapped(new Vector2(x, y), says, col, r);
+                    y += (Measure(says).X > (r - x) * 2 ? 62 : Measure(says).X > r - x ? 42 : 24) * S;
+                    if (part is { State: "yes", Lines.Count: > 0 })
+                    {
+                        Text(new Vector2(x, y), "What they'll say", LightAqua); y += 20 * S;
+                        foreach (var l in part.Lines.Take(40)) { var t = $"{(l.At == "move" ? l.Move == "" ? "A move" : l.Move : LineNames.GetValueOrDefault(l.At, l.At))}: {l.Text}"; TextWrapped(new Vector2(x, y), t, Soft, r); y += (MathF.Ceiling(Measure(t).X / Math.Max(1, r - x)) * 18 + 4) * S; }
+                    }
+                }
+                y += 8 * S;
+            }
             y = Whereabouts("fw", one, x, y, r);
             Label(new Vector2(x, y), "On whose side"); y += 20 * S;
             one.Ally = Seg("fside", ["Against them", "Fights with them"], one.Ally ? 1 : 0, new Vector2(x, y), r - x) == 1; y += 42 * S;
@@ -1161,6 +1243,8 @@ public sealed partial class MainWindow
     {
         if (i >= f.Foes.Count) return;
         if (view.Hand == f.Foes[i]) view.Hold(null);
+        // out of the quest altogether: they needn't go on being asked
+        if (f.Foes[i].Role is { Length: > 0 } role && quest?.Item.Data.Steps.Sum(s => s.Fight?.Foes.Count(z => z.Role == role) ?? 0) == 1) Ses.Act(api => api.DropRole(role), _ => parts.Next = default, "They're out of the quest.");
         f.Foes.RemoveAt(i);
         f.Lines.RemoveAll(l => l.Who == i);
         foreach (var l in f.Lines.Where(l => l.Who > i)) l.Who--;
@@ -1191,6 +1275,8 @@ public sealed partial class MainWindow
         if (f.Lines.Count < 16 && Pill("ladd", "+ Line", new Vector2(x, y), out _)) f.Lines.Add(new FightLine { At = LineKinds.Select(z => z.At).FirstOrDefault(z => z != "hp" && z != "alone" && z != "flees" && z != "turns" && f.Lines.All(l => l.At != z)) ?? "hp", Who = foeSel });
         y += 42 * S;
 
+        Label(new Vector2(x, y), "Posting"); y += 20 * S;
+        f.Posts = Seg("fposts", ["No posts", "Welcome", "Required"], Math.Clamp(f.Posts, 0, 2), new Vector2(x, y), r - x); y += 42 * S;
         var lead = f.Foes.FirstOrDefault(z => !z.Ally)?.Name ?? "The leader";
         Label(new Vector2(x, y), Fit($"{lead} gets away", r - x)); y += 20 * S;
         var run = Seg("flee", ["Never", "At this much HP"], f.FleeHp > 0 ? 1 : 0, new Vector2(x, y), f.FleeHp > 0 ? r - x - 124 * S : r - x);

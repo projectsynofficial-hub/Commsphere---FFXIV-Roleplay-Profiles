@@ -62,6 +62,7 @@ public static class Beat
                     Grants.Take(c.Id, r.Grants);
                     Duel.Waiting(r.BattleAsk);
                     Crew.Waiting(r.QuestInvites);
+                    Roles.Waiting(r.RoleAsks);
                     Parking.Arrived(where, r.Parked);
                     Workshop.GiftsWaiting(c.Id, r.Gifts, r.LastGift);
                     RpMap.Shared(r.Shown ? c.Id : 0, w);

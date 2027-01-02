@@ -4,8 +4,10 @@
  */
 import { Env, HOUR, HttpError, auth, body, isOn, json, limit, nameKey, now, ownCharacter, randomToken, throttle } from "./core";
 import { foe } from "./extended";
+import { playedBy } from "./roles";
 
 type Obj = Record<string, unknown>;
+const obj = (v: unknown): Obj => (v && typeof v === "object" ? (v as Obj) : {});
 const int = (v: unknown, lo: number, hi: number) => Math.max(lo, Math.min(hi, Math.floor(Number(v) || 0)));
 
 export const MAX_SIDE = 8;
@@ -15,7 +17,7 @@ const KNOCK_MS = 45_000;       // to let someone in
 const MAX_MOVES = 600;
 
 type Person = { battle_id: string; character_id: number; side: number; spot: number; state: string; sheet: string; seen: number; name: string; world: string; face: string; first: string | null; last: string | null; via: number; late: number };
-type Battle = { id: string; status: string; from_char: number; to_char: number; mine: number; theirs: number; created: number; started: number; place: string; open: number; npcs: string; wild: number };
+type Battle = { id: string; status: string; from_char: number; to_char: number; mine: number; theirs: number; created: number; started: number; place: string; open: number; npcs: string; wild: number; posts: number };
 
 const shownName = (r: { first?: unknown; last?: unknown; name?: unknown }) => `${r.first ?? ""} ${r.last ?? ""}`.trim() || String(r.name ?? "");
 
@@ -196,6 +198,7 @@ async function state(env: Env, id: string, me: number, after: number, watch = fa
   return {
     id, status: b.status, mine: b.mine, theirs: b.theirs, left: Math.max(0, Math.round((ANSWER_MS - (now() - b.created)) / 1000)),
     wild: b.wild === 1,
+    posts: b.posts ?? 1,                     // 0 nobody writes, 1 welcome, 2 every move needs one
     people: list.filter((p) => p.state !== "knock" || now() - p.seen < KNOCK_MS).map((p) => {
       let s: Obj = {};
       try { s = JSON.parse(p.sheet || "{}"); } catch { /* none */ }
@@ -225,8 +228,11 @@ export async function battleRoutes(req: Request, env: Env, m: string, path: stri
     const blocked = [...new Set((Array.isArray(b.blocked) ? b.blocked : []).slice(0, 200).map((x) => String(x).trim().toLowerCase().slice(0, 54)).filter((x) => /^[^@]+@[^@]+$/.test(x)))];
     const had = (await env.DB.prepare("SELECT name_key FROM battle_blocks WHERE account_id = ?").bind(account).all<{ name_key: string }>()).results.map((r) => r.name_key);
     const vit = Array.isArray(b.vit) && b.vit.length === 3 ? JSON.stringify(b.vit.map((x) => int(x, 0, 1000))) : "";
-    const work = [env.DB.prepare("INSERT INTO battle_prefs (character_id, on_, invites, party, updated, vit) VALUES (?,?,?,?,?,?) ON CONFLICT(character_id) DO UPDATE SET on_ = excluded.on_, invites = excluded.invites, party = excluded.party, updated = excluded.updated, vit = excluded.vit")
-      .bind(c.id, b.on === true ? 1 : 0, invites, kept, now(), vit)];
+    const posts = b.posts == null ? 1 : int(b.posts, 0, 2);
+    const work = [env.DB.prepare("INSERT INTO battle_prefs (character_id, on_, invites, party, updated, vit, posts) VALUES (?,?,?,?,?,?,?) ON CONFLICT(character_id) DO UPDATE SET on_ = excluded.on_, invites = excluded.invites, party = excluded.party, updated = excluded.updated, vit = excluded.vit, posts = excluded.posts")
+      .bind(c.id, b.on === true ? 1 : 0, invites, kept, now(), vit, posts),
+      // what they like goes on their profile, where whoever's reading it can see
+      env.DB.prepare("UPDATE characters SET battle_posts = ?1, v_status = v_status + 1 WHERE id = ?2 AND battle_posts <> ?1").bind(b.on === true ? posts : -1, c.id)];
     for (const k of blocked.filter((k) => !had.includes(k))) work.push(env.DB.prepare("INSERT OR IGNORE INTO battle_blocks (account_id, name_key) VALUES (?,?)").bind(account, k));
     for (const k of had.filter((k) => !blocked.includes(k))) work.push(env.DB.prepare("DELETE FROM battle_blocks WHERE account_id = ? AND name_key = ?").bind(account, k));
     await env.DB.batch(work);
@@ -276,7 +282,7 @@ export async function battleRoutes(req: Request, env: Env, m: string, path: stri
     const out = (c: Obj) => ({ name: c.name, world: c.world, display: shownName(c), face: c.face ?? "" });
     if (why) return json({ can: false, why, party: [], size: 1, near: 0, ours: mineP.ready.map(out) });
     const theirs = await company(env, prefs, t.id, account);
-    return json({ can: true, why: "", party: theirs.ready.map(out), size: theirs.size, near: theirs.near, ours: mineP.ready.map(out) });
+    return json({ can: true, why: "", posts: Number(prefs?.posts ?? 1), party: theirs.ready.map(out), size: theirs.size, near: theirs.near, ours: mineP.ready.map(out) });
   }
 
   // my party, and who of them could come
@@ -293,6 +299,7 @@ export async function battleRoutes(req: Request, env: Env, m: string, path: stri
     const b = await body<Obj>(req);
     // random battles come round by themselves, and only to the party of whoever's leading it
     const wild = b.wild === true && Array.isArray(b.npcs);
+    const rule = b.posts == null ? 1 : int(b.posts, 0, 2);
     await limit(env, `${wild ? "battlewild" : "battle"}:${account}`, wild ? 240 : 40, HOUR, "That's a lot of battle requests. Try again later.");
     const me = await ownCharacter(env, account, int(b.characterId, 0, 1e12));
     // me and my party against NPCs. Everyone says for themselves whether they're in; whoever does fights beside me
@@ -304,12 +311,16 @@ export async function battleRoutes(req: Request, env: Env, m: string, path: stri
       if (mine) throw new HttpError(409, "You're already in a battle, or being asked to one.");
       const come = (await mates(env, account, me, b.party)).filter((x) => x.ready);
       if (!come.length) throw new HttpError(409, "Nobody in your party can join right now.");
+      // somebody who's in the quest as one of these, and is here to play it: they're on the other side
+      const parts = await playedBy(env, npcs.map((n) => String((n as { look?: Obj }).look?.role ?? "")), come.map((c) => c.id));
+      const others = new Set<number>();
+      for (const n of npcs as Obj[]) { const by = n.side === 1 ? parts.get(String(obj(n.look).role ?? "")) : undefined; if (by && !others.has(by)) { n.by = by; others.add(by); } }
       const id = "B-" + randomToken(9).replace(/[-_]/g, "x");
       await env.DB.batch([
-        env.DB.prepare("INSERT INTO battles (id, status, from_char, to_char, mine, theirs, created, started, place, open, npcs, wild) VALUES (?, 'open', ?,?,?,1,?,0,?,?,?,?)")
-          .bind(id, me.id, me.id, 1 + come.length, now(), cleanPlace(b.place), b.open === true && cleanPlace(b.place) !== "" ? 1 : 0, JSON.stringify(npcs), wild ? 1 : 0),
+        env.DB.prepare("INSERT INTO battles (id, status, from_char, to_char, mine, theirs, created, started, place, open, npcs, wild, posts) VALUES (?, 'open', ?,?,?,1,?,0,?,?,?,?,?)")
+          .bind(id, me.id, me.id, 1 + come.length, now(), cleanPlace(b.place), b.open === true && cleanPlace(b.place) !== "" ? 1 : 0, JSON.stringify(npcs), wild ? 1 : 0, rule),
         env.DB.prepare("INSERT INTO battle_people (battle_id, character_id, side, spot, state, sheet, seen) VALUES (?,?,0,0,'in',?,?)").bind(id, me.id, await sheetOf(env, me.id, b.sheet), now()),
-        ...come.map((c, i) => env.DB.prepare("INSERT INTO battle_people (battle_id, character_id, side, spot, state, sheet, seen) VALUES (?,?,0,?,'asked','',?)").bind(id, c.id, 1 + i, now())),
+        ...come.map((c, i) => env.DB.prepare("INSERT INTO battle_people (battle_id, character_id, side, spot, state, sheet, seen) VALUES (?,?,?,?,'asked','',?)").bind(id, c.id, others.has(c.id) ? 1 : 0, 1 + i, now())),
       ]);
       return json(await state(env, id, Number(me.id), 0));
     }
@@ -331,7 +342,7 @@ export async function battleRoutes(req: Request, env: Env, m: string, path: stri
     const add = (c: unknown, side: number, spot: number, st: string, sheet = "") =>
       env.DB.prepare("INSERT INTO battle_people (battle_id, character_id, side, spot, state, sheet, seen) VALUES (?,?,?,?,?,?,?)").bind(id, c, side, spot, st, sheet, now());
     await env.DB.batch([
-      env.DB.prepare("INSERT INTO battles (id, status, from_char, to_char, mine, theirs, created, started, place, open) VALUES (?, 'open', ?,?,?,?,?,0,?,?)").bind(id, me.id, t.id, mine, theirs, now(), cleanPlace(b.place), b.open === true ? 1 : 0),
+      env.DB.prepare("INSERT INTO battles (id, status, from_char, to_char, mine, theirs, created, started, place, open, posts) VALUES (?, 'open', ?,?,?,?,?,0,?,?,?)").bind(id, me.id, t.id, mine, theirs, now(), cleanPlace(b.place), b.open === true ? 1 : 0, rule),
       add(me.id, 0, 0, "in", await sheetOf(env, me.id, b.sheet)), add(t.id, 1, 1, "asked"),
       ...sideA.map((c, i) => add(c.id, 0, 2 + i, "asked")), ...sideB.map((c, i) => add(c.id, 1, 20 + i, "asked")),
     ]);

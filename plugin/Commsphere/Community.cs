@@ -56,6 +56,7 @@ public class SceneState
     public List<SceneHere> Here { get; set; } = new();
     public int BondRequests { get; set; }
     public List<ParkedMount>? Parked { get; set; }
+    public int RoleAsks { get; set; }              // and who wants you in theirs
     public int QuestInvites { get; set; }          // someone wants you on their quest
     public int BattleAsk { get; set; }              // someone wants a battle
     public string BondMark { get; set; } = "";      // changes when any of your bonds does

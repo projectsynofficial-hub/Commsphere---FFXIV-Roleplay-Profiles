@@ -327,7 +327,7 @@ public static class BattleHud
             named = true;
         }
         else if (phase == CombatStage.Phase.Write)
-            text = CombatStage.Heard ? CombatStage.FiresIn > 5 ? "More to come." : (CombatStage.Picked is { Area: true } pm ? AllOf(pm) : CombatStage.PickedTarget?.Short ?? "") : "Write what you try to do, then send it.";
+            text = CombatStage.Heard ? CombatStage.FiresIn > 5 ? "More to come." : (CombatStage.Picked is { Area: true } pm ? AllOf(pm) : CombatStage.PickedTarget?.Short ?? "") : $"Write what you try to do, then send it.{(CombatStage.Posting == 2 ? " This battle needs a post." : "")}{(CombatStage.WriteLeft is >= 0 and < 120 and var wl ? $" {(int)wl / 60}:{(int)wl % 60:00} left." : "")}";
         else if (phase == CombatStage.Phase.Pick && aiming != null) text = aiming.Area ? AllOf(aiming) : pointedAt?.Short ?? "Choose a target.";
         else if (phase == CombatStage.Phase.Pick && pointed is { } m) text = About(m);
         else text = phase == CombatStage.Phase.Pick && groupHelp != "" ? groupHelp : CombatStage.Calling is { } call ? call.Me ? $"{fight.Now?.Short} wants to switch with you." : $"Waiting for {call.Short} to answer." : $"{fight.Now?.Short}'s turn.";
@@ -865,10 +865,11 @@ public static class BattleHud
         {
             var w = ImGui.GetWindowPos();
             Vector2 a = w + new Vector2(48, 147) * u, b = w + new Vector2(478, 193) * u;
-            var (go, hov) = Hit("##bmgo", a, b - a);
-            Bar(a, b, (0, None), (0.12f, new Vector4(0.24f, 0.28f, 0.62f, 0.7f)), (0.5f, new Vector4(0.29f, 0.25f, 0.70f, hov ? 0.85f : 0.68f)), (1, hov ? new Vector4(0.42f, 0.18f, 0.72f, 0.86f) : new Vector4(0.31f, 0.29f, 0.56f, 0.70f)));
-            Bar(a, b with { Y = a.Y + Math.Max(1, 1.5f * u) }, (0, None), (0.12f, new Vector4(0.62f, 0.72f, 0.82f, 0.75f)), (1, new Vector4(0.62f, 0.66f, 0.80f, 0.7f)));
-            Put(new Vector2((a.X + b.X) / 2 + 14 * u, a.Y + 7 * u), CombatStage.Heard ? "Go Now" : "Go Without a Post", 30, new Look { Align = 0.5f });
+            var may = CombatStage.Posting != 2 || CombatStage.Heard;
+            var (go, hov) = may ? Hit("##bmgo", a, b - a) : (false, false);
+            if (may) Bar(a, b, (0, None), (0.12f, new Vector4(0.24f, 0.28f, 0.62f, 0.7f)), (0.5f, new Vector4(0.29f, 0.25f, 0.70f, hov ? 0.85f : 0.68f)), (1, hov ? new Vector4(0.42f, 0.18f, 0.72f, 0.86f) : new Vector4(0.31f, 0.29f, 0.56f, 0.70f)));
+            if (may) Bar(a, b with { Y = a.Y + Math.Max(1, 1.5f * u) }, (0, None), (0.12f, new Vector4(0.62f, 0.72f, 0.82f, 0.75f)), (1, new Vector4(0.62f, 0.66f, 0.80f, 0.7f)));
+            Put(new Vector2((a.X + b.X) / 2 + 14 * u, a.Y + 7 * u), !may ? "Waiting for Your Post" : CombatStage.Heard ? "Go Now" : "Go Without a Post", 30, new Look { Align = 0.5f });
             if (hov) Hand(w + new Vector2(70, 170) * u);
             // the pause after your post, running down
             if (CombatStage.FiresIn is >= 0 and var left) Gauge(w + new Vector2(96, 130) * u, w + new Vector2(478, 140) * u, Math.Min(0.999f, (float)left / 3));

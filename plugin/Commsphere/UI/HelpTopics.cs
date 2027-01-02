@@ -51,6 +51,13 @@ public static class HelpTopics
         ]),
         new("new", "Start", "What's new", "",
         [
+            Of("1.19",
+                R("Pausing quests", "Click your RP quest to see it beside the map, and pause it there. Resume it from the Journal, which also counts how many times you've finished each one."),
+                R("Player Visibility", "Hide everyone who isn't on Commsphere, hide enemies, and hide names, all in one place in Settings."),
+                R("Simpler quest pages", "Starting, pausing and loading a save are buttons on the quest itself, and playing and making are apart."),
+                R("Players as enemies", "Ask somebody to be a boss in your quest: in a battle step, press + A player. They choose how they look, what they say and who sees them, and can take it back. See yours in Settings, Battles, Your parts."),
+                R("Posting in battles", "No posts, welcome, or required. Quest makers choose for each battle, and you choose for random battles and for people who challenge you."),
+                R("Share a quest with", "All of your bonds, or your Free Company, whoever's in it at the time.")),
             Of("1.18",
                 R("Save points", "Quests can have them. Touch one for all your HP and MP, and save there as many times as you like. Load any of them from the quest in your Journal. It counts for everyone you're on the quest with."),
                 R("One icon", "The toolbar's just the icon now. Click it for a wheel with your status, profiles, NPCs and the IC / OOC light."),
@@ -190,7 +197,9 @@ public static class HelpTopics
         [
             T("Pick one in {do*show:play*Quests}, or use a scroll from your bag. It goes in your {do*show:journal*Journal}."),
             Of("",
-                R("Follow", "One quest at a time. Its trail shows on your map, and its battles and messages happen as you go."),
+                R("The active quest", "One at a time. Its trail shows on your map, and its battles and messages happen as you go. Click it on Blitz HUD, or its mark on the map, to see it beside the map."),
+                R("Pause", "Takes it off your quest list and stops everything about it. Your place is kept. Resume it from the Journal."),
+                R("Completed", "The Journal keeps the ones you've finished, and how many times."),
                 R("Battles", "Walk up to whoever's waiting. Lose, and you can come back and try again. In a party you fight them together."),
                 R("Private quests", "If someone gives you a code, type it in under Play quests."),
                 R("In a party", "Everyone's on the quest the leader's following, at the same stage. The leader talks, chooses and reaches places. Anyone can find things or win the battle, and it's done for all of you."),
@@ -226,7 +235,7 @@ public static class HelpTopics
         ]),
         new("maker", "Making things", "The Quest Maker", "quests",
         [
-            T("In {do*show:quests*Quests}, My quests. The steps run along the top. Click one to change it, + for another, and right-click to move or delete one."),
+            T("In {do*show:quests*Quests}, Quest Maker. The steps run along the top. Click one to change it, + for another, and right-click to move or delete one."),
             Of("A step",
                 R("Goal", "Reach a place, search a spot, go up to someone, win a battle, use an emote and more."),
                 R("Characters", "Anyone in the game, by name or from the lists. Put them on the map, or press In the world and click where they stand. They show up there while you work. Buttons beside them turn, raise and lower them, and so do Facing and Height here."),
@@ -378,7 +387,7 @@ public static class HelpTopics
                 R("Where", "Never in towns, duties or while mounted."),
                 R("In a party", "They find the leader, and everyone nearby is in it."),
                 R("Rewards", "Everyone who sees it through finds something of their own."),
-                R("Hide enemies", "Clears the zone's enemies from your screen, so battles feel like they come from nowhere. They can still attack you.")),
+                R("Hide enemies", "Clears the zone's enemies from your screen, so battles feel like they come from nowhere. They can still attack you. {do*show:settings9*Config, Player Visibility}")),
         ]),
         new("summon", "Battles", "Summons", "",
         [
@@ -415,7 +424,8 @@ public static class HelpTopics
         new("safety", "More", "Privacy and safety", "settings4",
         [
             Of("",
-                R("Recording", "Hide your name, or everyone's, on your own screen while you record or stream. {do*show:settings9*Config, Recording}"),
+                R("Recording", "Hide your name, or everyone's, on your own screen while you record or stream. {do*show:settings9*Config, Player Visibility}"),
+                R("Only Commsphere players", "Everyone else is cleared from your screen out in the world. Your party always shows. {do*show:settings9*Config, Player Visibility}"),
                 R("What people see", "The profile you wear, and only the items you show."),
                 R("Where you are", "RP map sharing is in {do*show:settings5*Config, RP Map & Items}."),
                 R("Being listed", "The Directory listing is under {do*show:chars*Profiles, Characters}."),

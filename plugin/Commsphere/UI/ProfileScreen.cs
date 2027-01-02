@@ -901,7 +901,7 @@ public sealed partial class MainWindow
 
             // looking for RP, and conditions right now
             var auras = status.Auras.Where(a => a.Live).ToList();
-            if (status.Lfrp || auras.Count > 0)
+            if (status.Lfrp || auras.Count > 0 || status.Posts is 0 or 2)
             {
                 var ax = sx0;
                 using (Use(Small))
@@ -913,6 +913,15 @@ public sealed partial class MainWindow
                         DL.AddRectFilled(new Vector2(ax, cy), new Vector2(ax + ls.X + 16 * S, cy + 24 * S), U(0.1f, 0.4f, 0.14f, 0.95f), 10 * S);
                         Text(new Vector2(ax + 8 * S, cy + (24 * S - ls.Y) / 2), lt, Green, false);
                         ax += ls.X + 28 * S;
+                    }
+                    if (status.Posts is 0 or 2)
+                    {
+                        var bt = $"Battles: {CombatConfig.Posting[status.Posts].ToLowerInvariant()}";
+                        var bs = Measure(bt);
+                        DL.AddRectFilled(new Vector2(ax, cy), new Vector2(ax + bs.X + 16 * S, cy + 24 * S), U(0.0f, 0.15f, 0.18f, 0.85f));
+                        DL.AddRect(new Vector2(ax, cy), new Vector2(ax + bs.X + 16 * S, cy + 24 * S), U(Gold with { W = 0.7f }), 0, ImDrawFlags.None, 1f * S);
+                        Text(new Vector2(ax + 8 * S, cy + (24 * S - bs.Y) / 2), bt, Gold, false);
+                        ax += bs.X + 28 * S;
                     }
                     foreach (var a in auras)
                     {

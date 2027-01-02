@@ -50,6 +50,9 @@ public sealed class Plugin : IDalamudPlugin
     public static UI.TutorialWindow Tutorial { get; private set; } = null!;
     public static UI.BattleSetupWindow BattleSetup { get; private set; } = null!;
     public static UI.ChallengeWindow Challenge { get; private set; } = null!;
+    public static UI.PartsWindow Parts { get; private set; } = null!;
+    public static UI.SetupWindow Setup { get; private set; } = null!;
+    public static UI.QuestCardWindow QuestCard { get; private set; } = null!;
 
     private readonly WindowSystem windows = new("Commsphere");
 
@@ -65,6 +68,7 @@ public sealed class Plugin : IDalamudPlugin
     {
         Config = Pi.GetPluginConfig() as Configuration ?? new Configuration();
         Config.Tidy();
+        Workshop.CountOld();
         Api = new Api(Config);
         Session = new Session(Api, Config);
         Cache = new ProfileCache(Api);
@@ -97,6 +101,12 @@ public sealed class Plugin : IDalamudPlugin
         windows.AddWindow(BattleSetup);
         Challenge = new UI.ChallengeWindow();
         windows.AddWindow(Challenge);
+        Parts = new UI.PartsWindow();
+        windows.AddWindow(Parts);
+        Setup = new UI.SetupWindow();
+        windows.AddWindow(Setup);
+        QuestCard = new UI.QuestCardWindow();
+        windows.AddWindow(QuestCard);
 
         Cmd.AddHandler("/commsphere", new CommandInfo(OnCommand) { HelpMessage = "Open the Commsphere RP Network window." });
         Cmd.AddHandler("/sphere", new CommandInfo(OnCommand) { HelpMessage = "Open Commsphere. \"/sphere on\" / \"/sphere off\": in or out of character. \"/sphere npc\": NPC speech. \"/sphere scene\": the Scene window. \"/sphere help\": how it all works." });
@@ -154,10 +164,11 @@ public sealed class Plugin : IDalamudPlugin
         try { HudStats.Tick(); QuestLink.Tick(); Typing.Tick(); } catch (Exception e) { Log.Debug("Commsphere: for the HUD: " + e.Message); }
         try { Vitals.Tick(); } catch (Exception e) { Log.Error(e, "Commsphere: between battles"); }
         try { WeaponGlow.Tick(); } catch (Exception e) { Log.Error(e, "Commsphere: weapon effects"); }
-        try { Subtitles.Tick(); Cast.Frame(); Stand.Frame(); Things.Frame(); if (DateTime.UtcNow >= nextQuest) { nextQuest = DateTime.UtcNow.AddMilliseconds(100); Crew.Tick(); Following.Tick(); UI.MainWindow.Recording(); } } catch (Exception e) { Log.Error(e, "Commsphere: quests"); }
+        try { Subtitles.Tick(); Cast.Frame(); Stand.Frame(); Things.Frame(); if (DateTime.UtcNow >= nextQuest) { nextQuest = DateTime.UtcNow.AddMilliseconds(100); Crew.Tick(); Roles.Tick(); Following.Tick(); UI.MainWindow.Recording(); } } catch (Exception e) { Log.Error(e, "Commsphere: quests"); }
         try { Unseen.Tick(); Wander.Tick(); } catch (Exception e) { Log.Error(e, "Commsphere: out in the world"); }
         try { Parking.Frame(); } catch (Exception e) { Log.Error(e, "Commsphere: parked mounts"); }
         BattleTrace.Tick();
+        ArcadeTrace.Tick();
     }
 
     /// <summary>The battle setup, with your target on the other side.</summary>
@@ -211,6 +222,9 @@ public sealed class Plugin : IDalamudPlugin
             Tutorial.Open(find: a.StartsWith("help ") ? a[5..] : "");
             return;
         }
+        if (a == "arcade") { ArcadeTrace.Toggle(); return; }
+        if (a == "setup") { Setup.Open(); return; }
+        if (a is "parts" or "roles") { Parts.List(); return; }
         if (a is "fight" or "battle")
         {
             OpenFight();
