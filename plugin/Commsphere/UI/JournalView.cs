@@ -94,11 +94,11 @@ public sealed partial class MainWindow
             var qq = q;
             RightClickMenu(a, b, it.Name, () =>
             [
-                .. qq.Done ? Array.Empty<MenuItem>() : [new MenuItem(Following.Is(qq) ? qq.Test ? "Stop testing" : "Pause" : "Resume", () => { if (Following.Is(qq)) Workshop.Pause(qq); else Following.Follow(qq); })],
+                .. qq.Done || Crew.Shares(qq) && !Crew.Lead ? Array.Empty<MenuItem>() : [new MenuItem(Following.Is(qq) ? qq.Test ? "Stop testing" : "Pause" : "Resume", () => { if (Following.Is(qq)) Workshop.Pause(qq); else Following.Follow(qq); })],
                 .. QuestCardWindow.HasSpot(qq) ? [new MenuItem("Show on map", () => Plugin.QuestCard.Open(qq, true))] : Array.Empty<MenuItem>(),
                 new MenuItem("Talk", () => Plugin.Talk.Play(qq, qq.Quest!, qq.Step)),
                 .. Crew.Shares(qq) && !Crew.Lead ? Array.Empty<MenuItem>() : [new MenuItem(qq.Done ? "Play again" : "Start over", () => { Workshop.StartOver(qq); if (!qq.Test && !Following.Is(qq)) Following.Follow(qq); })],
-                new MenuItem("Abandon", () => Confirm.Ask($"Abandon {qq.Quest!.Name}?", "Your progress is forgotten. You can start it again from the scroll if you still have it.", "Abandon", () => Workshop.Abandon(qq)), Danger: true, Gap: true),
+                .. Crew.Shares(qq) && !Crew.Lead ? Array.Empty<MenuItem>() : [new MenuItem("Abandon", () => Confirm.Ask(Crew.Shares(qq) ? $"Abandon {qq.Quest!.Name} for everyone?" : $"Abandon {qq.Quest!.Name}?", Crew.Shares(qq) ? "It's over for everyone on it with you, and their progress is forgotten too." : "Your progress is forgotten. You can start it again from the scroll if you still have it.", "Abandon", () => Workshop.Abandon(qq)), Danger: true, Gap: true)],
             ]);
             y += rh;
         }
@@ -113,7 +113,7 @@ public sealed partial class MainWindow
         var hints = new List<(string, string, Action)>();
         var more = new List<MenuItem>();
         var (together, led) = (Crew.Shares(p), Crew.Shares(p) && !Crew.Lead);
-        if (!p.Done) hints.Add(("F", Following.Is(p) ? p.Test ? "Stop testing" : "Pause" : "Resume", () => { if (Following.Is(p)) Workshop.Pause(p); else Following.Follow(p); }));
+        if (!p.Done && !led) hints.Add(("F", Following.Is(p) ? p.Test ? "Stop testing" : "Pause" : "Resume", () => { if (Following.Is(p)) Workshop.Pause(p); else Following.Follow(p); }));
         if (!p.Done && cur?.Dialogue.Count > 0) hints.Add(("T", "Talk", () => Plugin.Talk.Play(p, p.Quest, p.Step)));
         if (QuestCardWindow.HasSpot(p)) hints.Add(("O", "Show on map", () => Plugin.QuestCard.Open(p, true)));
         if (!p.Done && Following.Is(p) && cur?.Goal?.Kind == "battle" && Cast.Waiting) hints.Add(("G", "Fight again", Cast.Again));
@@ -132,7 +132,7 @@ public sealed partial class MainWindow
         if (Roles.Wanted(p.ItemId) is { } modded) more.Add(new(modded ? "See without mods" : "Download mods", () => { if (modded) Confirm.Ask("See them without mods?", $"What was downloaded for this quest is deleted from your PC ({PartsWindow.Size(Roles.Kept(p.ItemId))}). Your own mods aren't touched.", "Delete", () => { Roles.Delete(p.ItemId); Roles.Refuse(p.ItemId, p.Quest!.Name); }); else Roles.Change(p.ItemId, p.Quest!.Name); }));
         else if (Roles.Kept(p.ItemId) is > 0 and var had) more.Add(new("Delete its mods", () => Confirm.Ask("Delete this quest's mods?", $"{PartsWindow.Size(had)} that was downloaded for it goes from your PC. Your own mods aren't touched.", "Delete", () => Roles.Delete(p.ItemId))));
         if (Saves.Can(p)) more.Add(new("Load a save", () => PickSave(p.Quest!, null, p)));
-        if (!together) more.Add(new(p.Done ? "Remove from Journal" : "Abandon", () => Confirm.Ask(p.Done ? $"Remove {p.Quest.Name}?" : $"Abandon {p.Quest.Name}?", p.Done ? "It's taken out of your Journal." : "Your progress is forgotten.", p.Done ? "Remove" : "Abandon", () => Workshop.Abandon(p)), Danger: true, Gap: true));
+        if (!led) more.Add(new(p.Done ? "Remove from Journal" : "Abandon", () => Confirm.Ask(p.Done ? $"Remove {p.Quest.Name}?" : together ? $"Abandon {p.Quest.Name} for everyone?" : $"Abandon {p.Quest.Name}?", p.Done ? "It's taken out of your Journal." : together ? "It's over for everyone on it with you, and their progress is forgotten too." : "Your progress is forgotten.", p.Done ? "Remove" : "Abandon", () => Workshop.Abandon(p)), Danger: true, Gap: true));
         Hints(pMin, max, more, hints.ToArray());
     }
 

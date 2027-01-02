@@ -520,7 +520,8 @@ public static class Workshop
         (Following.Test is { } t ? new[] { t } : []).Concat(Crew.Mine is { } m && !Plugin.Config.Quests.ContainsValue(m) ? [m] : []).Concat(Saved());
 
     private static IEnumerable<QuestProgress> Saved() =>
-        Plugin.Config.Quests.Values.Where(q => q.CharacterId == CharacterId && q.Quest != null).OrderBy(q => q.Done).ThenByDescending(q => q.Started);
+        // on it with others, theirs is the one that counts: your own from before waits out of sight
+        Plugin.Config.Quests.Values.Where(q => q.CharacterId == CharacterId && q.Quest != null && (Crew.Mine is not { } m || m == q || m.ItemId != q.ItemId)).OrderBy(q => q.Done).ThenByDescending(q => q.Started);
 
     public static QuestProgress StartQuest(WsItem quest)
     {
@@ -546,6 +547,7 @@ public static class Workshop
         var already = Progress(it.Id);
         if (already is { Done: true }) Cues.Restart(it);
         var p = StartQuest(it);
+        Following.Follow(p);          // what you've just started is what you're on
         if (already is { Done: false }) return;
         Plugin.Chat.Print($"[Commsphere] Quest started: {it.Name}");
         Cues.Fire(it, p, "started");
@@ -565,8 +567,10 @@ public static class Workshop
             Plugin.Chat.Print($"[Commsphere] {p.Quest?.Name} is paused. Resume it from your Journal.");
         }
         if (!Crew.Shares(p)) { Do(); return; }
+        if (!Crew.Lead) return;          // it's the leader's to put down
+        if (Crew.Now!.People.Count(x => !x.Asks) < 2) { Crew.Stop(false); Do(); return; }
         Plugin.Main.OpenJournal(p.ItemId);
-        UI.Confirm.Ask("Pause it and leave the group?", "They go on without you. Your place in it is kept, and you can resume it from here by yourself.", "Pause", () => { Crew.Leave(); Do(); });
+        UI.Confirm.Ask("Pause it for everyone?", "Everyone on it with you stops too. When you resume it, they're back on it with you.", "Pause", () => { Crew.Stop(false); Do(); });
     }
 
     private static string RunKey(QuestProgress p) => QuestKey(p.CharacterId, p.ItemId);
@@ -692,7 +696,7 @@ public static class Workshop
     public static void Abandon(QuestProgress p)
     {
         if (p.Test) { Following.StopTest(); return; }
-        if (Crew.Shares(p)) Crew.Leave();
+        if (Crew.Shares(p)) { if (Crew.Lead) Crew.Stop(true); else Crew.Leave(); }
         Roles.Finished(p);
         if (Plugin.Config.FollowQuest == QuestKey(p.CharacterId, p.ItemId)) Following.Follow(null);
         // giving up on doing it again doesn't take away having done it

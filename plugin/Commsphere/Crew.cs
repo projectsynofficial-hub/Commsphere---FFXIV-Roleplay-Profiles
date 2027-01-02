@@ -31,6 +31,9 @@ public class CrewState
     public int Turn { get; set; }                // goes up every time the stage changes, even back to one there's been before
     public int Talk { get; set; }                // the turn the leader last spoke to somebody in
     public bool Done { get; set; }
+    public bool Ended { get; set; }              // whoever leads it has given it up, and
+    public bool Held { get; set; }               // put it down for now
+    public long Made { get; set; }               // when they last started it from the beginning
     public List<int> Spots { get; set; } = [];
     public List<CrewPerson> People { get; set; } = [];
     public List<CrewPerson> Guests { get; set; } = [];
@@ -56,7 +59,7 @@ public class CrewInvite
 
 public class CrewInvites { public List<CrewInvite> Results { get; set; } = []; }
 
-public class CrewFound { public string Id { get; set; } = ""; public string Name { get; set; } = ""; public bool Adult { get; set; } }
+public class CrewFound { public long Made { get; set; } public string Id { get; set; } = ""; public string Name { get; set; } = ""; public bool Adult { get; set; } }
 public class CrewSpot { public bool First { get; set; } }
 
 public sealed partial class Api
@@ -98,7 +101,7 @@ public static class Crew
     /// <summary>What's kept for one group. Requests hold on to it, so one that's still on its way when you've left goes where it was meant to.</summary>
     private sealed class Link(string id) { public readonly string Id = id; public int Turn; public int Sending; public bool ByParty; public int Rested = -1, Saved = -1; }
     private static Link? link;
-    private static readonly HashSet<string> refused = [];         // groups you've left: they don't take you straight back
+    private static readonly Dictionary<string, long> refused = [];   // groups you've left, and when they'd been started: you're not taken straight back, until it's started again
     private static string told = "";                              // who you last said was with you
     private static DateTime nextSync, nextLook, nextRule, alone = DateTime.MaxValue, held;
     private static int heard;                                     // the turn whose talk you've been played
@@ -195,6 +198,14 @@ public static class Crew
             if (came.Add(p.Id) && (!fresh || Lead)) Say($"{p.Display} is on {q.Name} with you.");
     }
 
+    /// <summary>Something's happened to your quest that you didn't do yourself: said the way the game says a quest's begun, and in chat.</summary>
+    private static void Notice(string s)
+    {
+        try { Plugin.Toast.ShowQuest(Disguise.Of(s), new Dalamud.Game.Gui.Toast.QuestToastOptions { PlaySound = true }); } catch (Exception e) { Plugin.Log.Debug("Commsphere: the quest notice: " + e.Message); }
+        Say(s);
+        Plugin.Log.Information("Commsphere quest group: " + s);
+    }
+
     private static void Say(string s) => Plugin.Chat.Print(Disguise.Of("[Commsphere] " + s));
     private static void Wrong(Exception e) => Say(e is ApiException ? e.Message : "The server didn't answer. Try again.");
 
@@ -252,16 +263,24 @@ public static class Crew
             Following.StopTest();
             (Now, link, heard, alone, told) = (s, l, 0, DateTime.MaxValue, "");
             Mine = Start(it, s.Step);
+            // it's the one you're on, so that's what it still is if this is loaded again
+            if (Cfg.Quests.ContainsValue(Mine))
+            {
+                if (Following.Followed is { } was && was != Mine) was.PausedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                Mine.PausedAt = 0;
+                Cfg.FollowQuest = Workshop.QuestKey(Mine.CharacterId, Mine.ItemId);
+                Cfg.Save();
+            }
             Following.Moved();
             nextSync = DateTime.MinValue;
-            Say($"You're on {it.Name}{(Leader is { You: false } led ? $" with {led.Display}" : "")}.");
+            Notice($"You're on {it.Name}{(Leader is { You: false } led ? $" with {led.Display}" : "")}.");
             Workshop.Load();
             // it's started without you pressing anything, so it's said where you'll see it
             Subtitles.Title(it.Name, Leader is { You: false } by ? $"You're on this quest with {Disguise.Of(by.Display)}" : "Your party's quest");
             if (s.Step == 0) Cues.Fire(it, Mine, "started");
             Workshop.Arrive(Mine);
             Began(s);
-        }, e => { Wrong(e); refused.Add(s.Id); Go(() => Plugin.Api.CrewDo(s.Id, "leave", new { characterId = me }), _ => { }); });
+        }, e => { Wrong(e); refused[s.Id] = s.Made; Go(() => Plugin.Api.CrewDo(s.Id, "leave", new { characterId = me }), _ => { }); });
     }
 
     /// <summary>Your progress, from the stage they're at. If you'd got further by yourself, that's left alone and this is kept apart from it.</summary>
@@ -284,6 +303,7 @@ public static class Crew
     /// <summary>You've picked something else to follow, or nothing.</summary>
     public static void Chose(QuestProgress? p)
     {
+        if (!On && p != null) nextLook = DateTime.MinValue;
         if (!On || p == Mine) return;
         if (p != null && Lead) { Mine = p; Open(p); return; }        // everyone changes with you
         Leave(Mine!.Done);
@@ -294,9 +314,29 @@ public static class Crew
         if (Asked != "") { var (a, m) = (Asked, Me); Asked = ""; Go(() => Plugin.Api.CrewDo(a, "leave", new { characterId = m }), _ => { }); }
         if (link is not { } l) return;
         var me = Me;
-        if (!back) refused.Add(l.Id);
+        if (!back) refused[l.Id] = Now?.Made ?? 0;
         Drop();
         if (me != 0) Go(() => Plugin.Api.CrewDo(l.Id, "leave", new { characterId = me }), _ => { });
+    }
+
+    /// <summary>You lead it, so putting it down or giving it up is for everyone on it.</summary>
+    public static void Stop(bool over)
+    {
+        if (!Lead || link is not { } l || Me is not (> 0 and var me)) return;
+        Drop();
+        Go(() => Plugin.Api.CrewDo(l.Id, "stop", new { characterId = me, over }), _ => { }, _ => Go(() => Plugin.Api.CrewDo(l.Id, "leave", new { characterId = me }), _ => { }));
+    }
+
+    /// <summary>And they have.</summary>
+    private static void Stopped(CrewState s)
+    {
+        if (Mine is not { Quest: { } q } p || link is not { } l || Me is not (> 0 and var me)) return;
+        var by = s.People.FirstOrDefault(x => x.Lead)?.Display ?? "The leader";
+        Drop();
+        Go(() => Plugin.Api.CrewDo(l.Id, "leave", new { characterId = me }), _ => { });
+        // one of your own that had got further isn't theirs to take
+        if (Cfg.Quests.ContainsValue(p)) { if (s.Ended) Workshop.Abandon(p); else if (Following.Followed == p) Following.Follow(null); }
+        Notice(s.Ended ? $"{by} abandoned {q.Name}." : $"{by} paused {q.Name}.");
     }
 
     private static void Drop()
@@ -382,6 +422,7 @@ public static class Crew
     private static void Apply()
     {
         if (link is not { Sending: 0 } l || Now is not { } s || Mine is not { Quest: { } q } p) return;
+        if (s.Ended || s.Held) { if (!CombatStage.Busy && Duel.Now == Duel.Stage.None) Stopped(s); return; }
         if (s.Turn == l.Turn)
         {
             held = DateTime.MinValue;
@@ -519,6 +560,8 @@ public static class Crew
         var led = Wander.Leader();
         var organised = Now!.Guests.Count > 0 || Now.People.Any(p => p.PartyLead || !p.You && !p.Asks && UI.MainWindow.Together().All(m => m.Name != p.Name || m.World != p.World));
         if (Lead && !organised && led is { } l && Now!.People.FirstOrDefault(p => !p.Asks && p.Here && p.Name == l.Name && p.World == l.World) is { } next) { if (waiting == 0) HandOver(next.Id); return; }
+        // your party's leader is on something else, or you were left with the lead when they went: you go where they do
+        if (led is { } x && Cfg.QuestAlong && (!Lead || !organised) && !In(x.Name, x.World) && t >= nextLook && waiting == 0) { nextLook = t.AddSeconds(6); Find(new(x.Name, x.World, true), [], []); }
         if (Lead || link is not { } k) return;
         if (k.ByParty)
         {
@@ -526,8 +569,6 @@ public static class Crew
             if (with) alone = DateTime.MaxValue; else if (alone == DateTime.MaxValue) alone = t;
             if (alone != DateTime.MaxValue && (t - alone).TotalSeconds > 30) { var p = Mine; Leave(true); if (p is { Done: false } && Cfg.Quests.ContainsValue(p)) Following.Follow(p); return; }
         }
-        // the leader's gone off onto something else, and you go where they do
-        if (led is { } x && Cfg.QuestAlong && !In(x.Name, x.World) && t >= nextLook && waiting == 0) { nextLook = t.AddSeconds(12); Find(new(x.Name, x.World, true), [], []); }
     }
 
     /// <summary>Not in one: if you're leading, yours becomes everyone's. If not, theirs becomes yours.</summary>
@@ -541,7 +582,7 @@ public static class Crew
         if (!Cfg.QuestAlong || Following.Test != null) { Offer = null; return; }
         var others = Alliance();
         if (party.Count == 0 && others.Count == 0 || led == null && mine != null) { Offer = null; return; }
-        nextLook = t.AddSeconds(8);
+        nextLook = t.AddSeconds(5);
         Find(led is { } l ? new(l.Name, l.World, true) : null, party, others);
     }
 
@@ -550,7 +591,9 @@ public static class Crew
         var me = Me;
         Go(() => Plugin.Api.CrewFind(me, lead == null ? null : new { name = lead.Name, world = lead.World }, Named(party), Named(all)), f =>
         {
-            if (f.Id == "" || f.Id == link?.Id || refused.Contains(f.Id)) { if (Offer != null && f.Id != Offer.Id) Offer = null; return; }
+            // you left that one. It's there to go back to, and it's yours again by itself once it's been started over
+            if (f.Id != "" && f.Id != link?.Id && refused.TryGetValue(f.Id, out var made) && f.Made <= made) { Offer = f; return; }
+            if (f.Id == "" || f.Id == link?.Id) { if (Offer != null && f.Id != Offer.Id) Offer = null; return; }
             if (f.Adult && Cfg.MatureFilter)
             {
                 if (Offer?.Id != f.Id) Say($"Your party's on {f.Name}, which is marked 18+. You can join them in your Journal.");

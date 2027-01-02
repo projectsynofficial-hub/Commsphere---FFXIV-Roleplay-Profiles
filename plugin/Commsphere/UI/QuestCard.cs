@@ -153,6 +153,7 @@ public sealed unsafe class QuestCardWindow : Window
         var half = (r - x - 10 * S) / 2;
         var (b1, b2) = (new Vector2(x, foot + 6 * S), new Vector2(x, foot + 48 * S));
         if (p.Done) { if (Options.Plate("Play again", b1, half)) { Workshop.StartOver(p); Following.Follow(p); } }
+        else if (Crew.Shares(p) && Crew.Leader is { You: false } who) using (Use(Small)) Text(b1 + new Vector2(0, 8 * S), Fit($"{Disguise.Of(who.Display)} leads it", half), Soft);
         else if (Following.Is(p)) { if (Options.Plate(p.Test ? "Stop testing" : "Pause quest", b1, half)) Workshop.Pause(p); }
         else if (Options.Plate("Resume quest", b1, half)) Following.Follow(p);
         if (Options.Plate("Journal", b1 + new Vector2(half + 10 * S, 0), half)) Plugin.Main.OpenJournal(p.ItemId);

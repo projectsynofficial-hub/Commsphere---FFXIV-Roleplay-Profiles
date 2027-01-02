@@ -318,14 +318,15 @@ public sealed partial class MainWindow
         var led = q != null && Crew.Shares(q) && !Crew.Lead;
         if (q is { Done: false })
         {
-            if (Following.Is(q)) l.Add(new(q.Test ? "Stop testing" : "Pause", () => Workshop.Pause(q)));
+            if (Following.Is(q) && led) l.Add(new("Open in Journal", () => OpenJournal(q.ItemId)));
+            else if (Following.Is(q)) l.Add(new(q.Test ? "Stop testing" : "Pause", () => Workshop.Pause(q)));
             if (q.Test && up != null) l.Add(new("Start it for real", () => StartQuest(up)));
             else l.Add(new("Resume", () => { Following.StopTest(); Following.Follow(q); }));
             if (QuestCardWindow.HasSpot(q)) l.Add(new("Show on map", () => Plugin.QuestCard.Open(q, true)));
         }
         else l.Add(new(q != null ? "Play again" : up != null ? "Start the quest" : "Try it out", () => { if (up != null) StartQuest(up); else if (q != null) { Workshop.StartOver(q); Following.Follow(q); } else Following.TryOut(it, 0); }));
         var first = l.Count;
-        if (q != null) l.Add(new("Open in Journal", () => OpenJournal(q.ItemId), Gap: true));
+        if (q != null && !led) l.Add(new("Open in Journal", () => OpenJournal(q.ItemId), Gap: true));
         if (q is { Done: false } && !led) l.Add(new("Start over", () => Confirm.Ask($"Start {it.Name} over?", "You go back to the beginning. Your saves are kept.", "Start over", () => { if (q.Test) { Following.TryOut(it, 0); return; } Following.StopTest(); Workshop.StartOver(q); if (!Following.Is(q)) Following.Follow(q); }), Gap: l.Count == first));
         if (!led && it.Id != "" && new QuestProgress { CharacterId = Workshop.CharacterId, ItemId = it.Id }.Files().Count > 0) l.Add(new("Load a save", () => PickSave(it, up, q), Gap: l.Count == first));
         return l;
@@ -341,7 +342,7 @@ public sealed partial class MainWindow
         var steps = p?.Quest?.Data.Steps ?? [];
         var (says, col) = p == null ? (up == null ? "Trying it out is just for you. Save it first to play it with your party." : Wander.Leads && Cfg.QuestShare ? "You haven't played this yet. Your party comes with you when you start." : "You haven't played this yet.", Soft)
             : p.Done ? (Workshop.Times(Math.Max(1, Workshop.Runs(p))), Green)
-            : ($"{(!Following.Is(p) ? "Paused" : p.Test ? "Testing, just you" : "Active")}, step {p.Step + 1} of {steps.Count}{(steps.ElementAtOrDefault(p.Step)?.Title is { Length: > 0 } t ? $": {Workshop.Fill(t)}" : "")}", Following.Is(p) ? Gold : Orange);
+            : ($"{(!Following.Is(p) ? "Paused" : p.Test ? "Testing, just you" : Crew.Shares(p) && Crew.Leader is { You: false } who ? $"{Disguise.Of(who.Display)} leads it" : "Active")}, step {p.Step + 1} of {steps.Count}{(steps.ElementAtOrDefault(p.Step)?.Title is { Length: > 0 } t ? $": {Workshop.Fill(t)}" : "")}", Following.Is(p) ? Gold : Orange);
         using (Use(Body)) Text(new Vector2(x, y - 2 * S), Fit(says, b.X - x - 24 * S), col);
         y += 24 * S;
         var px = x;
@@ -375,7 +376,6 @@ public sealed partial class MainWindow
         var code = viaCode;
         Ses.Act(api => api.StartQuest(q.Item.Id, c.Id, code), it =>
         {
-            Following.Follow(null);
             if (then != null) Workshop.StartQuest(it); else Workshop.Begin(it);
             if (Workshop.Progress(it.Id) is { Done: false } p) { Following.Follow(p); then?.Invoke(p); }
             Workshop.Load();

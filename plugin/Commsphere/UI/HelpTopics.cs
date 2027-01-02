@@ -203,6 +203,7 @@ public static class HelpTopics
                 R("Battles", "Walk up to whoever's waiting. Lose, and you can come back and try again. In a party you fight them together."),
                 R("Private quests", "If someone gives you a code, type it in under Play quests."),
                 R("In a party", "Everyone's on the quest the leader's following, at the same stage. The leader talks, chooses and reaches places. Anyone can find things or win the battle, and it's done for all of you."),
+                R("The leader's quest", "Starting, pausing, starting over and abandoning it are the leader's, and they happen for everyone. Leave the group in your Journal if you don't want to be on it."),
                 R("In an alliance", "Each party goes by its own leader, or by another party's when theirs isn't on a quest."),
                 R("Other parties", "Right-click someone and pick Join Their Quest, or type their group's code in under Play quests. If you lead a party, they all come with you. Each party fights its own battle, and the first to win clears it for everyone."),
                 R("On your own", "Press Play together in your Journal for a code others can join you with."),

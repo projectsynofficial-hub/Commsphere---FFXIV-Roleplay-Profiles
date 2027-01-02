@@ -55,7 +55,7 @@ async function state(env: Env, id: string, me: number): Promise<Obj> {
   const t = now(), shown = (p: Person) => `${p.first ?? ""} ${p.last ?? ""}`.trim() || p.name;
   const q = await env.DB.prepare("SELECT i.name, coalesce(q.adult, 0) AS adult FROM items i LEFT JOIN quests q ON q.item_id = i.id WHERE i.id = ?").bind(c.item_id).first<Obj>();
   return {
-    id, item: c.item_id, name: q?.name ?? "", adult: q?.adult === 1, code: c.code, step: c.step, turn: c.turn, talk: c.talk, done: c.done === 1, spots: JSON.parse(c.spots), since: c.begun ? t - c.begun : 0, rested: c.rested, saved: c.saved, restBy: c.rest_by,
+    id, item: c.item_id, name: q?.name ?? "", adult: q?.adult === 1, code: c.code, step: c.step, turn: c.turn, talk: c.talk, done: c.done === 1, ended: c.done === 2, held: c.done === 3, made: c.created, spots: JSON.parse(c.spots), since: c.begun ? t - c.begun : 0, rested: c.rested, saved: c.saved, restBy: c.rest_by,
     // everyone who's been asked and isn't here: whether they're coming
     guests: list.filter((p) => ['invite', 'yes', 'no'].includes(p.state)).map((p) => ({ id: p.character_id, name: p.name, world: p.world, display: shown(p), says: p.state, partyLead: p.pl === 1, team: p.team })),
     people: list.filter((p) => p.state === "in" || (p.state === "ask" && c.lead === me && t - p.seen < ASK_MS)).map((p) => ({
@@ -107,7 +107,7 @@ export async function crewRoutes(req: Request, env: Env, m: string, path: string
     const step = int(b.step, 0, 29), near = JSON.stringify(names(b.with)), t = now();
     const had = await env.DB.prepare("SELECT c.* FROM crews c JOIN crew_people p ON p.crew_id = c.id AND p.character_id = c.lead AND p.state = 'in' WHERE c.lead = ? LIMIT 1").bind(mine).first<Crew>();
     if (had) {
-      if (had.item_id !== item || had.done) await env.DB.prepare("UPDATE crews SET item_id = ?, step = ?, turn = turn + 1, spots = '[]', talk = 0, done = 0, updated = ?, begun = ? WHERE id = ?").bind(item, step, t, t, had.id).run();
+      if (had.item_id !== item || had.done) await env.DB.prepare("UPDATE crews SET item_id = ?, step = ?, turn = turn + 1, spots = '[]', talk = 0, done = 0, updated = ?, begun = ?, created = ? WHERE id = ?").bind(item, step, t, t, t, had.id).run();
       await env.DB.prepare("UPDATE crew_people SET near = ?, seen = ? WHERE crew_id = ? AND character_id = ?").bind(near, t, had.id, mine).run();
       return json(await state(env, had.id, mine));
     }
@@ -127,12 +127,12 @@ export async function crewRoutes(req: Request, env: Env, m: string, path: string
     const all = [...new Set([lead, ...party, ...others].filter(Boolean))].slice(0, 80);
     if (!all.length) return json({ id: "" });
     const r = await env.DB.prepare(
-      `SELECT c.id, c.lead, p.pl, ch.id AS who, ch.name_key, i.name, coalesce(q.adult, 0) AS adult FROM crew_people p JOIN crews c ON c.id = p.crew_id AND c.done = 0 JOIN characters ch ON ch.id = p.character_id JOIN items i ON i.id = c.item_id LEFT JOIN quests q ON q.item_id = c.item_id
+      `SELECT c.id, c.lead, c.created, p.pl, ch.id AS who, ch.name_key, i.name, coalesce(q.adult, 0) AS adult FROM crew_people p JOIN crews c ON c.id = p.crew_id AND c.done = 0 JOIN characters ch ON ch.id = p.character_id JOIN items i ON i.id = c.item_id LEFT JOIN quests q ON q.item_id = c.item_id
        WHERE p.state = 'in' AND p.seen > ? AND ch.name_key IN (${all.map(() => "?").join(",")}) AND EXISTS (SELECT 1 FROM json_each(p.near) n WHERE n.value = ?)`)
       .bind(now() - LEAD_MS, ...all, me.name_key).all<Obj>();
     const hit = r.results.find((x) => x.name_key === lead) ?? r.results.find((x) => x.pl === 1 && party.includes(String(x.name_key)))
       ?? r.results.filter((x) => x.lead === x.who && others.includes(String(x.name_key))).sort((x, y) => all.indexOf(String(x.name_key)) - all.indexOf(String(y.name_key)))[0];
-    return json(hit ? { id: hit.id, name: hit.name, adult: hit.adult === 1 } : { id: "" });
+    return json(hit ? { id: hit.id, name: hit.name, adult: hit.adult === 1, made: hit.created } : { id: "" });
   }
 
   // who's asked me along, and what I've said so far
@@ -167,7 +167,7 @@ export async function crewRoutes(req: Request, env: Env, m: string, path: string
     return json(await state(env, c.id, mine));
   }
 
-  const at = path.match(/^\/crews\/(C-[A-Za-z0-9]+)\/(join|sync|step|spot|rest|talk|lead|admit|drop|leave|invite|answer|mark)$/);
+  const at = path.match(/^\/crews\/(C-[A-Za-z0-9]+)\/(join|sync|stop|step|spot|rest|talk|lead|admit|drop|leave|invite|answer|mark)$/);
   if (!at) return null;
   const [, id, what] = at;
   if (what === "leave") { await leave(env, id, mine); return json({ ok: true }); }
@@ -204,6 +204,13 @@ export async function crewRoutes(req: Request, env: Env, m: string, path: string
   const leads = c.lead === mine;
   const leadOnly = () => { if (!leads) throw new HttpError(403, "That's for whoever's leading."); };
 
+  // whoever's leading has put it down, or given it up, and it's the same for everybody. It's all here still for when they start it again
+  if (what === "stop") {
+    leadOnly();
+    await env.DB.prepare("UPDATE crews SET done = ?, turn = turn + 1, talk = 0, updated = ? WHERE id = ? AND done = 0").bind(b.over === true ? 2 : 3, now(), id).run();
+    return json({ ok: true });
+  }
+
   // a stage is over, or it's back to an earlier one. It only counts from where everyone is, so two people finishing the same one at once is one
   if (what === "step") {
     const from = int(b.from, 0, 29), to = int(b.to, 0, 30), turn = int(b.turn, 0, 1e9);
@@ -211,7 +218,7 @@ export async function crewRoutes(req: Request, env: Env, m: string, path: string
     const kind = String((st[from]?.goal as Obj | undefined)?.kind ?? "");
     if (!leads && !(to === from + 1 && (kind === "battle" || kind === "search"))) throw new HttpError(403, "That's for whoever's leading.");
     const done = to >= st.length ? 1 : 0;
-    await env.DB.prepare("UPDATE crews SET step = ?, turn = turn + 1, spots = '[]', talk = 0, done = ?, updated = ?, begun = ? WHERE id = ? AND step = ? AND turn = ? AND done = 0").bind(done ? from : to, done, now(), now(), id, from, turn).run();
+    await env.DB.prepare("UPDATE crews SET step = ?, turn = turn + 1, spots = '[]', talk = 0, done = ?, updated = ?, begun = ?, created = CASE WHEN ? = 1 THEN ? ELSE created END WHERE id = ? AND step = ? AND turn = ? AND done = 0").bind(done ? from : to, done, now(), now(), to === 0 ? 1 : 0, now(), id, from, turn).run();
     return json(await state(env, id, mine));
   }
 
@@ -274,6 +281,6 @@ export async function crewRoutes(req: Request, env: Env, m: string, path: string
 export async function forgetCrews(env: Env) {
   const t = now();
   await env.DB.prepare("DELETE FROM crew_people WHERE state = 'ask' AND seen < ?").bind(t - 5 * 60_000).run();
-  const r = await env.DB.prepare("SELECT c.id FROM crews c WHERE (c.done = 1 AND c.updated < ?) OR (NOT EXISTS (SELECT 1 FROM crew_people p WHERE p.crew_id = c.id AND p.state = 'in' AND p.seen > ?) AND (c.updated < ? OR NOT EXISTS (SELECT 1 FROM crew_people p WHERE p.crew_id = c.id AND p.state IN ('invite','yes')))) LIMIT 40").bind(t - 5 * 60_000, t - GONE_MS, t - PLAN_MS).all<{ id: string }>();
+  const r = await env.DB.prepare("SELECT c.id FROM crews c WHERE (c.done IN (1,2) AND c.updated < ?) OR (NOT EXISTS (SELECT 1 FROM crew_people p WHERE p.crew_id = c.id AND p.state = 'in' AND p.seen > ?) AND (c.updated < ? OR NOT EXISTS (SELECT 1 FROM crew_people p WHERE p.crew_id = c.id AND p.state IN ('invite','yes')))) LIMIT 40").bind(t - 5 * 60_000, t - GONE_MS, t - PLAN_MS).all<{ id: string }>();
   if (r.results.length) await drop(env, r.results.map((x) => x.id));
 }
