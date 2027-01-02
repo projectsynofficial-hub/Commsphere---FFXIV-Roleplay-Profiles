@@ -318,7 +318,7 @@ public sealed partial class MainWindow
     {
         int Moved(int s) => s < 0 ? s : by > 0 ? s >= at ? s + 1 : s : s > at ? s - 1 : s;
         foreach (var r in d.Rules) { r.Step = Moved(r.Step); foreach (var t in r.Then.Where(t => t.Kind == "step")) t.N = Moved(t.N); }
-        foreach (var c in d.Steps.SelectMany(s => s.Dialogue).SelectMany(l => l.Choices))
+        foreach (var c in d.Steps.SelectMany(s => s.Spoken()).SelectMany(l => l.Choices))
         {
             c.Goto = Moved(c.Goto);
             c.Fail = Moved(c.Fail);
@@ -331,7 +331,7 @@ public sealed partial class MainWindow
     {
         var d = it.Data;
         var parts = d.Rules.SelectMany(r => r.If.Concat(r.Then));
-        if (it.IsQuest) parts = parts.Concat(d.Rewards).Concat(d.Steps.SelectMany(s => s.Dialogue).SelectMany(l => l.Choices).SelectMany(c => c.If.Concat(c.Then)));
+        if (it.IsQuest) parts = parts.Concat(d.Rewards).Concat(d.Steps.SelectMany(s => s.Spoken()).SelectMany(l => l.Choices).SelectMany(c => c.If.Concat(c.Then)));
         foreach (var p in parts)
         {
             var label = IfKinds.Concat(ThenKinds).FirstOrDefault(k => k.Kind == p.Kind).Label ?? p.Kind;
@@ -348,7 +348,7 @@ public sealed partial class MainWindow
             };
             if (what != null) return $"{what} for step {i + 1}.";
         }
-        foreach (var c in d.Steps.SelectMany(s => s.Dialogue).SelectMany(l => l.Choices))
+        foreach (var c in d.Steps.SelectMany(s => s.Spoken()).SelectMany(l => l.Choices))
             if (c.Dice.Trim() != "" && !Cues.IsDice(c.Dice)) return $"\"{c.Dice}\" isn't dice. Use something like 1d20 or 2d6+1.";
         return null;
     }

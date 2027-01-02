@@ -81,7 +81,7 @@ public static class Cues
     }
 
     private static IEnumerable<RulePart> Everything(WsItem it) =>
-        it.Data.Rules.SelectMany(r => r.Then).Concat(it.Data.Steps.SelectMany(s => s.Dialogue).SelectMany(l => l.Choices).SelectMany(c => c.Then));
+        it.Data.Rules.SelectMany(r => r.Then).Concat(it.Data.Steps.SelectMany(s => s.Spoken()).SelectMany(l => l.Choices).SelectMany(c => c.Then));
 
     /// <summary>Starting a quest over: what it noted down last time is forgotten.</summary>
     public static void Restart(WsItem quest)

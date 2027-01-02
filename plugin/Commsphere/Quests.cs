@@ -39,7 +39,15 @@ public class QuestFoe
     public float Lift { get; set; }              // how far off the ground, or into it
 
     public static readonly string[] Levels = ["Easy", "Fair", "Hard", "Boss"];
-    public QuestFoe Clone() => (QuestFoe)MemberwiseClone();
+    public string Meet { get; set; } = "";       // said as you come near
+    public List<DlgLine> Talk { get; set; } = []; // when they're talked to
+    public string Again { get; set; } = "";      // and when they're talked to again
+    public QuestFoe Clone()
+    {
+        var c = (QuestFoe)MemberwiseClone();
+        c.Talk = System.Text.Json.JsonSerializer.Deserialize<List<DlgLine>>(System.Text.Json.JsonSerializer.Serialize(Talk ?? [], Json.Options), Json.Options) ?? [];
+        return c;
+    }
 }
 
 /// <summary>Something that happens at an exact place on the way: an ambush, or words on the screen.</summary>
@@ -230,9 +238,9 @@ public class QuestDraft
             if (new[] { s.Fight?.Drops }.Concat(Encounters.Of(s).Select(g => g.Drops)).Concat(s.Spots.Select(o => o.Drops)).Any(x => x is { Mode: "mine" } && x.Items.Count + x.Wheel.Count == 0)) l.Add((i, n + "pick what the enemies leave, or set it to nothing."));
             if (s.Spots.Any(p => p.Kind == "ambush" && p.Foes.Count == 0)) l.Add((i, n + "an ambush has nobody in it."));
             if (s.Spots.Any(p => p.Kind == "message" && p.Text.Trim() == "")) l.Add((i, n + "a message has no words."));
-            if (s.Dialogue.Any(x => x.Text.Trim() == "")) l.Add((i, n + "a line of talk is empty."));
-            if (s.Dialogue.SelectMany(x => x.Choices).Any(c => c.Text.Trim() == "")) l.Add((i, n + "an answer is empty."));
-            if (s.Dialogue.SelectMany(x => x.Choices).Any(c => c.Goto >= d.Steps.Count || c.Fail >= d.Steps.Count)) l.Add((i, n + "an answer goes to a step that isn't there."));
+            if (s.Spoken().Any(x => x.Text.Trim() == "")) l.Add((i, n + "a line of talk is empty."));
+            if (s.Spoken().SelectMany(x => x.Choices).Any(c => c.Text.Trim() == "")) l.Add((i, n + "an answer is empty."));
+            if (s.Spoken().SelectMany(x => x.Choices).Any(c => c.Goto >= d.Steps.Count || c.Fail >= d.Steps.Count)) l.Add((i, n + "an answer goes to a step that isn't there."));
         }
         return l;
     }
@@ -404,12 +412,28 @@ public static class Following
         if (Crew.Shares(p) && (p.Step != was || s.Minutes > 0)) Crew.Step(was, p.Step);
     }
 
+    private static readonly HashSet<QuestFoe> met = [], spoke = [];
+
+    /// <summary>Whoever this step's about going up to, if they've words of their own. Otherwise it's the step's narration that's heard.</summary>
+    public static QuestFoe? Host(QuestStep s) => s.Goal is { Kind: "talk", Territory: > 0 } g ? s.People.FirstOrDefault(f => f.Base == g.Npc && f.Talk is { Count: > 0 }) : null;
+
+    /// <summary>Somebody on this step you could click to talk to.</summary>
+    public static bool Talks(QuestFoe f) => Step is { } s && (f.Talk is { Count: > 0 } || !string.IsNullOrWhiteSpace(f.Again)) && s.People.Contains(f) && Host(s) != f;
+
+    public static void Chat(QuestFoe f)
+    {
+        if (Now is not { } p || !Talks(f) || Plugin.Talk.IsOpen) return;
+        var again = f.Talk.Count == 0 || spoke.Contains(f) && !string.IsNullOrWhiteSpace(f.Again);
+        spoke.Add(f);
+        Plugin.Talk.With(p, p.Quest!, f, again);
+    }
+
     /// <summary>Ten times a second.</summary>
     public static void Tick()
     {
         if (Now is not { } p || Step is not { } s) { if (at != "") Reset(); return; }
         var key = $"{p.ItemId}:{p.Step}:{p.Arrived}";
-        if (key != at) { at = key; passed.Clear(); warned = false; talking = left_ = false; began = DateTime.UtcNow; if (Cast.Any) Cast.Clear(); }
+        if (key != at) { at = key; passed.Clear(); warned = false; talking = left_ = false; met.Clear(); spoke.Clear(); began = DateTime.UtcNow; if (Cast.Any) Cast.Clear(); }
         var which = $"{p.ItemId}:{p.Step}";
         if (which != atStep) { atStep = which; Cast.Fresh(); }
         if (RpMap.Where() is not { } here || Plugin.Cond[ConditionFlag.BetweenAreas] || Plugin.Cond[ConditionFlag.OccupiedInCutSceneEvent] || Plugin.Cond[ConditionFlag.WatchingCutscene]) return;
@@ -430,12 +454,20 @@ public static class Following
             if (left_ && far > 7) left_ = false;
             if (far <= Math.Clamp(to.Radius, 3, 6) && !left_ && !Plugin.Cond[ConditionFlag.Mounted])
             {
-                if (s.Dialogue.Count == 0) { if (tells) Workshop.Advance(p, p.Step + 1); return; }
+                var host = Host(s);
+                if ((host?.Talk ?? s.Dialogue).Count == 0) { if (tells) Workshop.Advance(p, p.Step + 1); return; }
                 talking = true;
                 Crew.Talk();
-                Plugin.Talk.Play(p, p.Quest!, p.Step);
+                if (host != null) Plugin.Talk.With(p, p.Quest!, host); else Plugin.Talk.Play(p, p.Quest!, p.Step);
                 return;
             }
+        }
+
+        foreach (var f in s.People)
+        {
+            if (string.IsNullOrWhiteSpace(f.Meet) || f.T != here.Territory || met.Contains(f) || Vector2.Distance(new(f.X, f.Z), new(here.Pos.X, here.Pos.Z)) > 9) continue;
+            met.Add(f);
+            Subtitles.Say(f.Name, Workshop.Fill(f.Meet), p.Quest!.Name);
         }
 
         for (var i = 0; i < s.Spots.Count; i++)

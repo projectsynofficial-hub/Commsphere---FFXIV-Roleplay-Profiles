@@ -50,6 +50,7 @@ public static class QuestOverlay
         if (Following.Left is { } left)
             Words(dl, Blitz.Title, $"{(int)left}:{(int)(left * 60 % 60):00}", mid, top, left <= 1 ? Orange : White);
         Look();
+        Talkers();
         if (Things.Done > 0)
         {
             var (a, b) = (new Vector2(mid - 110 * S, vp.Pos.Y + vp.Size.Y * 0.70f), new Vector2(mid + 110 * S, vp.Pos.Y + vp.Size.Y * 0.70f + 10 * S));
@@ -114,6 +115,37 @@ public static class QuestOverlay
             var name = t.Name.Trim() != "" ? Workshop.Fill(t.Name) : t.Verb.Trim() != "" ? t.Verb : "Examine";
             Words(dl, Menu, name, p.X, p.Y - r - 24 * S, (hov ? Gold : LightAqua) with { W = Math.Clamp((13 - far) / 3, hov ? 1 : 0, 1) });
             if (hov && t.Name.Trim() != "") Words(dl, Small, t.Verb.Trim() != "" ? t.Verb : "Examine", p.X, p.Y + r * 0.7f, White);
+        }
+    }
+
+    /// <summary>Whoever's got something to say. They're clicked anywhere on them.</summary>
+    private static void Talkers()
+    {
+        if (Plugin.Ot.LocalPlayer is not { } me || Following.Now == null || MainWindow.Editing != null && Following.Test == null || Stand.Hand != null || CombatStage.Busy || Cast.Engaged || Plugin.Talk.IsOpen) return;
+        foreach (var v in Stand.Here)
+        {
+            var far = Vector3.Distance(v.At, me.Position);
+            if (far > 9 || v.Seen < 0.5f || !Following.Talks(v.Who)) continue;
+            var tall = Puppets.Top(v);
+            if (!Plugin.Gui.WorldToScreen(v.At, out var feet) || !Plugin.Gui.WorldToScreen(v.At + new Vector3(0, tall, 0), out var head) || feet.Y - head.Y < 8) continue;
+            var half = Math.Max(16 * S, (feet.Y - head.Y) * 0.22f);
+            var (a, size) = (new Vector2((feet.X + head.X) / 2 - half, head.Y), new Vector2(half * 2, feet.Y - head.Y));
+            ImGui.SetNextWindowPos(a);
+            ImGui.SetNextWindowSize(size);
+            ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, Vector2.Zero);
+            ImGui.PushStyleVar(ImGuiStyleVar.WindowMinSize, Vector2.One);
+            var hov = false;
+            if (ImGui.Begin($"##talker{v.Slot}", ImGuiWindowFlags.NoDecoration | ImGuiWindowFlags.NoBackground | ImGuiWindowFlags.NoSavedSettings | ImGuiWindowFlags.NoMove | ImGuiWindowFlags.NoNav | ImGuiWindowFlags.NoFocusOnAppearing | ImGuiWindowFlags.NoBringToFrontOnFocus))
+            {
+                var hit = ImGui.InvisibleButton("##it", size, ImGuiButtonFlags.MouseButtonLeft | ImGuiButtonFlags.MouseButtonRight);
+                hov = ImGui.IsItemHovered();
+                if (hov) ImGui.SetMouseCursor(ImGuiMouseCursor.Hand);
+                if (hit) Following.Chat(v.Who);
+            }
+            ImGui.End();
+            ImGui.PopStyleVar(2);
+            // under their name, which is over their head already
+            Words(ImGui.GetBackgroundDrawList(), Small, "Talk", head.X, head.Y - 2 * S, hov ? Gold : White);
         }
     }
 

@@ -1393,14 +1393,15 @@ public sealed partial class MainWindow
     }
 
     /// <summary>What's said on a step, line by line, with answers.</summary>
-    private void TalkFields(Options o, WsItem e, QuestStep st)
+    /// <param name="who">Whose lines they are, when they're somebody's. Otherwise they're the narrator's.</param>
+    private void TalkFields(Options o, WsItem e, List<DlgLine> said, string who)
     {
         var d = e.Data;
         o.Note("{first}, {name}, {job}, {race} and {they}, {them}, {their} become the player's own.");
         var gotoNames = GotoNames(d);
-        for (var li = 0; li < st.Dialogue.Count; li++)
+        for (var li = 0; li < said.Count; li++)
         {
-            var ln = st.Dialogue[li];
+            var ln = said[li];
             ImGui.PushID($"ln{li}");
             o.Begin($"Line {li + 1}", "");
             var face = ln.Icon;
@@ -1408,16 +1409,17 @@ public sealed partial class MainWindow
             ImGui.SameLine();
             var sp = ln.Speaker;
             ImGui.SetNextItemWidth(160 * S);
-            ImGui.InputTextWithHint("##sp", "Who speaks", ref sp, 40); ln.Speaker = sp;
+            ImGui.InputTextWithHint("##sp", who != "" ? who : "No name", ref sp, 40); ln.Speaker = sp;
+            TextBox.Edge(ImGui.IsItemActive());
             ImGui.SameLine();
-            if (Options.SmallBtn("Up") && li > 0) { (st.Dialogue[li - 1], st.Dialogue[li]) = (st.Dialogue[li], st.Dialogue[li - 1]); }
+            if (Options.SmallBtn("Up") && li > 0) { (said[li - 1], said[li]) = (said[li], said[li - 1]); }
             ImGui.SameLine();
-            if (Options.SmallBtn("Remove")) { st.Dialogue.RemoveAt(li); ImGui.PopID(); o.Finish(); break; }
+            if (Options.SmallBtn("Remove")) { said.RemoveAt(li); ImGui.PopID(); o.Finish(); break; }
             o.Finish();
             ImGui.SetCursorScreenPos(new Vector2(o.ValueX, o.Y - 6 * S));
-            var lt = ln.Text;
-            ImGui.InputTextMultiline("##lt", ref lt, 600, new Vector2(o.ValueW + 120 * S, 50 * S)); ln.Text = lt;
-            o.Y = ImGui.GetCursorScreenPos().Y + 4 * S;
+            var ty = o.Y - 6 * S;
+            ln.Text = Words("lt", ln.Text, 600, o.ValueX, ref ty, o.ValueX + o.ValueW + 120 * S);
+            o.Y = ty - 4 * S;
             for (var ci = 0; ci < ln.Choices.Count; ci++)
             {
                 var ch = ln.Choices[ci];
@@ -1426,12 +1428,13 @@ public sealed partial class MainWindow
                 ImGui.TextColored(Gold, "\u25B8");
                 ImGui.SameLine();
                 var ct = ch.Text;
-                ImGui.SetNextItemWidth(220 * S);
+                ImGui.SetNextItemWidth(Math.Min(300 * S, (o.ValueW + 120 * S) * 0.37f));
                 ImGui.InputTextWithHint("##ct", "Answer", ref ct, 120); ch.Text = ct;
+                TextBox.Edge(ImGui.IsItemActive());
                 ImGui.SameLine();
                 var gi = ch.Goto < 0 ? -ch.Goto - 1 : ch.Goto + 3;
                 gi = Math.Clamp(gi, 0, gotoNames.Length - 1);
-                Options.Dropdown("##cg", "Then", ref gi, gotoNames, 240 * S);
+                Options.Dropdown("##cg", "Then", ref gi, gotoNames, Math.Min(240 * S, (o.ValueW + 120 * S) * 0.33f));
                 ch.Goto = gi < 3 ? -(gi + 1) : gi - 3;
                 ImGui.SameLine();
                 if (ch.Id == "") ch.Id = Rule.NewId();
@@ -1452,10 +1455,10 @@ public sealed partial class MainWindow
             }
             ImGui.PopID();
         }
-        if (st.Dialogue.Count < 40)
+        if (said.Count < (who != "" ? 20 : 40))
         {
             ImGui.SetCursorScreenPos(new Vector2(o.ValueX, o.Y));
-            if (Options.Btn("+ Line")) st.Dialogue.Add(new DlgLine { Speaker = st.Dialogue.LastOrDefault()?.Speaker ?? "" });
+            if (Options.Btn("+ Line")) said.Add(new DlgLine { Speaker = said.LastOrDefault()?.Speaker ?? "" });
             o.Y = ImGui.GetCursorScreenPos().Y + 10 * S;
         }
     }

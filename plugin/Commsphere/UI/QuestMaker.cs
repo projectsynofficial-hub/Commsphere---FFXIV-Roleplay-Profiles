@@ -148,16 +148,25 @@ public sealed partial class MainWindow
     private static int Seg(string id, string[] names, int on, Vector2 p, float w, float h = 0)
     {
         if (h == 0) h = 32 * S;
-        var each = w / names.Length;
+        // the same width each if the words fit, and otherwise as much as each one's words need
+        float[] need;
+        using (Use(Small)) need = names.Select(n => Measure(n).X).ToArray();
+        var pad = (w - need.Sum()) / names.Length;
+        var even = w / names.Length >= need.Max() + 12 * S;
+        var less = pad < 6 * S ? Math.Max(0.84f, (w - 6 * S * names.Length) / Math.Max(1, need.Sum())) : 1f;      // still too long: a little smaller
+        pad = (w - need.Sum() * less) / names.Length;
+        var x = p.X;
         for (var i = 0; i < names.Length; i++)
         {
-            var (a, b) = (new Vector2(p.X + each * i, p.Y), new Vector2(p.X + each * (i + 1), p.Y + h));
+            var each = even ? w / names.Length : need[i] * less + pad;
+            var (a, b) = (new Vector2(x, p.Y), new Vector2(x + each, p.Y + h));
+            x += each;
             var (clicked, hov) = Hit($"##{id}{i}", a, b - a);
             if (i == on) DL.AddRectFilledMultiColor(a, b, U(0.18f, 0.49f, 0.91f, 1), U(0.18f, 0.49f, 0.91f, 1), U(0.09f, 0.25f, 0.62f, 1), U(0.09f, 0.25f, 0.62f, 1));
             else DL.AddRectFilled(a, b, U(0.01f, 0.06f, 0.23f, hov ? 0.9f : 0.6f));
             DL.AddRect(a, b, U(0.45f, 0.75f, 0.95f, i == on ? 0.9f : 0.4f), 0, ImDrawFlags.None, 1f);
             if (i == on) DL.AddRectFilled(new Vector2(a.X, b.Y - 2 * S), b, U(Gold));
-            using (Use(Small)) { var t = Fit(names[i], each - 8 * S); Text(new Vector2((a.X + b.X - Measure(t).X) / 2, a.Y + (h - Measure(t).Y) / 2), t, i == on ? White : hov ? Gold : Soft); }
+            using (Use(Small)) { if (less < 1) Blitz.TextScale(Blitz.Fs * less); var t = Fit(names[i], each - 2 * S); Text(new Vector2((a.X + b.X - Measure(t).X) / 2, a.Y + (h - Measure(t).Y) / 2), t, i == on ? White : hov ? Gold : Soft); if (less < 1) Blitz.TextScale(Blitz.Fs); }
             if (clicked) on = i;
         }
         return on;
@@ -197,18 +206,28 @@ public sealed partial class MainWindow
         return hit;
     }
 
-    private static string Field(string id, string v, int max, Vector2 p, float w, string hint = "")
+    private static string Field(string id, string v, int max, Vector2 p, float w, string hint = "", bool edge = true)
     {
         ImGui.SetCursorScreenPos(p);
         ImGui.SetNextItemWidth(w);
         ImGui.InputTextWithHint($"##{id}", hint, ref v, max);
+        if (edge) TextBox.Edge(ImGui.IsItemActive());
         return v;
     }
 
-    private static string Area(string id, string v, int max, Vector2 p, Vector2 size)
+    private static string Area(string id, string v, int max, Vector2 p, Vector2 size, string hint = "")
     {
         ImGui.SetCursorScreenPos(p);
-        ImGui.InputTextMultiline($"##{id}", ref v, max, size);
+        return TextBox.Draw(id, v, max, size, hint);
+    }
+
+    /// <summary>A box as wide as there's room for, and as tall as what's in it. It moves you down past itself.</summary>
+    private static string Words(string id, string v, int max, float x, ref float y, float r, int least = 2, string hint = "")
+    {
+        ImGui.SetCursorScreenPos(new Vector2(x, y));
+        var tall = TextBox.Tall(id, v, r - x, least);
+        v = TextBox.Draw(id, v, max, new Vector2(r - x, tall), hint);
+        y += tall + 12 * S;
         return v;
     }
 
@@ -282,7 +301,20 @@ public sealed partial class MainWindow
             DL.AddCircle(c, 25 * S, U(hov ? Gold : lit), 36, 2f * S);
             Marks.Draw(m, c, 15 * S, corner: false);
             if (bad.Contains(i)) { var d = c + new Vector2(20, -19) * S; DL.AddCircleFilled(d, 8 * S, U(Orange), 16); using (Use(Small)) Text(d - Measure("!") / 2, "!", new Vector4(0.15f, 0.05f, 0, 1), false); }
-            using (Use(Small)) { var t = Fit(name, gap - 14 * S); Text(new Vector2(cx - Measure(t).X / 2, y + 33 * S), t, on ? Gold : hov ? White : LightAqua); }
+            using (Use(Small))
+            {
+                // a long title goes onto a second line
+                var (one, two) = (name, "");
+                if (Measure(name).X > gap - 14 * S)
+                {
+                    var words = name.Split(' ');
+                    var n = words.Length - 1;
+                    while (n > 1 && Measure(string.Join(' ', words[..n])).X > gap - 14 * S) n--;
+                    if (n > 0) (one, two) = (string.Join(' ', words[..n]), string.Join(' ', words[n..]));
+                }
+                var col = on ? Gold : hov ? White : LightAqua;
+                foreach (var (t, down) in new[] { (Fit(one, gap - 14 * S), 31), (Fit(two, gap - 14 * S), 49) }) if (t != "") Text(new Vector2(cx - Measure(t).X / 2, y + down * S), t, col);
+            }
             return clicked;
         }
 
@@ -341,7 +373,7 @@ public sealed partial class MainWindow
         questStep = Math.Clamp(questStep, -1, d.Steps.Count - 1);
         // the steps take the place of the band across the window, which says nothing here
         var sa = new Vector2(bandMin.X, bandMin.Y);
-        var sb = new Vector2(bandMax.X, bandMin.Y + 104 * S);
+        var sb = new Vector2(bandMax.X, bandMin.Y + 116 * S);
         Spine(q, sa, sb);
         var y = sb.Y + 18 * S;
         var bottom = max.Y - 72 * S;
@@ -415,7 +447,7 @@ public sealed partial class MainWindow
         (d.Steps[a], d.Steps[b]) = (d.Steps[b], d.Steps[a]);
         int Moved(int s) => s == a ? b : s == b ? a : s;
         foreach (var r in d.Rules) { r.Step = Moved(r.Step); foreach (var t in r.Then.Where(t => t.Kind == "step")) t.N = Moved(t.N); }
-        foreach (var c in d.Steps.SelectMany(s => s.Dialogue).SelectMany(l => l.Choices))
+        foreach (var c in d.Steps.SelectMany(s => s.Spoken()).SelectMany(l => l.Choices))
         {
             (c.Goto, c.Fail) = (Moved(c.Goto), Moved(c.Fail));
             foreach (var t in c.Then.Where(t => t.Kind == "step")) t.N = Moved(t.N);
@@ -554,7 +586,7 @@ public sealed partial class MainWindow
                 var ic = it.Icon; if (IconPicker.Button("qicon", ref ic, 32 * S, "Icon")) it.Icon = ic;
                 yy += 40 * S;
                 Label(new Vector2(x, yy), "What it's about"); yy += 20 * S;
-                d.Summary = Area("qabout", d.Summary, 600, new Vector2(x, yy), new Vector2(r - x, 96 * S)); yy += 108 * S;
+                d.Summary = Words("qabout", d.Summary, 600, x, ref yy, r, 4);
                 Label(new Vector2(x, yy), "Kind of quest, up to three"); yy += 22 * S;
                 var k = Pills("qk", QuestKinds, i => q.Set.Kinds.Contains(QuestKinds[i]), x, ref yy, r);
                 if (k >= 0 && !q.Set.Kinds.Remove(QuestKinds[k]) && q.Set.Kinds.Count < 3) q.Set.Kinds.Add(QuestKinds[k]);
@@ -690,7 +722,7 @@ public sealed partial class MainWindow
     {
         var battle = s.Goal?.Kind == "battle";
         if (questPane == 1 && !battle) questPane = 0;
-        string[] names = battle ? ["Step", "Battle", "Characters", "Objects", "Saves", "On the way", "Talk"] : ["Step", "Characters", "Objects", "Save points", "On the way", "Talk"];
+        string[] names = battle ? ["Step", "Fight", "Characters", "Objects", "Saves", "Battles", "Narration"] : ["Step", "Characters", "Objects", "Saves", "Battles", "Narration"];
         int[] panes = battle ? [0, 1, 4, 5, 6, 2, 3] : [0, 4, 5, 6, 2, 3];
         var talk = questPane == 3;
         var split = talk ? x1 : x0 + (x1 - x0) * (questPane == 1 ? 0.34f : 0.44f);
@@ -703,7 +735,14 @@ public sealed partial class MainWindow
             Scroll("##qtalk", ia, ib, (x, yy, r) =>
             {
                 var o = new Options(x + 110 * S, Math.Min(620 * S, r - x - 300 * S), yy, x) { Right = r };
-                TalkFields(o, q.Item, s);
+                o.Note("Said over the scene when this step starts. What a character says is with them, in Characters or Fight.");
+                // lines from before characters had their own
+                if (s.Dialogue.Count > 0 && s.Goal is { Kind: "talk", Territory: > 0 } g && s.People.FirstOrDefault(f => f.Base == g.Npc) is { Talk.Count: 0 } host)
+                {
+                    if (Pill("tohost", $"These are {host.Name}'s lines", new Vector2(o.ValueX, o.Y), out _)) { host.Talk = s.Dialogue; s.Dialogue = []; (questPane, personSel, talkOf) = (4, host, host); return o.Y; }
+                    o.Y += 40 * S;
+                }
+                TalkFields(o, q.Item, s.Dialogue, "");
                 return o.Y;
             });
             return;
@@ -721,10 +760,26 @@ public sealed partial class MainWindow
         else if (questPane == 6) Scroll("##qsaves", ia, ib, (x, yy, r) => SavePoints(s, x, yy, r));
         else if (questPane == 2) Scroll("##qway", ia, ib, (x, yy, r) => OnTheWay(s, x, yy, r));
         else Scroll("##qstep", ia, ib, (x, yy, r) => TheStep(q, s, x, yy, r));
+        if (questPane == 4 && talkOf is { } who && s.People.Contains(who))
+        {
+            Panel(c, e);
+            Heading(c, e, $"What {who.Name} says");
+            float pw; using (Use(Small)) pw = Measure("Back to the map").X + 22 * S;
+            if (Pill("talkback", "Back to the map", new Vector2(e.X - 18 * S - pw, c.Y + 9 * S), out _)) talkOf = null;
+            Scroll("##ptalk", c + new Vector2(20, 54) * S, e - new Vector2(10, 8) * S, (x, yy, r) =>
+            {
+                var o = new Options(x + 64 * S, Math.Max(160 * S, Math.Min(620 * S, r - x - 238 * S)), yy, x) { Right = r };
+                TalkFields(o, q.Item, who.Talk, who.Name);
+                return o.Y;
+            });
+            return;
+        }
         view.Draw(q, questStep, c, e);
     }
 
-    private static readonly string[] FailNames = ["Try again", "Back a step", "Goes on"];
+    private QuestFoe? personSel, talkOf;          // the character that's open, and the one whose lines are being written
+
+    private static readonly string[] FailNames = ["Try again", "Step back", "Goes on"];
     private static readonly string[] FailKeys = ["", "back", "on"];
 
     private float TheStep(QuestDraft q, QuestStep s, float x, float y, float r)
@@ -788,11 +843,12 @@ public sealed partial class MainWindow
         else y += 38 * S;
 
         Label(new Vector2(x, y), "They read"); y += 20 * S;
-        s.Text = Area("stext", s.Text, 1500, new Vector2(x, y), new Vector2(r - x, 74 * S)); y += 84 * S;
+        s.Text = Words("stext", s.Text, 1500, x, ref y, r, 3);
         var half = (r - x - 12 * S) / 2;
-        Label(new Vector2(x, y), "If they're stuck"); Label(new Vector2(x + half + 12 * S, y), "On the screen when it's done"); y += 20 * S;
-        s.Hint = Field("shint", s.Hint, 200, new Vector2(x, y), half);
-        s.After = Field("safter", s.After, 300, new Vector2(x + half + 12 * S, y), half); y += 40 * S;
+        Label(new Vector2(x, y), "A hint, if they're stuck"); y += 20 * S;
+        s.Hint = Words("shint", s.Hint, 200, x, ref y, r);
+        Label(new Vector2(x, y), "On the screen when it's done"); y += 20 * S;
+        s.After = Words("safter", s.After, 300, x, ref y, r);
 
         Label(new Vector2(x, y), "This step is"); Label(new Vector2(x + half + 12 * S, y), "Title on the screen"); y += 20 * S;
         s.Optional = Seg("sopt", ["Must do", "Optional"], s.Optional ? 1 : 0, new Vector2(x, y), half) == 1;
@@ -802,7 +858,7 @@ public sealed partial class MainWindow
         s.Minutes = timed ? Math.Max(1, s.Minutes == 0 ? 10 : s.Minutes) : 0;
         if (timed) { s.Minutes = Number("smin", s.Minutes, 1, 1440, new Vector2(x + half * 0.52f + 8 * S, y), 90); using (Use(Small)) Text(new Vector2(x + half * 0.52f + 104 * S, y + 7 * S), "min", Soft); }
         s.OnFail = FailKeys[Seg("sfail", FailNames, Math.Max(0, Array.IndexOf(FailKeys, s.OnFail)), new Vector2(x + half + 12 * S, y), half)]; y += 42 * S;
-        if (timed || g?.Kind == "battle") { Label(new Vector2(x, y), "What they see if they fail"); y += 20 * S; s.FailText = Field("sft", s.FailText, 300, new Vector2(x, y), r - x); y += 38 * S; }
+        if (timed || g?.Kind == "battle") { Label(new Vector2(x, y), "What they see if they fail"); y += 20 * S; s.FailText = Words("sft", s.FailText, 300, x, ref y, r); }
         return y;
     }
 
@@ -824,7 +880,7 @@ public sealed partial class MainWindow
             using (Use(Small)) Text(new Vector2(x, y + 7 * S), "If riding", Soft);
             s.OnFoot = Seg("ride", ["Stopped anyway", "Left alone"], s.OnFoot ? 1 : 0, new Vector2(x + 100 * S, y), r - x - 100 * S) == 1; y += 38 * S;
             using (Use(Small)) Text(new Vector2(x, y + 7 * S), "They get", Soft);
-            s.Pace = Seg("pace", ["No harder", "Harder", "Waves", "Hard at the end"], s.Pace, new Vector2(x + 100 * S, y), r - x - 100 * S); y += 46 * S;
+            s.Pace = Seg("pace", ["No harder", "Harder", "Waves", "Hard finish"], s.Pace, new Vector2(x + 100 * S, y), r - x - 100 * S); y += 46 * S;
         }
         Label(new Vector2(x, y), "At exact spots"); y += 22 * S;
         if (s.Spots.Count == 0) using (Use(Small)) { Text(new Vector2(x, y), "Put them down with + Ambush or + Message on the map.", Soft); y += 28 * S; }
@@ -1057,17 +1113,29 @@ public sealed partial class MainWindow
         for (var i = 0; i < s.People.Count; i++)
         {
             var f = s.People[i];
-            var (a, b) = (new Vector2(x, y), new Vector2(r, y + 32 * S));
-            Marks.Draw(f.Person ? Marks.Mark.Mask : Marks.Mark.Claw, new Vector2(x + 14 * S, y + 14 * S), 11 * S, corner: false);
+            f.Talk ??= [];
+            if (talkOf != f && f.Talk is [{ Text: "", Choices.Count: 0 }]) f.Talk.Clear();      // opened, and then nothing written
             var was = f.Name;
-            f.Name = Field($"pn{i}", f.Name, 60, new Vector2(x + 34 * S, y), r - x - 72 * S);
+            var (toggle, gone) = ThingRow($"pn{i}", f, "Name them", f.Person ? Marks.Mark.Mask : Marks.Mark.Claw, personSel == f, x, y, r);
             if (s.Goal is { } g && g.Npc == f.Base && g.NpcName == was) g.NpcName = f.Name;
-            if (Pill($"px{i}", "x", new Vector2(r - 28 * S, y), out _)) { if (view.Hand == f) view.Hold(null); if (s.Goal is { } g2 && g2.Npc == f.Base && g2.Kind is "talk" or "emote" or "say") (s.Goal.Npc, s.Goal.NpcName, s.Goal.Territory) = (0, "", 0); s.People.RemoveAt(i); break; }
-            y = Whereabouts($"pw{i}", f, x + 34 * S, y + 36 * S, r);
-            RowLine(x, r, y - 6 * S);
+            if (gone) { if (talkOf == f) talkOf = null; if (view.Hand == f) view.Hold(null); if (s.Goal is { } g2 && g2.Npc == f.Base && g2.Kind is "talk" or "emote" or "say") (s.Goal.Npc, s.Goal.NpcName, s.Goal.Territory) = (0, "", 0); s.People.RemoveAt(i); break; }
+            if (toggle) { personSel = personSel == f ? null : f; if (talkOf != personSel) talkOf = null; }
+            y += 38 * S;
+            if (personSel != f) continue;
             y += 4 * S;
+            var l = x + 16 * S;
+            y = Whereabouts($"pw{i}", f, l, y, r);
+            Label(new Vector2(l, y), "As they come near"); y += 20 * S;
+            f.Meet = Words($"pmeet{i}", f.Meet ?? "", 300, l, ref y, r, 2, "Nothing");
+            Label(new Vector2(l, y), Following.Host(s) == f || s.Goal is { Kind: "talk", Territory: > 0 } to && to.Npc == f.Base ? "When they walk up and talk" : "When they're talked to"); y += 20 * S;
+            foreach (var line in f.Talk.Take(2)) using (Use(Small)) { Text(new Vector2(l + 4 * S, y), Fit($"\u201C{line.Text.Replace('\n', ' ')}\u201D", r - l - 8 * S), White); y += 21 * S; }
+            if (f.Talk.Count > 2) using (Use(Small)) { Text(new Vector2(l + 4 * S, y), $"and {f.Talk.Count - 2} more", Soft); y += 21 * S; }
+            if (Pill($"ptalk{i}", f.Talk.Count == 0 ? "Write what they say" : "Change what they say", new Vector2(l, y + 2 * S), out _, talkOf == f)) { talkOf = talkOf == f ? null : f; if (talkOf != null) view.Hold(null); if (f.Talk.Count == 0) f.Talk.Add(new DlgLine()); }
+            y += 42 * S;
+            Label(new Vector2(l, y), "If they're talked to again"); y += 20 * S;
+            f.Again = Words($"pagain{i}", f.Again ?? "", 300, l, ref y, r, 2, "The same again");
         }
-        if (s.People.Count < 8 && PickButton("addperson", "+ Character", new Vector2(x, y)).Got is { } got) { s.People.Add(got); view.Hold(got); }
+        if (s.People.Count < 8 && PickButton("addperson", "+ Character", new Vector2(x, y)).Got is { } got) { s.People.Add(got); personSel = got; talkOf = null; view.Hold(got); }
         return y + 40 * S;
     }
 
@@ -1167,7 +1235,7 @@ public sealed partial class MainWindow
     private static readonly Dictionary<string, string> LineNames = new() { ["start"] = "At the start", ["hit"] = "Hit hard", ["half"] = "Half HP", ["ko"] = "Knocking somebody out", ["won"] = "Winning", ["lost"] = "Beaten" };
     private static readonly (string At, string Name)[] LineKinds =
     [
-        ("seen", "They notice you"), ("start", "It begins"), ("hurt", "First hurt"), ("hp", "At this much HP"), ("alone", "Left on their own"), ("flees", "Getting away"), ("down", "They fall"), ("turns", "Turning on you"), ("lost", "They beat you"),
+        ("seen", "When they notice you"), ("start", "When it begins"), ("hurt", "When they're first hurt"), ("hp", "At this much HP"), ("alone", "When they're the last one left"), ("flees", "When they get away"), ("down", "When they're beaten"), ("turns", "When they turn on you"), ("lost", "When they beat you"),
     ];
 
     private void FoePanel(QuestStep s, Vector2 a, Vector2 b)
@@ -1182,7 +1250,7 @@ public sealed partial class MainWindow
             return;
         }
         var mid = a.X + (b.X - a.X) * 0.46f;
-        using (Use(Menu)) { Text(new Vector2(a.X + 22 * S, a.Y + 12 * S), Fit(one.Name, mid - a.X - 40 * S), Aqua); Text(new Vector2(mid + 14 * S, a.Y + 12 * S), "The scene", Aqua); }
+        using (Use(Menu)) { Text(new Vector2(a.X + 22 * S, a.Y + 12 * S), Fit(one.Name, mid - a.X - 40 * S), Aqua); Text(new Vector2(mid + 14 * S, a.Y + 12 * S), Fit($"What {one.Name} says", b.X - mid - 34 * S), Aqua); }
         VioletLine(a.X + 20 * S, b.X - 20 * S, a.Y + 42 * S);
         Scroll("##foe", new Vector2(a.X + 20 * S, a.Y + 54 * S), new Vector2(mid - 4 * S, b.Y - 8 * S), (x, y, r) =>
         {
@@ -1251,30 +1319,51 @@ public sealed partial class MainWindow
         foeSel = Math.Max(0, Math.Min(foeSel, f.Foes.Count - 1));
     }
 
+    private readonly HashSet<(QuestFoe Who, string At)> moments = [];     // asked for, with nothing written yet
+
     private float TheScene(QuestStep s, QuestFight f, float x, float y, float r)
     {
-        for (var i = 0; i < f.Lines.Count; i++)
+        var one = f.Foes[foeSel];
+        // how it starts and how it ends, and any other moment only once it's been asked for
+        void Say(string id, FightLine? l, string at, ref float yy)
         {
-            var l = f.Lines[i];
-            ImGui.PushID($"fl{i}");
-            var k = Math.Max(0, Array.FindIndex(LineKinds, z => z.At == l.At));
-            ImGui.SetCursorScreenPos(new Vector2(x, y));
-            if (Options.Dropdown("##lat", "When", ref k, LineKinds.Select(z => z.Name).ToArray(), 156 * S)) l.At = LineKinds[k].At;
-            var lx = x + 162 * S;
-            if (l.At == "hp") { l.Hp = Number("lhp", l.Hp, 1, 99, new Vector2(lx, y), 92); using (Use(Small)) Text(new Vector2(lx + 96 * S, y + 6 * S), "%", Soft); lx += 116 * S; }
-            ImGui.SetCursorScreenPos(new Vector2(lx, y));
-            var who = Math.Clamp(l.Who, 0, f.Foes.Count - 1);
-            if (r - 34 * S - lx > 60 * S && Options.Dropdown("##lwho", "Who says it", ref who, f.Foes.Select(z => z.Name).ToArray(), r - 34 * S - lx)) l.Who = who;
-            var gone = Pill("lx", "x", new Vector2(r - 27 * S, y), out _);
-            y += 32 * S;
-            l.Text = Field("ltx", l.Text, 300, new Vector2(x, y), r - x, "What they say");
-            y += 38 * S;
-            ImGui.PopID();
-            if (gone) { f.Lines.RemoveAt(i); break; }
+            var now = Words(id, l?.Text ?? "", 300, x, ref yy, r, 1, "Nothing");
+            if (now == (l?.Text ?? "")) return;
+            if (l == null) { if (f.Lines.Count < 16) f.Lines.Add(new FightLine { At = at, Who = foeSel, Text = now }); }
+            else if (now == "" && at != "hp") f.Lines.Remove(l);
+            else l.Text = now;
         }
-        if (f.Lines.Count < 16 && Pill("ladd", "+ Line", new Vector2(x, y), out _)) f.Lines.Add(new FightLine { At = LineKinds.Select(z => z.At).FirstOrDefault(z => z != "hp" && z != "alone" && z != "flees" && z != "turns" && f.Lines.All(l => l.At != z)) ?? "hp", Who = foeSel });
-        y += 42 * S;
-
+        foreach (var (at, called) in LineKinds)
+        {
+            var said = f.Lines.Where(l => l.At == at && l.Who == foeSel).ToList();
+            if (said.Count == 0 && at is not ("start" or "down") && !moments.Contains((one, at))) continue;
+            if (at == "hp")
+            {
+                for (var i = 0; i < said.Count; i++)
+                {
+                    Label(new Vector2(x, y + 6 * S), "Down to"); said[i].Hp = Number($"lhp{foeSel}{i}", said[i].Hp, 1, 99, new Vector2(x + 70 * S, y), 92); using (Use(Small)) Text(new Vector2(x + 168 * S, y + 6 * S), "% HP", Soft);
+                    if (Pill($"lhx{i}", "x", new Vector2(r - 27 * S, y), out _)) { f.Lines.Remove(said[i]); break; }
+                    y += 32 * S;
+                    Say($"lhp{foeSel}{i}t", said[i], at, ref y);
+                }
+                continue;
+            }
+            Label(new Vector2(x, y), called); y += 20 * S;
+            if (said.Count == 0) Say($"l{at}{foeSel}0", null, at, ref y);
+            for (var i = 0; i < said.Count; i++) Say($"l{at}{foeSel}{i}", said[i], at, ref y);
+        }
+        if (f.Lines.Count < 16 && Pill("lmore", "+ Another moment", new Vector2(x, y), out _))
+            Plugin.Menu.Open("", LineKinds.Where(k => k.At == "hp" || k.At is not ("start" or "down") && f.Lines.All(l => l.At != k.At || l.Who != foeSel) && !moments.Contains((one, k.At))
+                    && (k.At != "turns" || one.Ally && one.Betrays) && (k.At != "alone" || f.Foes.Count(z => z.Ally == one.Ally) > 1))
+                .Select(k => new MenuItem(k.Name, () =>
+                {
+                    if (k.At != "hp") { moments.Add((one, k.At)); return; }
+                    var low = f.Lines.Where(l => l.At == "hp" && l.Who == foeSel).Select(l => l.Hp).DefaultIfEmpty(75).Min();
+                    f.Lines.Add(new FightLine { At = "hp", Who = foeSel, Hp = f.Lines.Any(l => l.At == "hp" && l.Who == foeSel) ? Math.Max(5, low - 25) : 50 });
+                })).ToList(), ImGui.GetMousePos());
+        y += 46 * S;
+        using (Use(Menu)) Text(new Vector2(x, y), "The battle", Aqua); y += 28 * S;
+        VioletLine(x, r, y); y += 14 * S;
         Label(new Vector2(x, y), "Posting"); y += 20 * S;
         f.Posts = Seg("fposts", ["No posts", "Welcome", "Required"], Math.Clamp(f.Posts, 0, 2), new Vector2(x, y), r - x); y += 42 * S;
         var lead = f.Foes.FirstOrDefault(z => !z.Ally)?.Name ?? "The leader";

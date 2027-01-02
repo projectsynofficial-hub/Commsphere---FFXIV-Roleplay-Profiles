@@ -208,11 +208,23 @@ public sealed class DialogueWindow : Window
             Plugin.Session.Note("Nobody has anything to say on this step.");
             return;
         }
+        Open(progress, quest, steps[stepIndex].Dialogue.ToList());
+    }
+
+    /// <summary>Somebody on the step, talked to.</summary>
+    public void With(QuestProgress progress, WsItem quest, QuestFoe who, bool again = false)
+    {
+        var said = again ? [new DlgLine { Text = who.Again }] : who.Talk;
+        Open(progress, quest, said.Select(l => new DlgLine { Icon = l.Icon, Speaker = l.Speaker.Trim() == "" ? who.Name : l.Speaker, Text = l.Text, Choices = l.Choices }).ToList());
+    }
+
+    private void Open(QuestProgress? progress, WsItem quest, List<DlgLine> said)
+    {
         this.quest = progress;
         Heard = false;
         after = null;
         memory = false;
-        lines = steps[stepIndex].Dialogue.ToList();
+        lines = said;
         from = quest;
         rolled = null;
         onward = null;

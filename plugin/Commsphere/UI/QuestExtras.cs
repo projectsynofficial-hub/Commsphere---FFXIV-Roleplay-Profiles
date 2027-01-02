@@ -128,6 +128,31 @@ public sealed partial class MainWindow
 
     // ---------- things to look at ----------
 
+    /// <summary>One of a step's things in its list. Click its name to type another, and anywhere else on it to open the rest.</summary>
+    private static (bool Toggle, bool Gone) ThingRow(string id, QuestFoe t, string unnamed, Marks.Mark mark, bool open, float x, float y, float r)
+    {
+        var (a, b) = (new Vector2(x, y), new Vector2(r, y + 34 * S));
+        var gone = Pill(id + "x", "x", new Vector2(r - 28 * S, y + 3 * S), out _, h: 27 * S);
+        // the arrow at the end, and what's wrong with it before that
+        var right = r - 36 * S;
+        var (toggle, over) = Hit($"##{id}e", new Vector2(right - 30 * S, y), new Vector2(30 * S, 34 * S));
+        var (icon, overIcon) = Hit($"##{id}i", a, new Vector2(32 * S, 34 * S));
+        if (open) PickedRow(a, b); else if (over || overIcon) GlowBar(a, b); else RowLine(a.X, b.X, b.Y);
+        Marks.Draw(mark, new Vector2(x + 16 * S, y + 17 * S), 10 * S, corner: false);
+        var (c, k, col) = (new Vector2(right - 15 * S, y + 17 * S), 5 * S, U(over ? Gold : Soft));
+        if (open) { DL.AddLine(c + new Vector2(-k, k / 2), c + new Vector2(0, -k / 2), col, 2 * S); DL.AddLine(c + new Vector2(0, -k / 2), c + new Vector2(k, k / 2), col, 2 * S); }
+        else { DL.AddLine(c + new Vector2(-k, -k / 2), c + new Vector2(0, k / 2), col, 2 * S); DL.AddLine(c + new Vector2(0, k / 2), c + new Vector2(k, -k / 2), col, 2 * S); }
+        right -= 34 * S;
+        if (t.T == 0) using (Use(Small)) { right -= Measure("Not on the map").X + 8 * S; Text(new Vector2(right, y + 8 * S), "Not on the map", Orange); }
+        // just its name until you point at it
+        ImGui.PushStyleColor(ImGuiCol.FrameBg, Vector4.Zero);
+        t.Name = Field(id + "n", t.Name, 60, new Vector2(x + 34 * S, y + 3 * S), Math.Max(80 * S, right - x - 42 * S), unnamed, false);
+        if (ImGui.IsItemActive() || ImGui.IsItemHovered()) TextBox.Edge(ImGui.IsItemActive());
+        if (ImGui.IsItemHovered()) ImGui.SetMouseCursor(ImGuiMouseCursor.TextInput);
+        ImGui.PopStyleColor();
+        return (toggle || icon, gone);
+    }
+
     /// <summary>Where players get their HP and MP back and can save. Its own page, so nobody has to wonder where they are.</summary>
     private float SavePoints(QuestStep s, float x, float y, float r)
     {
@@ -145,20 +170,16 @@ public sealed partial class MainWindow
         for (var i = 0; i < all.Count; i++)
         {
             var t = all[i];
-            var (a, b) = (new Vector2(x, y), new Vector2(r, y + 32 * S));
-            var (clicked, hov) = Hit($"##svg{i}", a, new Vector2(b.X - a.X - 34 * S, 32 * S));
-            if (saveSel == t) PickedRow(a, b); else if (hov) GlowBar(a, b); else RowLine(a.X, b.X, b.Y);
-            Marks.Draw(Marks.Mark.SphereAqua, new Vector2(x + 16 * S, y + 16 * S), 10 * S, corner: false);
-            using (Use(Small)) { Text(new Vector2(x + 36 * S, y + 8 * S), Fit(t.Name.Trim() != "" ? t.Name : "Save point", r - x - 190 * S), White); if (t.T == 0) TextRight(new Vector2(r - 40 * S, y + 8 * S), "Not on the map", Orange); }
-            if (Pill($"svx{i}", "x", new Vector2(r - 28 * S, y + 2 * S), out _, h: 26 * S)) { if (view.Hand == t) view.Hold(null); foreach (var q in quest!.Item.Data.Steps) q.Things.Remove(t); (saveSel, thingSel) = (null, -1); break; }
-            if (clicked) saveSel = saveSel == t ? null : t;
-            y += 36 * S;
+            var (toggle, gone) = ThingRow($"sv{i}", t, "Name this save point", Marks.Mark.SphereAqua, saveSel == t, x, y, r);
+            if (gone) { if (view.Hand == t) view.Hold(null); foreach (var q in quest!.Item.Data.Steps) q.Things.Remove(t); (saveSel, thingSel) = (null, -1); break; }
+            if (toggle) saveSel = saveSel == t ? null : t;
+            y += 38 * S;
             if (saveSel != t) continue;
             y += 4 * S;
             var l = x + 16 * S;
             Label(new Vector2(l, y), "What it looks like"); y += 20 * S;
             var shard = t.Look != Saves.Ours && t.Look.StartsWith("p:");
-            var kind = Seg($"svl{i}", ["Save sphere", "Commsphere", "Aethernet shard", "Mini aetheryte"], t.Look == Saves.Mini ? 3 : shard ? 2 : t.Look == Saves.Ours ? 1 : 0, new Vector2(l, y), r - l); y += 42 * S;
+            var kind = Seg($"svl{i}", ["Save sphere", "Commsphere", "Aethernet", "Mini aetheryte"], t.Look == Saves.Mini ? 3 : shard ? 2 : t.Look == Saves.Ours ? 1 : 0, new Vector2(l, y), r - l); y += 42 * S;
             if (kind == 0) t.Look = "orb"; else if (kind == 1) t.Look = Saves.Ours; else if (kind == 3) t.Look = Saves.Mini;
             else
             {
@@ -169,8 +190,6 @@ public sealed partial class MainWindow
             ImGui.SetCursorScreenPos(new Vector2(l, y)); ImGui.SetNextItemWidth(r - l);
             var z = t.Size; if (ImGui.SliderFloat($"##svs{i}", ref z, 0.1f, 6f, "%.2fx", ImGuiSliderFlags.Logarithmic)) t.Size = MathF.Round(z, 2); y += 40 * S;
             y = Whereabouts($"svw{i}", t, l, y, r);
-            Label(new Vector2(l, y), "Name over it"); y += 20 * S;
-            t.Name = Field($"svn{i}", t.Name, 60, new Vector2(l, y), r - l, "Nothing"); y += 44 * S;
         }
         if (s.Things.Count < 12 && Pill("svadd", "+ Save point", new Vector2(x, y), out _)) { var t = new QuestThing { Act = "save", Look = "orb", Extra = true, Seconds = 0 }; s.Things.Add(t); saveSel = t; view.Hold(t); }
         y += 44 * S;
@@ -185,19 +204,13 @@ public sealed partial class MainWindow
         {
             var t = s.Things[i];
             if (Saves.Is(t)) continue;
-            var (a, b) = (new Vector2(x, y), new Vector2(r, y + 32 * S));
-            var (clicked, hov) = Hit($"##thg{i}", a, new Vector2(b.X - a.X - 34 * S, 32 * S));
-            if (thingSel == i) PickedRow(a, b); else if (hov) GlowBar(a, b); else RowLine(a.X, b.X, b.Y);
-            Marks.Draw(Marks.Mark.Key, new Vector2(x + 16 * S, y + 16 * S), 10 * S, corner: false);
-            using (Use(Small)) { Text(new Vector2(x + 36 * S, y + 8 * S), Fit(t.Name.Trim() != "" ? t.Name : t.Look == "glint" ? "A glint" : "An object", r - x - 190 * S), White); if (t.T == 0) TextRight(new Vector2(r - 40 * S, y + 8 * S), "Not on the map", Orange); }
-            if (Pill($"thx{i}", "x", new Vector2(r - 28 * S, y + 2 * S), out _, h: 26 * S)) { if (view.Hand == t) view.Hold(null); s.Things.RemoveAt(i); thingSel = -1; break; }
-            if (clicked) thingSel = thingSel == i ? -1 : i;
-            y += 36 * S;
+            var (toggle, gone) = ThingRow($"th{i}", t, t.Look == "glint" ? "Name this glint" : "Name this object", Marks.Mark.Key, thingSel == i, x, y, r);
+            if (gone) { if (view.Hand == t) view.Hold(null); s.Things.RemoveAt(i); thingSel = -1; break; }
+            if (toggle) thingSel = thingSel == i ? -1 : i;
+            y += 38 * S;
             if (thingSel != i) continue;
             y += 4 * S;
             var l = x + 16 * S;
-            Label(new Vector2(l, y), "What it's called"); y += 20 * S;
-            t.Name = Field($"thn{i}", t.Name, 60, new Vector2(l, y), r - l, "Suspicious crystals"); y += 40 * S;
             Label(new Vector2(l, y), "What they see"); y += 20 * S;
             var kind = Seg($"thl{i}", ["A glint", "An object", "What's there already"], t.Look switch { "glint" => 0, "none" => 2, _ => 1 }, new Vector2(l, y), r - l); y += 38 * S;
             if (kind == 0) t.Look = "glint"; else if (kind == 2) t.Look = "none"; else if (t.Look is "glint" or "none") t.Look = "f0";
@@ -226,7 +239,7 @@ public sealed partial class MainWindow
             t.Seconds = Number($"tht{i}", t.Seconds, 0, 60, new Vector2(l + 66 * S, y));
             using (Use(Small)) Text(new Vector2(l + 184 * S, y + 6 * S), "seconds", Soft); y += 40 * S;
             Label(new Vector2(l, y), "What they find, a line at a time"); y += 20 * S;
-            t.Text = Area($"thx{i}t", t.Text, 600, new Vector2(l, y), new Vector2(r - l, 76 * S)); y += 86 * S;
+            t.Text = Words($"thx{i}t", t.Text, 600, l, ref y, r, 3);
             if (search) { t.Extra = Seg($"the{i}", ["It counts", "Only to look at"], t.Extra ? 1 : 0, new Vector2(l, y), r - l) == 1; y += 42 * S; }
         }
         if (s.Things.Count < 12 && Pill("thadd", "+ Object", new Vector2(x, y), out _)) { var t = new QuestThing(); s.Things.Add(t); thingSel = s.Things.Count - 1; view.Hold(t); }

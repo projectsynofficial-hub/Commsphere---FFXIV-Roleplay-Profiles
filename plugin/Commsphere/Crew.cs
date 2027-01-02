@@ -354,8 +354,8 @@ public static class Crew
         if (s.Turn == l.Turn)
         {
             held = DateTime.MinValue;
-            if (s.Talk == s.Turn && heard != s.Turn && !Lead && !Plugin.Talk.IsOpen && !CombatStage.Busy && q.Data.Steps.ElementAtOrDefault(p.Step) is { Goal: { Kind: "talk", Territory: > 0 } g, Dialogue.Count: > 0 }
-                && RpMap.Where() is { } h && h.Territory == g.Territory && System.Numerics.Vector2.Distance(new(h.Pos.X, h.Pos.Z), new(g.X, g.Z)) < 40) { heard = s.Turn; Plugin.Talk.Play(p, q, p.Step); }
+            if (s.Talk == s.Turn && heard != s.Turn && !Lead && !Plugin.Talk.IsOpen && !CombatStage.Busy && q.Data.Steps.ElementAtOrDefault(p.Step) is { Goal: { Kind: "talk", Territory: > 0 } g } at && (Following.Host(at)?.Talk ?? at.Dialogue).Count > 0
+                && RpMap.Where() is { } h && h.Territory == g.Territory && System.Numerics.Vector2.Distance(new(h.Pos.X, h.Pos.Z), new(g.X, g.Z)) < 40) { heard = s.Turn; if (Following.Host(at) is { } host) Plugin.Talk.With(p, q, host); else Plugin.Talk.Play(p, q, p.Step); }
             return;
         }
         var now = DateTime.UtcNow;

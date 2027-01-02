@@ -89,7 +89,7 @@ public sealed class Options
 
     public static void PushFieldStyle()
     {
-        ImGui.PushStyleColor(ImGuiCol.FrameBg, new Vector4(0.02f, 0.10f, 0.25f, 0.45f));
+        ImGui.PushStyleColor(ImGuiCol.FrameBg, new Vector4(0.06f, 0.18f, 0.40f, 0.70f));
         ImGui.PushStyleColor(ImGuiCol.FrameBgHovered, new Vector4(0.25f, 0.55f, 1f, 0.30f));
         ImGui.PushStyleColor(ImGuiCol.FrameBgActive, new Vector4(0.25f, 0.55f, 1f, 0.45f));
         ImGui.PushStyleColor(ImGuiCol.Text, new Vector4(1, 1, 1, 1));
@@ -125,6 +125,7 @@ public sealed class Options
         ImGui.SetNextItemWidth(ValueW);
         if (hint != null) ImGui.InputTextWithHint(Id(label), hint, ref value, max);
         else ImGui.InputText(Id(label), ref value, max);
+        TextBox.Edge(ImGui.IsItemActive());
         End();
     }
 

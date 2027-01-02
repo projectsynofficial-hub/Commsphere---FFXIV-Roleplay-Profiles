@@ -68,7 +68,7 @@ function rulesIn(kind: string, d: Obj): Map<string, Rule> {
   const all = new Map<string, Rule>();
   for (const r of cleanRules(d.rules)) all.set(r.id, r);
   if (kind === "quest") {
-    for (const s of arr(d.steps, 30)) for (const l of arr(obj(s).dialogue, 40)) for (const c of arr(obj(l).choices, 4)) {
+    for (const s of arr(d.steps, 30)) for (const l of [...arr(obj(s).dialogue, 40), ...arr(obj(s).people, 8).flatMap((p) => arr(obj(p).talk, 20))]) for (const c of arr(obj(l).choices, 4)) {
       const ch = obj(c), id = String(ch.id ?? "");
       if (RULE_ID.test(id) && !all.has(id)) all.set(id, { id, when: "answer", arg: "", step: 0, if: cleanIf(ch.if, 5), then: cleanThen(ch.then, 8), otherwise: "", once: true });
     }

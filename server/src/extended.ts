@@ -99,10 +99,36 @@ function fightOf(v: unknown) {
   return {
     foes: foes(f.foes, 5),
     // said when something happens: they notice you, it starts, they're first hurt, they're down to so much, their friends have gone...
-    lines: arr(f.lines, 16).map((x) => { const l = obj(x); return { at: LINES.includes(String(l.at)) ? String(l.at) : "start", hp: int(l.hp, 1, 99, 50), who: int(l.who, 0, 4, 0), text: txt(l.text, 300) }; }).filter((l) => l.text.trim()),
+    lines: arr(f.lines, 45).map((x) => { const l = obj(x); return { at: LINES.includes(String(l.at)) ? String(l.at) : "start", hp: int(l.hp, 1, 99, 50), who: int(l.who, 0, 4, 0), text: txt(l.text, 300) }; }).filter((l) => l.text.trim()),
     fleeHp: int(f.fleeHp, 0, 99, 0), fleeAlone: flag(f.fleeAlone), leaderOnly: flag(f.leaderOnly), posts: f.posts === undefined ? 1 : int(f.posts, 0, 2, 1), song: int(f.song, 0, 65535, 0), drops: dropsOf(f.drops),
   };
 }
+
+/** What's said, a line at a time, with answers. */
+const talkOf = (v: unknown, max: number) => arr(v, max).map((l) => {
+  const ln = obj(l);
+  return {
+    icon: int(ln.icon, 0, 999999, 0),
+    speaker: txt(ln.speaker, 40),
+    text: txt(ln.text, 600),
+    // goto: -1 = carry on, -2 = end the talk, -3 = finish the quest, 0..29 = go to that step
+    choices: arr(ln.choices, 4).map((c) => {
+      const ch = obj(c), id = String(ch.id ?? "");
+      return {
+        text: txt(ch.text, 120), goto: int(ch.goto, -3, 29, -1),
+        id: RULE_ID.test(id) && id !== "reward" ? id : "", if: cleanIf(ch.if, 5), then: cleanThen(ch.then, 8),
+        // a check: roll this, reach that, or go somewhere else instead
+        dice: DICE.test(txt(ch.dice, 20)) ? txt(ch.dice, 20).replace(/\s+/g, "") : "", need: int(ch.need, 0, 999, 0), fail: int(ch.fail, -3, 29, -1),
+      };
+    }),
+  };
+});
+
+/** Somebody standing about, and what they say: as you come near, when they're talked to, and when they're talked to again. */
+const personOf = (v: unknown) => {
+  const o = obj(v), meet = txt(o.meet, 300), again = txt(o.again, 300), talk = talkOf(o.talk, 20);
+  return { ...foe(v), ...(meet.trim() ? { meet } : {}), ...(again.trim() ? { again } : {}), ...(talk.length ? { talk } : {}) };
+};
 
 /** Keep only the fields we know, each trimmed to its size. */
 function itemData(kind: string, v: unknown): string {
@@ -159,7 +185,7 @@ function itemData(kind: string, v: unknown): string {
         // the way there, drawn on the player's map; a point only names its zone when it's a new one
         trail: arr(st.trail, 200).map(obj).map((p) => ({ t: int(p.t, 0, 100000), x: num(p.x), z: num(p.z), ...(txt(p.zone, 60) ? { zone: txt(p.zone, 60) } : {}) })).filter((p) => p.t > 0 && points-- > 0),
         spots: arr(st.spots, 8).map(obj).map((p) => ({ kind: p.kind === "ambush" ? "ambush" : "message", t: int(p.t, 0, 100000), x: num(p.x), z: num(p.z), radius: int(p.radius, 3, 40, 8), speaker: txt(p.speaker, 40), text: txt(p.text, 300), foes: foes(p.foes, 4), drops: dropsOf(p.drops) })).filter((p) => p.t > 0),
-        people: foes(st.people, 8),            // standing about while it's this step
+        people: arr(st.people, 8).map(personOf).filter((f) => f.base > 0),            // standing about while it's this step
         // random battles on the way: whatever the player has set, none, or the maker's own
         walk: ["none", "mine"].includes(String(st.walk)) ? String(st.walk) : "", walkFoes: foes(st.walkFoes, 6), groups: arr(st.groups, 10).map(groupOf), onFoot: flag(st.onFoot), things: arr(st.things, 12).map(thingOf), find: int(st.find, 0, 12, 0), walkOften: int(st.walkOften, 0, 2, 1), pace: int(st.pace, 0, 3, 0),
         fight: obj(st.goal).kind === "battle" ? fightOf(st.fight) : null,
@@ -176,24 +202,7 @@ function itemData(kind: string, v: unknown): string {
             from: int(g.from, 0, 23, 0), to: int(g.to, 0, 23, 0), weather: int(g.weather, 0, 255, 0),
           };
         })(),
-        dialogue: arr(st.dialogue, 40).map((l) => {
-          const ln = obj(l);
-          return {
-            icon: int(ln.icon, 0, 999999, 0),
-            speaker: txt(ln.speaker, 40),
-            text: txt(ln.text, 600),
-            // goto: -1 = carry on, -2 = end the talk, -3 = finish the quest, 0..29 = go to that step
-            choices: arr(ln.choices, 4).map((c) => {
-              const ch = obj(c), id = String(ch.id ?? "");
-              return {
-                text: txt(ch.text, 120), goto: int(ch.goto, -3, 29, -1),
-                id: RULE_ID.test(id) && id !== "reward" ? id : "", if: cleanIf(ch.if, 5), then: cleanThen(ch.then, 8),
-                // a check: roll this, reach that, or go somewhere else instead
-                dice: DICE.test(txt(ch.dice, 20)) ? txt(ch.dice, 20).replace(/\s+/g, "") : "", need: int(ch.need, 0, 999, 0), fail: int(ch.fail, -3, 29, -1),
-              };
-            }),
-          };
-        }),
+        dialogue: talkOf(st.dialogue, 40),
       };
     });
   }

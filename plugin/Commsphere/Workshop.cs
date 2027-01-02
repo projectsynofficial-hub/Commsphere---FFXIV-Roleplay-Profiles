@@ -129,7 +129,9 @@ public class QuestStep
     public int WalkOften { get; set; } = 1;
     public int Pace { get; set; }                // Trails.Harder
     public QuestFight? Fight { get; set; }
-    public List<DlgLine> Dialogue { get; set; } = new();
+    public List<DlgLine> Dialogue { get; set; } = new();     // the narration
+    /// <summary>Everything that's said on it, by anybody.</summary>
+    public IEnumerable<DlgLine> Spoken() => Dialogue.Concat(People.SelectMany(p => p.Talk ?? []));
 }
 
 public class DlgLine
@@ -629,7 +631,7 @@ public static class Workshop
         if (!p.Test) Plugin.Config.Save();
         if (q.Data.Steps[step].Card) Subtitles.Title(Fill(q.Data.Steps[step].Title), Fill(q.Name));
         Cues.Fire(q, p, "step", step: step);
-        if (!p.Done && p.Step == step && q.Data.Steps[step].Dialogue.Count > 0 && q.Data.Steps[step].Goal is not { Kind: "talk", Territory: > 0 }) Plugin.Talk.Play(p, q, step);
+        if (!p.Done && p.Step == step && q.Data.Steps[step].Dialogue.Count > 0 && (q.Data.Steps[step].Goal is not { Kind: "talk", Territory: > 0 } || Following.Host(q.Data.Steps[step]) != null)) Plugin.Talk.Play(p, q, step);
     }
 
     /// <summary>What a step is waiting for you to do, for the kinds a player should be told about.</summary>
