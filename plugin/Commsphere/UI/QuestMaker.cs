@@ -87,7 +87,7 @@ public sealed partial class MainWindow
         questsLoading = true;
         Task.Run(async () =>
         {
-            try { var r = await Plugin.Api.MyQuests(); await Plugin.Framework.RunOnFrameworkThread(() => mineListed = r.Results); }
+            try { var r = await Plugin.Api.MyQuests(); await Plugin.Framework.RunOnFrameworkThread(() => { mineListed = r.Results; if (Cfg.QuestParty != r.Results.Any(q => q.Who == "party")) { Cfg.QuestParty = !Cfg.QuestParty; Cfg.Save(); } }); }
             catch (Exception e) { Plugin.Log.Debug("Commsphere quests: " + e.Message); }
             finally { questsLoading = false; }
         });
@@ -100,6 +100,16 @@ public sealed partial class MainWindow
         questTab = tab;
         if (tab == 0) LoadMyQuests();
         if (tab == 2) LoadPlay();
+    }
+
+    /// <summary>The quest you're on, said on every one of these pages, and who's on it with you.</summary>
+    private static string OnNow()
+    {
+        if (Following.Now is not { Quest: { } q } p) return "";
+        var at = $"step {p.Step + 1} of {q.Data.Steps.Count}";
+        if (p.Test) return $"You're testing {q.Name}, {at}. Your party isn't in it.   ";
+        var with = Crew.Shares(p) ? Crew.Now?.People.Where(x => !x.You && !x.Asks).Select(x => x.Display).ToList() ?? [] : [];
+        return $"You're on {q.Name}, {at}{(with.Count == 0 ? "" : with.Count < 4 ? ", with " + Disguise.Of(string.Join(", ", with)) : $", with {with.Count} others")}.   ";
     }
 
     private bool QuestBack(bool dry)
@@ -129,7 +139,7 @@ public sealed partial class MainWindow
             QuestEditor(q, x0, x1, max);
             return;
         }
-        HelpStrip(x0, x1, top, questTab switch { 1 => "Enemies you've made, to use in any quest.", 2 => "Pick a quest, then start it on the right.", _ => "Quests you've made. Pick one to change it or play it." });
+        HelpStrip(x0, x1, top, OnNow() + questTab switch { 1 => "Enemies you've made, to use in any quest.", 2 => "Pick a quest, then start it on the right.", _ => "Quests you've made. Pick one to change it or play it." });
         var hit = TabStrip("qtab", QuestTabs, Array.IndexOf(QuestOrder, questTab), x0, 520 * S, top);
         if (hit >= 0) OpenQuests(QuestOrder[hit]);
         var y = top + 38 * S;
@@ -419,6 +429,14 @@ public sealed partial class MainWindow
         DL.AddRect(sp, sp + new Vector2(sw, 32 * S), U(hov ? White : new Vector4(1f, 0.89f, 0.63f, 1)), 0, ImDrawFlags.None, 1.4f * S);
         using (Use(Small)) { Blitz.TextScale(Blitz.Fs); Text(sp + (new Vector2(sw, 32 * S) - Measure(save)) / 2, save, White); Blitz.TextScale(Blitz.Fs); }
         if (go) SaveQuest(q);
+        // it can be put away as it is at any time, whoever it's going to be for. Once it's out there, it's Update
+        if (save == "Publish")
+        {
+            float kw;
+            using (Use(Small)) kw = Measure("Save").X + 44 * S;
+            sp.X -= kw + 10 * S;
+            if (Options.Plate("Save", sp, kw)) SaveQuest(q, alone: true);
+        }
         using (Use(Small))
         {
             var room = sp.X - x - 30 * S;
@@ -454,19 +472,22 @@ public sealed partial class MainWindow
         }
     }
 
-    private void SaveQuest(QuestDraft q)
+    /// <param name="alone">Saved for later, with nobody else able to open it yet, whatever's been picked.</param>
+    private void SaveQuest(QuestDraft q, bool alone = false)
     {
         if (Ses.Current is not { } c) return;
         if (q.Item.Name.Trim() == "") { Ses.Note("Give it a title first.", true); return; }
-        if (q.Set.Who != "me")
+        if (q.Set.Who != "me" && !alone)
         {
-            if (QuestDraft.Missing(q.Item) is { Count: > 0 } gaps) { Ses.Note(gaps[0].Says, true); return; }
+            if (QuestDraft.Missing(q.Item) is { Count: > 0 } gaps) { Ses.Note(gaps[0].Says, true); (questStep, questPane, questAdd) = (gaps[0].Step, 0, false); return; }
             if (Unfinished(q.Item) is { } gap) { Ses.Note(gap, true); return; }
-            if (q.Set.Who == "people" && q.Set.People.Count == 0) { Ses.Note("Pick who can play it.", true); return; }
+            if (q.Set.Who == "people" && q.Set.People.Count == 0) { Ses.Note("Add the people who can play it, or press Save to keep it for later.", true); (questStep, questPane, questAdd) = (-1, 0, false); return; }
         }
         q.Keep();
         var copy = q.Item.Clone();
         var set = q.Set;
+        if (alone) { set = System.Text.Json.JsonSerializer.Deserialize<QuestSettings>(System.Text.Json.JsonSerializer.Serialize(set, Json.Options), Json.Options)!; set.Who = "me"; }
+        else if (set.Who == "party") set.People = Crew.PartyNow();
         var text = q.Text();
         Ses.Act(async api =>
         {
@@ -476,15 +497,15 @@ public sealed partial class MainWindow
             return await api.SetQuest(copy.Id, set);
         }, r =>
         {
-            q.Set.Code = r.Code;
-            q.Set.People = r.People;
+            if (!alone) (q.Set.Code, q.Set.People) = (r.Code, r.People);
             q.Item.Version++;
             // anything typed while it was on its way still needs saving
             q.Dirty = text != q.Text() && JsonDiffers(text, q);
             q.Was = q.Text();
             q.Write();
-            Ses.Note(set.Who switch { "me" => "Saved. Only you can open it.", "people" => "Published to the people you picked.", "bonds" => "Published to your bonds.", "fc" => "Published to your Free Company.", "code" => $"Published. The code is {r.Code}.", _ => "Published. It's in Play quests." });
+            Ses.Note(set.Who switch { "me" => alone ? "Saved. Only you can open it until you publish it." : "Saved. Only you can open it.", "party" => "Published to your party. It follows whoever's in it.", "people" => "Published to the people you picked.", "bonds" => "Published to your bonds.", "fc" => "Published to your Free Company.", "code" => $"Published. The code is {r.Code}.", _ => "Published. It's in Play quests." });
             LoadMyQuests();
+            LoadPlay();
         });
     }
 
@@ -619,7 +640,7 @@ public sealed partial class MainWindow
 
     private static readonly (string Key, string Name, string Says, Marks.Mark Mark)[] Whos =
     [
-        ("me", "Only me", "Nobody else can open it", Marks.Mark.Key), ("people", "People I pick", "Friends or a whole team", Marks.Mark.Helm),
+        ("me", "Only me", "Nobody else can open it", Marks.Mark.Key), ("party", "My party", "Whoever's in it at the time", Marks.Mark.Sword), ("people", "People I pick", "Friends or a whole team", Marks.Mark.Helm),
         ("bonds", "My bonds", "Everyone this character has a bond with", Marks.Mark.Mask), ("fc", "My Free Company", "Whoever's in it at the time", Marks.Mark.Blitzball),
         ("code", "Anyone with the code", "Not listed anywhere", Marks.Mark.Scroll), ("all", "Everyone", "Listed in Play quests", Marks.Mark.Usable),
     ];
@@ -641,6 +662,13 @@ public sealed partial class MainWindow
             y += 45 * S;
         }
         y += 8 * S;
+        if (s.Who == "party")
+        {
+            var with = Crew.PartyNow();
+            var on = with.Where(p => Plugin.Cache.GetGentle(p.Name, p.World) is { Found: true }).ToList();
+            var says = with.Count == 0 ? "You're not in a party. They're added by themselves when you are." : on.Count == 0 ? "Nobody in your party's on Commsphere yet." : Disguise.Of($"In it now: {string.Join(", ", on.Select(p => p.Name))}.");
+            using (Use(Small)) y = TextWrapped(new Vector2(x + 4 * S, y), says, on.Count == 0 ? Soft : White, r) + 12 * S;
+        }
         if (s.Who == "people")
         {
             var at = x;

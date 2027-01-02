@@ -87,7 +87,7 @@ public class QuestFight
 /// <summary>Who can play it and how it's listed.</summary>
 public class QuestSettings
 {
-    public string Who { get; set; } = "me";      // me | people | bonds | fc | code | all
+    public string Who { get; set; } = "me";      // me | party | people | bonds | fc | code | all
     public string Code { get; set; } = "";
     public bool Named { get; set; }
     public bool Adult { get; set; }
@@ -145,6 +145,7 @@ public sealed partial class Api
     public Task<ListedQuest> QuestByCode(string code) => Send<ListedQuest>(HttpMethod.Get, $"/quests/code?code={Uri.EscapeDataString(code)}");
     public Task<QuestSaved> SetQuest(string id, QuestSettings s) =>
         Send<QuestSaved>(HttpMethod.Put, $"/quests/{id}", new { who = s.Who, named = s.Named, adult = s.Adult, finished = s.Finished, notes = s.Notes, copies = s.Copies, kinds = s.Kinds, people = s.People });
+    public Task<JsonElement> QuestParty(object with) => Send<JsonElement>(HttpMethod.Post, "/quests/party", new { with });
     public Task<QuestSaved> NewQuestCode(string id) => Send<QuestSaved>(HttpMethod.Post, $"/quests/{id}/code", new { });
     public Task<WsItem> StartQuest(string id, long characterId, string code) => Send<WsItem>(HttpMethod.Post, $"/quests/{id}/start", new { characterId, code });
     public Task<QuestEnded> FinishQuest(string id, long characterId) => Send<QuestEnded>(HttpMethod.Post, $"/quests/{id}/finish", new { characterId });

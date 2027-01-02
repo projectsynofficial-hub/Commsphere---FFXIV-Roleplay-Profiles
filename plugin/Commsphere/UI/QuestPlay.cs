@@ -17,7 +17,7 @@ public sealed partial class MainWindow
     private int mineScroll;
     private (string Id, List<QuestNote>? List) notesFor = ("", null);
 
-    private static string WhoSays(ListedQuest? l) => l?.Who switch { "people" => "People you picked", "code" => "Anyone with the code", "all" => "Everyone", _ => "Only you" };
+    private static string WhoSays(ListedQuest? l) => l?.Who switch { "party" => "Your party", "people" => "People you picked", "bonds" => "Your bonds", "fc" => "Your Free Company", "code" => "Anyone with the code", "all" => "Everyone", _ => "Only you" };
 
     private void MyQuestsTab(float x0, float x1, float y, float bottom, Vector2 max)
     {
@@ -234,7 +234,7 @@ public sealed partial class MainWindow
             var (clicked, hov) = Hit($"##pq{p.Item.Id}", a, b - a);
             if (p.Item.Id == playSel) PickedRow(a, b); else if (hov) GlowBar(a, b); else RowLine(a.X, b.X, b.Y);
             if (p.Item.Icon > 0) GameIcon(p.Item.Icon, a + new Vector2(8, 7) * S, 38 * S); else Marks.Draw(p.Card.Bosses > 0 ? Marks.Mark.Overdrive : p.Card.Fights > 0 ? Marks.Mark.Sword : Marks.Mark.Scroll, a + new Vector2(27, 26) * S, 17 * S, corner: false);
-            using (Use(Menu)) Text(new Vector2(a.X + 58 * S, a.Y + 4 * S), Fit(p.Item.Name, lx - a.X - 280 * S), p.Item.Id == playSel ? White : LightAqua);
+            using (Use(Menu)) Text(new Vector2(a.X + 58 * S, a.Y + 4 * S), Fit(p.Item.Name, lx - a.X - (p.Item.Mine && p.Who != "all" ? 440 : 280) * S), p.Item.Id == playSel ? White : LightAqua);
             using (Use(Small))
             {
                 var ran = Workshop.Runs(p.Item.Id);
@@ -242,6 +242,7 @@ public sealed partial class MainWindow
                 if (was != "") { Text(new Vector2(a.X + 58 * S, a.Y + 30 * S), was, ran > 0 ? Green : Orange); }
                 else Text(new Vector2(a.X + 58 * S, a.Y + 30 * S), Fit(string.Join(", ", p.Kinds.Concat([Many(p.Card.Steps, "step"), p.Card.Bosses > 0 ? Many(p.Card.Bosses, "boss", "bosses") : "", p.Adult ? "18+" : ""]).Where(s => s != "")), lx - a.X - 280 * S), Soft);
                 Text(new Vector2(lx - 210 * S, a.Y + 17 * S), TimeOf(p.Card.Minutes), White);
+                if (p.Item.Mine && p.Who != "all") TextRight(new Vector2(lx - 220 * S, a.Y + 8 * S), $"Yours, {WhoSays(p).ToLowerInvariant()}", Aqua);
                 Text(new Vector2(lx - 110 * S, a.Y + 17 * S), !p.Finished ? "Still testing" : p.Ended == 0 ? "New" : p.Ended.ToString("N0"), !p.Finished ? Orange : Aqua);
             }
             if (clicked) playSel = p.Item.Id;
@@ -318,13 +319,14 @@ public sealed partial class MainWindow
         if (q is { Done: false })
         {
             if (Following.Is(q)) l.Add(new(q.Test ? "Stop testing" : "Pause", () => Workshop.Pause(q)));
+            if (q.Test && up != null) l.Add(new("Start it for real", () => StartQuest(up)));
             else l.Add(new("Resume", () => { Following.StopTest(); Following.Follow(q); }));
             if (QuestCardWindow.HasSpot(q)) l.Add(new("Show on map", () => Plugin.QuestCard.Open(q, true)));
         }
         else l.Add(new(q != null ? "Play again" : up != null ? "Start the quest" : "Try it out", () => { if (up != null) StartQuest(up); else if (q != null) { Workshop.StartOver(q); Following.Follow(q); } else Following.TryOut(it, 0); }));
         var first = l.Count;
         if (q != null) l.Add(new("Open in Journal", () => OpenJournal(q.ItemId), Gap: true));
-        if (q is { Done: false } && !led) l.Add(new("Start over", () => Confirm.Ask($"Start {it.Name} over?", "You go back to the beginning. Your saves are kept.", "Start over", () => { if (q.Test) Following.TryOut(it, 0); else Workshop.StartOver(q); }), Gap: l.Count == first));
+        if (q is { Done: false } && !led) l.Add(new("Start over", () => Confirm.Ask($"Start {it.Name} over?", "You go back to the beginning. Your saves are kept.", "Start over", () => { if (q.Test) { Following.TryOut(it, 0); return; } Following.StopTest(); Workshop.StartOver(q); if (!Following.Is(q)) Following.Follow(q); }), Gap: l.Count == first));
         if (!led && it.Id != "" && new QuestProgress { CharacterId = Workshop.CharacterId, ItemId = it.Id }.Files().Count > 0) l.Add(new("Load a save", () => PickSave(it, up, q), Gap: l.Count == first));
         return l;
     }
@@ -337,9 +339,9 @@ public sealed partial class MainWindow
         VioletLine(a.X + 20 * S, b.X - 20 * S, y);
         y += 9 * S;
         var steps = p?.Quest?.Data.Steps ?? [];
-        var (says, col) = p == null ? (up == null ? "Only you can see it while you try it out." : "You haven't played this yet.", Soft)
+        var (says, col) = p == null ? (up == null ? "Trying it out is just for you. Save it first to play it with your party." : Wander.Leads && Cfg.QuestShare ? "You haven't played this yet. Your party comes with you when you start." : "You haven't played this yet.", Soft)
             : p.Done ? (Workshop.Times(Math.Max(1, Workshop.Runs(p))), Green)
-            : ($"{(!Following.Is(p) ? "Paused" : p.Test ? "Testing" : "Active")}, step {p.Step + 1} of {steps.Count}{(steps.ElementAtOrDefault(p.Step)?.Title is { Length: > 0 } t ? $": {Workshop.Fill(t)}" : "")}", Following.Is(p) ? Gold : Orange);
+            : ($"{(!Following.Is(p) ? "Paused" : p.Test ? "Testing, just you" : "Active")}, step {p.Step + 1} of {steps.Count}{(steps.ElementAtOrDefault(p.Step)?.Title is { Length: > 0 } t ? $": {Workshop.Fill(t)}" : "")}", Following.Is(p) ? Gold : Orange);
         using (Use(Body)) Text(new Vector2(x, y - 2 * S), Fit(says, b.X - x - 24 * S), col);
         y += 24 * S;
         var px = x;

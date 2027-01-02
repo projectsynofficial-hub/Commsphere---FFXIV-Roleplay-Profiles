@@ -166,6 +166,35 @@ public static class Crew
         }, TaskScheduler.Default).Unwrap();
     }
 
+    private static string? shared;
+    private static DateTime nextShare;
+    /// <summary>A quest that's for your party is for whoever's in it at the time, so the server hears when that changes.</summary>
+    private static void Sharing(DateTime t)
+    {
+        if (!Cfg.QuestParty || t < nextShare || Plugin.Cond[ConditionFlag.BetweenAreas]) return;
+        nextShare = t.AddSeconds(3);
+        var with = Party();
+        var key = Key(with);
+        if (key == shared) return;
+        nextShare = t.AddSeconds(8);
+        Go(() => Plugin.Api.QuestParty(Named(with)), _ => shared = key, _ => nextShare = DateTime.UtcNow.AddSeconds(60));
+    }
+
+    /// <summary>Your party, as it's sent with a quest that's for them.</summary>
+    public static List<QuestPerson> PartyNow() => Party().Select(w => new QuestPerson { Kind = "char", Name = w.Name, World = w.World }).ToList();
+
+    private static string cameTo = "";
+    private static readonly HashSet<long> came = [];
+    /// <summary>Somebody's joined you. Whoever was there when you got in isn't news.</summary>
+    private static void Came()
+    {
+        if (link is not { } l || Now is not { } n || Mine?.Quest is not { } q) { cameTo = ""; return; }
+        var fresh = cameTo != l.Id;
+        if (fresh) { cameTo = l.Id; came.Clear(); }
+        foreach (var p in n.People.Where(p => !p.You && !p.Asks))
+            if (came.Add(p.Id) && (!fresh || Lead)) Say($"{p.Display} is on {q.Name} with you.");
+    }
+
     private static void Say(string s) => Plugin.Chat.Print(Disguise.Of("[Commsphere] " + s));
     private static void Wrong(Exception e) => Say(e is ApiException ? e.Message : "The server didn't answer. Try again.");
 
@@ -227,6 +256,8 @@ public static class Crew
             nextSync = DateTime.MinValue;
             Say($"You're on {it.Name}{(Leader is { You: false } led ? $" with {led.Display}" : "")}.");
             Workshop.Load();
+            // it's started without you pressing anything, so it's said where you'll see it
+            Subtitles.Title(it.Name, Leader is { You: false } by ? $"You're on this quest with {Disguise.Of(by.Display)}" : "Your party's quest");
             if (s.Step == 0) Cues.Fire(it, Mine, "started");
             Workshop.Arrive(Mine);
             Began(s);
@@ -438,7 +469,9 @@ public static class Crew
         if (Mine != null && Mine.CharacterId != Workshop.CharacterId && Workshop.CharacterId > 0) { Drop(); return; }
         var t = DateTime.UtcNow;
         if (Mine is { Done: true } && link is { Sending: 0 }) { Leave(true); return; }
+        Sharing(t);
         Apply();
+        Came();
         Rested();
         if (waiting == 0 && t >= nextSync && (link != null || Asked != ""))
         {

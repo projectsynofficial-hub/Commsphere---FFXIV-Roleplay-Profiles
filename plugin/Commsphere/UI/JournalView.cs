@@ -97,7 +97,7 @@ public sealed partial class MainWindow
                 .. qq.Done ? Array.Empty<MenuItem>() : [new MenuItem(Following.Is(qq) ? qq.Test ? "Stop testing" : "Pause" : "Resume", () => { if (Following.Is(qq)) Workshop.Pause(qq); else Following.Follow(qq); })],
                 .. QuestCardWindow.HasSpot(qq) ? [new MenuItem("Show on map", () => Plugin.QuestCard.Open(qq, true))] : Array.Empty<MenuItem>(),
                 new MenuItem("Talk", () => Plugin.Talk.Play(qq, qq.Quest!, qq.Step)),
-                .. Crew.Shares(qq) && !Crew.Lead ? Array.Empty<MenuItem>() : [new MenuItem(qq.Done ? "Play again" : "Start over", () => Workshop.StartOver(qq))],
+                .. Crew.Shares(qq) && !Crew.Lead ? Array.Empty<MenuItem>() : [new MenuItem(qq.Done ? "Play again" : "Start over", () => { Workshop.StartOver(qq); if (!qq.Test && !Following.Is(qq)) Following.Follow(qq); })],
                 new MenuItem("Abandon", () => Confirm.Ask($"Abandon {qq.Quest!.Name}?", "Your progress is forgotten. You can start it again from the scroll if you still have it.", "Abandon", () => Workshop.Abandon(qq)), Danger: true, Gap: true),
             ]);
             y += rh;

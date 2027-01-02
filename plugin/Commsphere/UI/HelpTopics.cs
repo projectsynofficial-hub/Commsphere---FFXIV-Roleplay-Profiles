@@ -256,6 +256,7 @@ public static class HelpTopics
                 R("Only me", "Until you say otherwise."),
                 R("People I pick", "By name, from your bonds, or a whole team."),
                 R("Anyone with the code", "It isn't listed. New code shuts the old one off."),
+                R("My party", "Everyone in your party who's on Commsphere, whoever that is at the time. They see it in Play quests."),
                 R("Everyone", "It's in Play quests."),
                 R("Your name", "Kept off it unless you turn it on.")),
             Of("In your words",

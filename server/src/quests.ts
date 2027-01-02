@@ -10,7 +10,7 @@ type Obj = Record<string, unknown>;
 const obj = (v: unknown): Obj => (v && typeof v === "object" && !Array.isArray(v) ? (v as Obj) : {});
 const arr = (v: unknown, max: number): unknown[] => (Array.isArray(v) ? v.slice(0, max) : []);
 const flag = (v: unknown) => (v === true || v === 1 ? 1 : 0);
-export const WHO = ["me", "people", "bonds", "fc", "code", "all"];
+export const WHO = ["me", "party", "people", "bonds", "fc", "code", "all"];
 export const SORTS = ["Story", "Battles", "Mystery", "Slice of life", "Comedy", "Romance", "Horror", "Good alone", "Good for groups"];
 const MAX_PUBLIC = 30;          // up for everyone at once, per account
 const MAX_PEOPLE = 100;
@@ -63,7 +63,7 @@ export async function mayPlay(env: Env, account: string | null, id: string, code
   if (q.retired === 1) return false;
   if (q.who === "all") return true;
   if (q.who === "code") return !!code && code.toUpperCase() === String(q.code);
-  if (q.who === "people" && account) return !!await env.DB.prepare(`SELECT 1 AS x ${PICKED} AND p.item_id = ?2 LIMIT 1`).bind(account, id).first();
+  if ((q.who === "people" || q.who === "party") && account) return !!await env.DB.prepare(`SELECT 1 AS x ${PICKED} AND p.item_id = ?2 LIMIT 1`).bind(account, id).first();
   if ((q.who === "bonds" || q.who === "fc") && account) return !!await env.DB.prepare(`SELECT 1 AS x FROM quests q JOIN items i ON i.id = q.item_id WHERE q.item_id = ?2 AND ${q.who === "fc" ? FC : BONDS}`).bind(account, id).first();
   return false;
 }
@@ -78,6 +78,16 @@ const FC = `EXISTS (SELECT 1 FROM teams t WHERE t.kind = 'fc' AND t.hidden = 0
 // everyone somebody's picked, by themselves or by a group they're in: ?1 is the account looking
 const PICKED = `FROM quest_people p WHERE ((p.kind = 'char' AND EXISTS (SELECT 1 FROM characters c WHERE c.id = CAST(p.ref AS INTEGER) AND c.account_id = ?1))
   OR (p.kind = 'team' AND EXISTS (SELECT 1 FROM team_members t JOIN characters c ON c.id = t.character_id WHERE t.team_id = p.ref AND c.account_id = ?1)))`;
+
+type Picked = { kind: string; ref: string; name: string; world: string };
+
+/** Those of a party who are on Commsphere. */
+async function partyOf(env: Env, account: string, v: unknown): Promise<Picked[]> {
+  const who = arr(v, 48).map(obj).map((p) => `${String(p.name ?? "").trim().slice(0, 32)}@${String(p.world ?? "").trim().slice(0, 20)}`.toLowerCase());
+  if (!who.length) return [];
+  const r = await env.DB.prepare("SELECT id, name, world FROM characters WHERE account_id <> ?1 AND lower(name) || '@' || lower(world) IN (SELECT value FROM json_each(?2)) LIMIT 48").bind(account, JSON.stringify(who)).all<Obj>();
+  return r.results.map((c) => ({ kind: "char", ref: String(c.id), name: String(c.name), world: String(c.world) }));
+}
 
 // no 0, O, 1, I or L: these get read out and typed in
 const newCode = () => { const a = "ABCDEFGHJKMNPQRSTUVWXYZ23456789", r = crypto.getRandomValues(new Uint8Array(8)); return [...r].map((x) => a[x % a.length]).join("").replace(/(.{4})/, "$1-"); };
@@ -105,7 +115,8 @@ export async function questRoutes(req: Request, env: Env, m: string, path: strin
     const me = await optionalAuth(req, env);
     throttle(`quests:${me ?? req.headers.get("cf-connecting-ip") ?? ""}`, 60, 60_000);
     const g = (k: string) => (url.searchParams.get(k) ?? "").trim();
-    const where = ["i.retired = 0", "i.hidden = 0", "NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = q.account_id AND a.banned = 1)", `(q.who = 'all' OR (q.who = 'people' AND q.account_id <> ?1 AND q.item_id IN (SELECT p.item_id ${PICKED})) OR (q.who = 'bonds' AND q.account_id <> ?1 AND ${BONDS}) OR (q.who = 'fc' AND q.account_id <> ?1 AND ${FC}))`];
+    const where = ["i.retired = 0", "i.hidden = 0", "NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = q.account_id AND a.banned = 1)", `(q.who = 'all' OR (q.account_id = ?1 AND json_extract(q.card, '$.steps') > 0) OR (q.who IN ('people','party') AND q.item_id IN (SELECT p.item_id ${PICKED})) OR (q.who = 'bonds' AND ${BONDS}) OR (q.who = 'fc' AND ${FC})
+      OR (q.who = 'code' AND EXISTS (SELECT 1 FROM quest_runs r JOIN characters c ON c.id = r.character_id WHERE r.item_id = q.item_id AND c.account_id = ?1)))`];
     const args: unknown[] = [me ?? ""];
     const add = (sql: string, ...v: unknown[]) => { let n = args.length; where.push(sql.replace(/\?/g, () => `?${++n}`)); args.push(...v); };
     const q = g("q").toLowerCase().slice(0, 40).replace(/[%_\\]/g, "");
@@ -143,6 +154,20 @@ export async function questRoutes(req: Request, env: Env, m: string, path: strin
     return json(questOut(r, false));
   }
 
+  // who's in your party now, for every quest of yours that's for your party. Anyone who isn't on Commsphere is left out
+  if (m === "POST" && path === "/quests/party") {
+    const account = await auth(req, env);
+    throttle(`questparty:${account}`, 20, 60_000);
+    const people = await partyOf(env, account, (await body<Obj>(req)).with);
+    const r = await env.DB.prepare("SELECT item_id FROM quests WHERE account_id = ? AND who = 'party' LIMIT 200").bind(account).all<{ item_id: string }>();
+    const ids = JSON.stringify(r.results.map((x) => x.item_id));
+    if (r.results.length) await env.DB.batch([
+      env.DB.prepare("DELETE FROM quest_people WHERE item_id IN (SELECT value FROM json_each(?))").bind(ids),
+      ...people.map((p) => env.DB.prepare("INSERT OR IGNORE INTO quest_people (item_id, kind, ref, name, world) SELECT value, 'char', ?2, ?3, ?4 FROM json_each(?1)").bind(ids, p.ref, p.name, p.world)),
+    ]);
+    return json({ quests: r.results.length, people });
+  }
+
   const pm = path.match(/^\/quests\/(IT-[A-Za-z0-9]{6,20})(?:\/(start|finish|copy|note|notes|code|drop))?$/);
   if (!pm) return null;
   const [, id, what] = pm;
@@ -165,7 +190,7 @@ export async function questRoutes(req: Request, env: Env, m: string, path: strin
     }
     // it goes by who the character who made it knows, so they have to have somebody to share it with
     if (who === "fc" && !await env.DB.prepare("SELECT 1 AS x FROM teams t WHERE t.kind = 'fc' AND (t.account_id = ?1 OR EXISTS (SELECT 1 FROM team_members a WHERE a.team_id = t.id AND a.character_id = ?2)) LIMIT 1").bind(account, it.character_id).first()) throw new HttpError(400, "The character who made this isn't in a Free Company on Commsphere.");
-    const people: { kind: string; ref: string; name: string; world: string }[] = [];
+    const people: Picked[] = who === "party" ? await partyOf(env, account, b.people) : [];
     if (who === "people") for (const raw of arr(b.people, MAX_PEOPLE).map(obj)) {
       if (raw.kind === "team") {
         const t = await env.DB.prepare("SELECT t.id, t.name FROM teams t LEFT JOIN team_members k ON k.team_id = t.id LEFT JOIN characters c ON c.id = k.character_id WHERE t.id = ?1 AND (c.account_id = ?2 OR t.account_id = ?2) LIMIT 1").bind(String(raw.ref), account).first<Obj>();

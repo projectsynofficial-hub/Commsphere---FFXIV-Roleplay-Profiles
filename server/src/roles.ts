@@ -21,7 +21,7 @@ export const ASKS = ["anyone", "fc", "bonds", "nobody"];
 const WHEN = ["start", "move", "hit", "half", "ko", "won", "lost"];
 const MAX_ROLES = 12;                    // in one quest
 export const MAX_PACK = 95 * 1024 * 1024;
-const WIDE: Record<string, number> = { me: 0, people: 1, bonds: 2, fc: 2, code: 3, all: 4 };
+const WIDE: Record<string, number> = { me: 0, party: 1, people: 1, bonds: 2, fc: 2, code: 3, all: 4 };
 /** Still no wider than it was when they agreed. Bonds and a Free Company are different people, so one doesn't stand for the other. */
 const within = (is: string, was: string) => is === was || (WIDE[is] ?? 9) < (WIDE[was] ?? 0);
 
